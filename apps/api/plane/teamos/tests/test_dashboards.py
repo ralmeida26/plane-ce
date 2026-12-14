@@ -815,8 +815,8 @@ def visits(jobs):
 BETWEEN = {"start_field": "starts_at", "end_field": "ends_at"}
 
 
-def on_visits(visits, kind, config, title="T"):
-    made = make(visits["head"], project=str(visits["project"].id))
+def on_visits(visits, kind, config, title="T", name="Ops"):
+    made = make(visits["head"], name=name, project=str(visits["project"].id))
     body = {"kind": kind, "title": title, "config": {"period": "30d", **BETWEEN, **config}}
     answer = client_for(visits["head"]).post(widget_url(made["id"]), body, format="json")
     assert answer.status_code == 201, answer.json()
@@ -833,6 +833,16 @@ class TestTimeBetweenFields:
         made, widget = on_visits(visits, "count", {"measure": measure, "compare": True})
         data = value(visits["head"], made, widget)
         assert (data["value"], data["before"], data["notes"]) == (now, before, [LEFT_OUT])
+
+    def test_all_time_counts_an_end_still_ahead(self, visits):
+        later = FieldValue.objects.filter(issue__name="A", field__key="ends_at")
+        later.update(value_datetime=timezone.now() + datetime.timedelta(hours=2))
+        start = timezone.now() + datetime.timedelta(hours=1, minutes=40)
+        FieldValue.objects.filter(issue__name="A", field__key="starts_at").update(value_datetime=start)
+        made, widget = on_visits(visits, "count", {"measure": "field_total", "period": "all"})
+        assert value(visits["head"], made, widget)["value"] == 151 + 15  # E too, and A ending in two hours
+        made, widget = on_visits(visits, "count", {"measure": "field_total"}, name="Last 30 days")
+        assert value(visits["head"], made, widget)["value"] == 151 - 20  # the last 30 days: A has not ended
 
     def test_a_leaderboard_of_the_project_members(self, visits):
         made, widget = on_visits(visits, "leaderboard", {"measure": "field_average"})

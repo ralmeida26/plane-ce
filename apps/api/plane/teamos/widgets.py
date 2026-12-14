@@ -326,7 +326,8 @@ def labelled(config, figure_id, usual):
 # completed     how many were completed in the period.
 # average_time  of the work items completed in the period, the mean time each spent in progress.
 # total_time    the time its work items spent in progress during the period, a stretch still open up to now.
-# field_average of the work items whose end field falls in the period, the mean time from their start field to it.
+# field_average of the work items whose end field falls in the period (any end, for all time), the mean time from
+#               their start field to it.
 # field_total   the same times added up.
 # In progress is a state of the started group. Its stretches come from Plane's own record of state changes
 # (IssueActivity, field "state"), so the work items of any project have them. The start and end fields are two
@@ -377,8 +378,8 @@ def needs_fields(config):
 
 def clean_field_pair(workspace, config, needed, strict=True):
     """{start_field, end_field}: two different Date and time fields of the workspace, by key, each kept only when
-    chosen; required when the settings count the time between them. Kept as they are when the widget is shown (strict False): a field
-    retired since then is reported with its figures (FIELDS_GONE)."""
+    chosen; required when the settings count the time between them. Kept as they are when the widget is shown
+    (strict False): a field retired since then is reported with its figures (FIELDS_GONE)."""
     out = {}
     for key, what in FIELD_ENDS:
         value = config.get(key) or None
@@ -429,13 +430,14 @@ def field_values(items, pair):
 
 
 def field_times(items, pair, start, end):
-    """{work item id: minutes from its start field to its end field}, of those whose end falls in the period."""
+    """{work item id: minutes from its start field to its end field}, of those whose end falls in the period. All
+    time (start None) has no bounds: a visit planned to end later today counts already, by the times recorded."""
     if pair is None:
         return {}
     begun, ended = field_values(items, pair)
     out = {}
     for issue_id, finish in ended.items():
-        if finish >= end or (start and finish < start):
+        if start is not None and not start <= finish < end:
             continue
         began = begun.get(issue_id)
         if began is not None and finish >= began:
