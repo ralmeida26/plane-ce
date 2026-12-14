@@ -34,13 +34,19 @@ export const teamosRoutes: RouteConfigEntry[] = [
           route(":workspaceSlug/teamos/people", `${OURS}/people/page.tsx`),
           route(":workspaceSlug/teamos/people/:personId", `${OURS}/people/profile.tsx`),
           route(":workspaceSlug/teamos/structure", `${OURS}/structure/page.tsx`),
+          route(":workspaceSlug/teamos/notifications", `${OURS}/notifications/page.tsx`),
+          route(":workspaceSlug/teamos/dashboards", `${OURS}/dashboards/page.tsx`),
+          route(":workspaceSlug/teamos/dashboards/:dashboardId", `${OURS}/dashboards/dashboard.tsx`),
+          route(":workspaceSlug/teamos/admin", `${OURS}/admin/page.tsx`),
         ]),
       ]),
-      // In Plane's project settings, beside its own pages: the project's work item templates.
+      // In Plane's project settings, beside its own pages: the project's work item templates and inbound webhooks.
       layout(PLANE_SETTINGS, [
         layout(PLANE_PROJECT_SETTINGS, [
           layout(PLANE_ONE_PROJECT_SETTINGS, [
             route(":workspaceSlug/settings/projects/:projectId/templates", `${OURS}/templates/page.tsx`),
+            route(":workspaceSlug/settings/projects/:projectId/hooks", `${OURS}/hooks/page.tsx`),
+            route(":workspaceSlug/settings/projects/:projectId/hooks/:hookId", `${OURS}/hooks/hook.tsx`),
           ]),
         ]),
       ]),

@@ -7,6 +7,17 @@ from django.urls import path, re_path
 
 from .people import Chart, PeopleList, PersonDetail, PersonLine, PlannedMove
 from .designations import Designations, MemberDesignation
+from .intake_templates import IntakeTemplateDetail, IntakeTemplateList
+from .task_types import TaskTypeDetail, TaskTypeList
+from .tasks_project import TasksProjectEndpoint
+from .admin import AdminSetup
+from .dashboards import DashboardDetail, DashboardList, WidgetData, WidgetDetail, WidgetList
+from .intake_hooks import HookDeliveries, HookDelivery, HookDeliveryDetail, HookDetail, HookList, HookSecret
+from .intake_pull import HookPull
+from .notify import NotificationPrefs, Notifications, NotificationsRead
+from .task_rules import RunRules
+from . import task_notices  # noqa: F401  (its jobs join "Run the rules now" in this process too)
+from .work_tasks import TaskList
 from .work_item_templates import TemplateDetail, TemplateList
 from .views import (
     AuditEndpoint,
@@ -98,11 +109,76 @@ urlpatterns = [
         TemplateDetail.as_view(),
         name="teamos-template",
     ),
+    # Inbound webhooks (intake_hooks.py): a project's hooks, their delivery log, and the address another system
+    # delivers to
+    path("workspaces/<str:slug>/projects/<uuid:project_id>/hooks/", HookList.as_view(), name="teamos-hooks"),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/hooks/<uuid:hook_id>/",
+        HookDetail.as_view(),
+        name="teamos-hook",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/hooks/<uuid:hook_id>/secret/",
+        HookSecret.as_view(),
+        name="teamos-hook-secret",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/hooks/<uuid:hook_id>/pull/",
+        HookPull.as_view(),
+        name="teamos-hook-pull",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/hooks/<uuid:hook_id>/deliveries/",
+        HookDeliveries.as_view(),
+        name="teamos-hook-deliveries",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/hooks/<uuid:hook_id>/deliveries/<uuid:delivery_id>/",
+        HookDeliveryDetail.as_view(),
+        name="teamos-hook-delivery-detail",
+    ),
+    path("hooks/<uuid:hook_id>/", HookDelivery.as_view(), name="teamos-hook-delivery"),
     # A work item's template fields (work_items.py)
     path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/work-items/<uuid:issue_id>/fields/",
         WorkItemFieldsEndpoint.as_view(),
         name="teamos-work-item-fields",
+    ),
+    # Task types and intake templates (task_types.py, intake_templates.py)
+    path("workspaces/<str:slug>/task-types/", TaskTypeList.as_view(), name="teamos-task-types"),
+    path("workspaces/<str:slug>/task-types/<uuid:type_id>/", TaskTypeDetail.as_view(), name="teamos-task-type"),
+    path("workspaces/<str:slug>/intake-templates/", IntakeTemplateList.as_view(), name="teamos-intake-templates"),
+    path(
+        "workspaces/<str:slug>/intake-templates/<uuid:template_id>/",
+        IntakeTemplateDetail.as_view(),
+        name="teamos-intake-template",
+    ),
+    # The Tasks project and its tasks (tasks_project.py, work_tasks.py)
+    path("workspaces/<str:slug>/tasks/project/", TasksProjectEndpoint.as_view(), name="teamos-tasks-project"),
+    path("workspaces/<str:slug>/tasks/", TaskList.as_view(), name="teamos-tasks"),
+    # The task rules, now (task_rules.py)
+    path("workspaces/<str:slug>/rules/run/", RunRules.as_view(), name="teamos-rules-run"),
+    path("workspaces/<str:slug>/admin/setup/", AdminSetup.as_view(), name="teamos-admin-setup"),
+    # The inbox (notify.py)
+    path("workspaces/<str:slug>/notifications/", Notifications.as_view(), name="teamos-notifications"),
+    path("workspaces/<str:slug>/notifications/read/", NotificationsRead.as_view(), name="teamos-notifications-read"),
+    path("workspaces/<str:slug>/notifications/prefs/", NotificationPrefs.as_view(), name="teamos-notification-prefs"),
+    path("workspaces/<str:slug>/dashboards/", DashboardList.as_view(), name="teamos-dashboards"),
+    path("workspaces/<str:slug>/dashboards/<uuid:dashboard_id>/", DashboardDetail.as_view(), name="teamos-dashboard"),
+    path(
+        "workspaces/<str:slug>/dashboards/<uuid:dashboard_id>/widgets/",
+        WidgetList.as_view(),
+        name="teamos-dashboard-widgets",
+    ),
+    path(
+        "workspaces/<str:slug>/dashboards/<uuid:dashboard_id>/widgets/<uuid:widget_id>/",
+        WidgetDetail.as_view(),
+        name="teamos-dashboard-widget",
+    ),
+    path(
+        "workspaces/<str:slug>/dashboards/<uuid:dashboard_id>/widgets/<uuid:widget_id>/data/",
+        WidgetData.as_view(),
+        name="teamos-dashboard-widget-data",
     ),
     # People (people.py)
     path("workspaces/<str:slug>/chart/", Chart.as_view(), name="teamos-chart"),

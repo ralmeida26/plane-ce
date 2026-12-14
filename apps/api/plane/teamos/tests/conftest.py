@@ -11,11 +11,12 @@ back at its end (pytest-django's django_db), so a test leaves no data behind.
 import pytest
 
 from plane.db.models import Issue, Label, Project, ProjectMember, State, Workspace, WorkspaceMember
-from plane.teamos.models import Department, Level, Person, Role
+from plane.teamos.models import Department, Level, Person, Role, TaskType
+from plane.teamos.permissions import workspace_today
 from plane.tests.conftest import api_client, create_user, session_client, user_data, workspace  # noqa: F401
 from plane.tests.conftest_external import mock_celery, mock_redis  # noqa: F401
 
-from .harbour import LONG_AGO, make_instance_admin, user
+from .harbour import LONG_AGO, client_for, make_instance_admin, user
 
 
 @pytest.fixture
@@ -99,3 +100,87 @@ def claims(company):
     State.objects.create(project=project, workspace=company["ws"], name="Triage", group="triage", is_triage=True)
     urgent = Label.objects.create(project=project, workspace=company["ws"], name="Urgent")
     return {"project": project, "todo": todo, "urgent": urgent, **company}
+
+
+def make_project(
+    company, name="Work", identifier="WRK", groups=("backlog", "unstarted", "started", "completed", "cancelled")
+):
+    project = Project.objects.create(
+        name=name, identifier=identifier, workspace=company["ws"], created_by=company["admin"]
+    )
+    names = {
+        "backlog": "Backlog",
+        "unstarted": "To do",
+        "started": "Doing",
+        "completed": "Done",
+        "cancelled": "Dropped",
+    }
+    for n, group in enumerate(groups):
+        State.objects.create(project=project, workspace=company["ws"], name=names[group], group=group, sequence=n + 1)
+    return project
+
+
+@pytest.fixture
+def tasks(company):
+    """Harbour with its Tasks project picked: Work (WRK), and two task types."""
+    project = make_project(company)
+    answer = client_for(company["admin"]).put(
+        "/api/teamos/workspaces/harbour/tasks/project/", {"project_id": str(project.id)}, format="json"
+    )
+    assert answer.status_code == 200, answer.json()
+    hr = client_for(company["hr"])
+    inspection = hr.post(
+        "/api/teamos/workspaces/harbour/task-types/",
+        {
+            "name": "Inspection",
+            "default_department_id": str(company["claims"].id),
+            "default_priority": "high",
+            "turnaround_days": 3,
+            "fields": [{"label": "Outcome", "type": "choice", "options": ["Pass", "Fail"]}, {"label": "Notes"}],
+        },
+        format="json",
+    ).json()
+    report = hr.post(
+        "/api/teamos/workspaces/harbour/task-types/",
+        {"name": "Report", "default_department_id": str(company["people_dept"].id)},
+        format="json",
+    ).json()
+    return {"project": project, "inspection": inspection, "report": report, **company}
+
+
+TASKS = "/api/teamos/workspaces/harbour/tasks/"
+
+
+def made_task(answer):
+    assert answer.status_code == 201, answer.json()
+    return Issue.objects.get(id=answer.json()["task"]["id"])
+
+
+@pytest.fixture
+def rules(tasks):
+    """Lena gives Hugo an inspection; a Claims task waits in the queue; Harper owns a People task."""
+    lena, harper = client_for(tasks["head"]), client_for(tasks["hr"])
+    van = made_task(
+        lena.post(
+            TASKS,
+            {
+                "name": "Inspect the van",
+                "owner_user_id": str(tasks["handler"].id),
+                "type_id": tasks["inspection"]["id"],
+            },
+            format="json",
+        )
+    )
+    queued = made_task(
+        lena.post(TASKS, {"name": "Call the garage", "department_id": str(tasks["claims"].id)}, format="json")
+    )
+    own = made_task(harper.post(TASKS, {"name": "Welcome pack", "owner_user_id": str(tasks["hr"].id)}, format="json"))
+    return {
+        **tasks,
+        "van": van,
+        "queued": queued,
+        "own": own,
+        "today": workspace_today(tasks["ws"]),
+        "inspection_type": TaskType.objects.get(id=tasks["inspection"]["id"]),
+        "report_type": TaskType.objects.get(id=tasks["report"]["id"]),
+    }
