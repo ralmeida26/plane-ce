@@ -1,0 +1,49 @@
+# Running TeamOS
+
+TeamOS runs as Plane's own self-host installation, with three of Plane's images swapped for ours. Plane's compose file stays exactly as Plane ships it (`deployments/cli/community/docker-compose.yml`); `docker-compose.teamos.yml` here changes only the image of the six services that run our code.
+
+| Service                                              | Image                                             |
+| ---------------------------------------------------- | ------------------------------------------------- |
+| `web`                                                | `$TEAMOS_REGISTRY/teamos-web:$TEAMOS_RELEASE`     |
+| `admin`                                              | `$TEAMOS_REGISTRY/teamos-admin:$TEAMOS_RELEASE`   |
+| `api`, `worker`, `beat-worker`, `migrator`           | `$TEAMOS_REGISTRY/teamos-backend:$TEAMOS_RELEASE` |
+| `space`, `live`, `proxy`                             | Plane's own images, at `$APP_RELEASE`             |
+| `plane-db`, `plane-redis`, `plane-mq`, `plane-minio` | Plane's own (Postgres, Valkey, RabbitMQ, MinIO)   |
+
+That is Plane's 13 containers and no more. The Compose project is named `teamos`, so the containers are `teamos-api-1` and so on.
+
+## Running it on one machine
+
+1. Build the images from this repository, with Plane's own Dockerfiles (the same build CI runs):
+
+   ```bash
+   teamos/deploy/build-images.sh            # all three, tagged dev
+   teamos/deploy/build-images.sh dev backend  # only one of them
+   ```
+
+2. Make the env file. `teamos/deploy/plane.env` is ignored by git:
+
+   ```bash
+   teamos/deploy/setup.sh
+   ```
+
+   It copies `plane.env.example` (Plane's own `variables.env`, plus our settings) and fills in:
+   - `APP_RELEASE`: the Plane release this repository is built on, from the `version` in `package.json`. Never set it to `stable`: that is Plane's newest release, and `space`, `live` and `proxy` must run the same Plane version as our images.
+   - `SECRET_KEY`, `LIVE_SERVER_SECRET_KEY`, `POSTGRES_PASSWORD`, `RABBITMQ_PASSWORD`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`: fresh random values, printed nowhere.
+
+   It refuses to overwrite an existing `plane.env`, because the database and the queue already use its passwords. Then, in `plane.env`, set `APP_DOMAIN` and `WEB_URL`, and `LISTEN_HTTP_PORT` and `LISTEN_HTTPS_PORT` if ports 80 and 443 are taken. `TEAMOS_RELEASE` is the tag the images were built with (`dev` by default), and `TEAMOS_REGISTRY` where they come from (`local` for images built on this machine).
+
+3. Start it:
+
+   ```bash
+   docker compose -f deployments/cli/community/docker-compose.yml \
+     -f teamos/deploy/docker-compose.teamos.yml --env-file teamos/deploy/plane.env up -d
+   ```
+
+   The same `-f`, `-f` and `--env-file` go on every other `docker compose` command for this installation (`ps`, `logs`, `down`).
+
+Never commit `plane.env`, and never paste its values into an issue, a pull request or a doc: name the variable instead.
+
+## Upgrading
+
+After a Plane release is merged into `main` ([README.md](../README.md#upgrading-plane)), rebuild the images, set `APP_RELEASE` to the new Plane version and `TEAMOS_RELEASE` to the new tag, back up the database, and run step 3 again. Plane's migrator applies Plane's migrations and ours. If the release changed Plane's `deployments/cli/community/variables.env`, make the same change in `plane.env.example` (`setup.sh` warns about a variable it lacks) and in each installation's `plane.env`.
