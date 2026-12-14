@@ -1,0 +1,77 @@
+# Copyright (c) 2026-present Axxion and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+from django.urls import Resolver404, resolve
+from rest_framework import status
+from rest_framework.exceptions import NotFound
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from plane.app.views.base import BaseAPIView
+
+from . import audit
+from .errors import error_response
+from .permissions import IsWorkspaceMember
+
+
+class TeamosView(BaseAPIView):
+    """The base of every TeamOS view. BaseAPIView is Plane's own: Plane's session sign-in, and 401 for a
+    request without one. Every error comes back in one shape, with the real reason (errors.py)."""
+
+    def handle_exception(self, exc):
+        return error_response(exc, self)
+
+
+class TeamosEndpoint(TeamosView):
+    """GET /api/teamos/: shows that TeamOS is installed, to a signed-in user."""
+
+    def get(self, request):
+        return Response({"name": "TeamOS"}, status=status.HTTP_200_OK)
+
+
+class WorkspaceEndpoint(TeamosView):
+    """A view of one workspace, under /api/teamos/workspaces/<slug>/. Only its active members get in;
+    anyone else gets 403 with the reason. self.access says what the user may do there."""
+
+    permission_classes = [IsAuthenticated, IsWorkspaceMember]
+
+    @property
+    def access(self):
+        return self.request.teamos_access
+
+
+class MyAccessEndpoint(WorkspaceEndpoint):
+    """GET /api/teamos/workspaces/<slug>/me/: what the signed-in user may do in the workspace, so a page
+    shows only what they can use. The server still checks every change."""
+
+    def get(self, request, slug):
+        return Response(self.access.as_dict(), status=status.HTTP_200_OK)
+
+
+class AuditEndpoint(WorkspaceEndpoint):
+    """GET /api/teamos/workspaces/<slug>/audit/: the audit trail, newest first, for whoever may edit
+    the org chart. Query: area, entity, from, to, q, before, limit (audit.entries)."""
+
+    def get(self, request, slug):
+        self.access.require("can_edit_chart")
+        rows, next_before = audit.entries(self.access.workspace, request.query_params)
+        return Response(
+            {"entries": [audit.as_dict(row) for row in rows], "next_before": next_before},
+            status=status.HTTP_200_OK,
+        )
+
+
+class NoSuchEndpoint(TeamosView):
+    """Any other address under /api/teamos/: 404 in the same shape, not Django's HTML page."""
+
+    def refuse(self, request, *args, **kwargs):
+        if not request.path.endswith("/"):
+            try:
+                match = resolve(request.path + "/")
+            except Resolver404:
+                match = None
+            if match and getattr(match.func, "view_class", None) is not NoSuchEndpoint:
+                raise NotFound(f"Add a slash at the end of the address: {request.path}/")
+        raise NotFound("There is no TeamOS API at this address.")
+
+    get = post = put = patch = delete = refuse
