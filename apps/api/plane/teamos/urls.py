@@ -5,8 +5,20 @@
 
 from django.urls import path, re_path
 
-from .people import Chart, PeopleList, PersonDetail, PlannedMove
-from .views import AuditEndpoint, MyAccessEndpoint, NoSuchEndpoint, TeamosEndpoint
+from .people import Chart, PeopleList, PersonDetail, PersonLine, PlannedMove
+from .designations import Designations, MemberDesignation
+from .views import (
+    AuditEndpoint,
+    InstanceAdminsEndpoint,
+    MemberReactivate,
+    InvitationList,
+    InvitationResend,
+    MyAccessEndpoint,
+    NoSuchEndpoint,
+    SettingsEndpoint,
+    TeamosEndpoint,
+)
+from .instance import InstanceDepartments, InstanceLevels, InstancePeople, InstanceRoles, WorkspaceLimit
 from .structure import (
     DepartmentDetail,
     DepartmentList,
@@ -19,14 +31,38 @@ from .structure import (
     RoleDetail,
     RoleList,
     StructureRead,
+    StructureTree,
 )
 
 urlpatterns = [
     path("", TeamosEndpoint.as_view(), name="teamos"),
+    # God mode (instance.py): Plane reads God mode's session for an address with "instances" in it
+    path("instances/workspace-limit/", WorkspaceLimit.as_view(), name="teamos-workspace-limit"),
+    path("instances/people/", InstancePeople.as_view(), name="teamos-instance-people"),
+    path("instances/structure/departments/", InstanceDepartments.as_view(), name="teamos-instance-departments"),
+    path("instances/structure/levels/", InstanceLevels.as_view(), name="teamos-instance-levels"),
+    path("instances/structure/roles/", InstanceRoles.as_view(), name="teamos-instance-roles"),
     path("workspaces/<str:slug>/me/", MyAccessEndpoint.as_view(), name="teamos-me"),
     path("workspaces/<str:slug>/audit/", AuditEndpoint.as_view(), name="teamos-audit"),
+    # The workspace's own settings, each change audited (workspace_settings.py).
+    path("workspaces/<str:slug>/settings/", SettingsEndpoint.as_view(), name="teamos-settings"),
+    # Plane's Members settings: whose place is locked and reactivating (members.py), when each invitation expires and
+    # "Resend invite" (invitations.py).
+    path("workspaces/<str:slug>/instance-admins/", InstanceAdminsEndpoint.as_view(), name="teamos-instance-admins"),
+    path(
+        "workspaces/<str:slug>/members/<uuid:user_id>/reactivate/",
+        MemberReactivate.as_view(),
+        name="teamos-member-reactivate",
+    ),
+    path("workspaces/<str:slug>/invitations/", InvitationList.as_view(), name="teamos-invitations"),
+    path(
+        "workspaces/<str:slug>/invitations/<uuid:invitation_id>/resend/",
+        InvitationResend.as_view(),
+        name="teamos-invitation-resend",
+    ),
     # Structure: levels, departments, roles and their settings (structure.py).
     path("workspaces/<str:slug>/structure/", StructureRead.as_view(), name="teamos-structure"),
+    path("workspaces/<str:slug>/structure/tree/", StructureTree.as_view(), name="teamos-structure-tree"),
     path("workspaces/<str:slug>/structure/levels/", LevelList.as_view(), name="teamos-levels"),
     path("workspaces/<str:slug>/structure/levels/order/", LevelOrder.as_view(), name="teamos-level-order"),
     path("workspaces/<str:slug>/structure/levels/ladder/", LevelLadder.as_view(), name="teamos-level-ladder"),
@@ -51,8 +87,16 @@ urlpatterns = [
     path("workspaces/<str:slug>/structure/roles/<uuid:role_id>/", RoleDetail.as_view(), name="teamos-role"),
     # People (people.py)
     path("workspaces/<str:slug>/chart/", Chart.as_view(), name="teamos-chart"),
+    # Designations on the Members page (designations.py)
+    path("workspaces/<str:slug>/designations/", Designations.as_view(), name="teamos-designations"),
+    path(
+        "workspaces/<str:slug>/designations/members/<uuid:user_id>/",
+        MemberDesignation.as_view(),
+        name="teamos-member-designation",
+    ),
     path("workspaces/<str:slug>/people/", PeopleList.as_view(), name="teamos-people"),
     path("workspaces/<str:slug>/people/<uuid:person_id>/", PersonDetail.as_view(), name="teamos-person"),
+    path("workspaces/<str:slug>/people/<uuid:person_id>/line/", PersonLine.as_view(), name="teamos-person-line"),
     path(
         "workspaces/<str:slug>/people/<uuid:person_id>/planned-move/",
         PlannedMove.as_view(),

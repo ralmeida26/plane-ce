@@ -3,8 +3,8 @@
 
 """Structure: the company's levels, departments and roles, and what each level and role may do.
 
-Every member of the workspace reads it (GET .../structure/); whoever may edit the org chart (a role or
-level with "Edit the org chart", or a workspace admin) changes it. Each change is checked against the
+Every member of the workspace reads it (GET .../structure/); only the instance admin changes it
+(permissions.py, Access.require_chart_editor), whatever their role in the workspace. Each change is checked against the
 role map first (rolemap.py, the check_* methods), so a refusal says why; it is saved with its audit row
 in one transaction, and the answer is the whole structure as it now is, so a page redraws from it.
 
@@ -19,6 +19,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
 
+from . import workspace_settings
 from .errors import TeamosError
 from .models import Department, Level, Person, Role
 from .permissions import workspace_today
@@ -36,7 +37,7 @@ LABELS = {
     "can_create_projects": "Create projects",
     "can_assign": "Assign work",
     "can_reassign": "Reassign work",
-    "can_edit_chart": "Edit the org chart",
+    "can_edit_chart": "Manage the company set-up",
     "assign_scope": "Assigns to",
     "assign_departments": "Named departments",
     "visibility_scope": "Sees",
@@ -221,8 +222,10 @@ def structure_of(access):
         }
 
     return {
-        "can_edit": access.can("can_edit_chart"),
-        "edit_refusal": access.refusal("can_edit_chart"),
+        "can_edit": access.edits_chart,
+        "edit_refusal": access.chart_refusal(),
+        "can_assign": access.assigns_designations,
+        "terms": workspace_settings.terms(access.workspace),
         "levels": [
             {
                 "id": level["id"],
@@ -255,13 +258,39 @@ def structure_of(access):
     }
 
 
+def tree_of(rolemap):
+    """The roles as a tree: each role with who holds it and the roles that report to it, tops first.
+    The roles at each step are top level first, then by name."""
+
+    def person(p):
+        return {"id": p["id"], "full_name": p["full_name"]} if p else None
+
+    def node(role, seen):
+        seen = seen | {role["id"]}
+        department = rolemap.departments[role["department_id"]]
+        level = rolemap.levels[role["level_id"]]
+        return {
+            "id": role["id"],
+            "name": role["name"],
+            "department": {"id": department["id"], "name": department["name"]},
+            "level": {"id": level["id"], "name": level["name"], "rank": level["rank"]},
+            "holders": [person(p) for p in rolemap.holders(role["id"])],
+            "acting_person": person(rolemap.active.get(role["acting_person_id"])),
+            "children": [
+                node(child, seen) for child in rolemap.ordered(rolemap.children(role["id"])) if child["id"] not in seen
+            ],
+        }
+
+    return [node(role, frozenset()) for role in rolemap.ordered(rolemap.tops())]
+
+
 # ---- the views --------------------------------------------------------------------------------
 class StructureEndpoint(WorkspaceEndpoint):
-    """A view of the structure. A change needs "Edit the org chart" and answers with the structure."""
+    """A view of the structure. A change needs the instance admin and answers with the structure."""
 
     def editing(self):
         """The workspace and its role map as it is now, once the user may change it."""
-        self.access.require("can_edit_chart")
+        self.access.require_chart_editor()
         workspace = self.access.workspace
         return workspace, RoleMap.load(workspace.id, workspace_today(workspace))
 
@@ -277,6 +306,17 @@ class StructureRead(StructureEndpoint):
 
     def get(self, request, slug):
         return Response(structure_of(self.access), status=status.HTTP_200_OK)
+
+
+class StructureTree(StructureEndpoint):
+    """GET /api/teamos/workspaces/<slug>/structure/tree/: the reporting lines of the workspace's roles as
+    a tree, for the visual tree. Each node: the role, its department and level, who holds it, its acting
+    holder, and the roles that report to it (children). Every member reads it."""
+
+    def get(self, request, slug):
+        workspace = self.access.workspace
+        rolemap = RoleMap.load(workspace.id, workspace_today(workspace))
+        return Response({"tree": tree_of(rolemap)}, status=status.HTTP_200_OK)
 
 
 def changed(before, after):

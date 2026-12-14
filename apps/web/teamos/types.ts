@@ -111,8 +111,15 @@ export type TTeamosRole = {
 };
 
 /** GET /api/teamos/workspaces/<slug>/structure/: levels top first, departments and roles by name. */
+/** The company's word for a step of the ladder, from its settings ("Level" when it set none). */
+export type TTeamosTerms = { level: string; levels: string };
+
 export type TTeamosStructure = {
   can_edit: boolean;
+  /** The instance admin or a workspace admin: may give people a role, not change the structure. */
+  can_assign: boolean;
+  /** What the company calls a level: the Structure page's labels use it. */
+  terms: TTeamosTerms;
   /** Why the signed-in person may not change it, or null when they may. */
   edit_refusal: string | null;
   levels: TTeamosLevel[];
@@ -311,3 +318,37 @@ export type TTeamosAuditEntry = {
 
 /** A page of the audit trail; next_before reads the page below it, and is null on the last. */
 export type TTeamosAuditPage = { entries: TTeamosAuditEntry[]; next_before: string | null };
+
+/** An invitation of the workspace (GET …/invitations/): when it was sent, and when it expires. */
+export type TTeamosPendingInvitation = {
+  id: string;
+  email: string;
+  role: number;
+  sent_at: string;
+  expires_at: string;
+  expired: boolean;
+};
+
+/** GET …/invitations/: the workspace's invitations, newest first, and how many days one is valid for. */
+export type TTeamosInvitations = { valid_days: number; invitations: TTeamosPendingInvitation[] };
+
+/** POST …/invitations/<id>/resend/: the new invitation, and what to tell the admin. */
+export type TTeamosResentInvitation = {
+  invitation: TTeamosPendingInvitation;
+  valid_days: number;
+  message: string;
+};
+
+/** GET …/instance-admins/: the members who are instance admins, whose place in the workspace is locked. */
+export type TTeamosInstanceAdmins = { user_ids: string[]; is_super_user?: boolean };
+/** GET /api/teamos/workspaces/<slug>/designations/: each member's role in the chart (apps/api/plane/teamos/designations.py). */
+export type TTeamosDesignations = {
+  can_assign: boolean;
+  assign_refusal: string | null;
+  roles: { id: string; name: string; department_name: string; is_active: boolean; member_count: number }[];
+  /** By user id: the member's role today. A member who is not in the chart today is not here. */
+  members: Record<string, { person_id: string; role_id: string; role_name: string; department_name: string }>;
+};
+
+/** A member brought back by Reactivate (apps/api/plane/teamos/members.py). */
+export type TTeamosReactivated = { id: string; member_id: string; role: number; is_active: boolean };
