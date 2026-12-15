@@ -31,7 +31,7 @@ from .views import (
     TeamosEndpoint,
     WorkItemFieldsEndpoint,
 )
-from .instance import InstanceDepartments, InstanceLevels, InstancePeople, InstanceRoles, WorkspaceLimit
+from .instance import CompanyChoices, InstanceDepartments, InstanceLevels, InstancePeople, InstanceRoles, WorkspaceLimit
 from .structure import (
     DepartmentDetail,
     DepartmentList,
@@ -50,6 +50,7 @@ from .structure import (
 urlpatterns = [
     path("", TeamosEndpoint.as_view(), name="teamos"),
     # God mode (instance.py): Plane reads God mode's session for an address with "instances" in it
+    path("instances/company-choices/", CompanyChoices.as_view(), name="teamos-company-choices"),
     path("instances/workspace-limit/", WorkspaceLimit.as_view(), name="teamos-workspace-limit"),
     path("instances/people/", InstancePeople.as_view(), name="teamos-instance-people"),
     path("instances/structure/departments/", InstanceDepartments.as_view(), name="teamos-instance-departments"),

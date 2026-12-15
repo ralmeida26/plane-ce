@@ -18,6 +18,7 @@ Each file here records one decision about TeamOS: what we knew, what we chose, a
 | [0012](0012-inbound-webhooks.md)                            | Inbound webhooks take the sender's own JSON, with a secret per hook                                     | Accepted |
 | [0013](0013-one-way-in-for-outside-sources.md)              | Inbound webhooks are the one way in for outside sources, pushed or pulled                               | Accepted |
 | [0014](0014-retention.md)                                   | Retention: a setting per kind of row, removed by a daily cut, the audit trail kept unless an admin says | Accepted |
+| [0015](0015-company-answers-on-create-workspace.md)         | The company's time zone, industry and working week are asked on God mode's Create workspace form        | Accepted |
 
 ## Adding one
 

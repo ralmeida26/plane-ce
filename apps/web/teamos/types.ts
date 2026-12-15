@@ -783,12 +783,22 @@ export type TTeamosIntakeTemplateInput = {
 /** DELETE of a task type or an intake template: what to tell the person. */
 export type TTeamosRetired = { retired: boolean; message: string };
 
+/** A day of the working week, as the server stores it (workspace_settings.DAYS). */
+export type TTeamosWeekDay = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+
+/** The working days and hours (the setting `working_week`); times are "HH:MM", 24-hour. */
+export type TTeamosWorkingWeek = { days: TTeamosWeekDay[]; start: string; end: string };
+
+/** What a setting of the workspace holds. */
+export type TTeamosWorkspaceSettingValue = string | number | TTeamosWorkingWeek;
+
 /** A setting of the workspace (workspace_settings.py). */
 export type TTeamosWorkspaceSetting = {
   key: string;
-  value: string | number;
-  default: string | number;
-  kind: "int" | "text";
+  value: TTeamosWorkspaceSettingValue;
+  default: TTeamosWorkspaceSettingValue;
+  /** int and text: typed; choice: one of `choices`, or "" for none; week: the days and the hours. */
+  kind: "int" | "text" | "choice" | "week";
   label: string;
   help: string;
   min: number;
@@ -797,6 +807,8 @@ export type TTeamosWorkspaceSetting = {
   editable: boolean;
   /** Set when only an admin of the workspace changes it: why. */
   admin_only: string | null;
+  /** For a choice: what may be picked. */
+  choices: { value: string; label: string }[];
 };
 
 /** GET …/settings/. */

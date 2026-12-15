@@ -11,7 +11,8 @@ import { setToast } from "@plane/blocks/toast";
 import { plural } from "@/teamos/components/structure/common";
 import { adminService } from "@/teamos/services/admin.service";
 import { toTeamosError } from "@/teamos/services/api.service";
-import type { TTeamosWorkspaceSetting } from "@/teamos/types";
+import { COMPANY_KEYS } from "@/teamos/components/settings/company-settings";
+import type { TTeamosWorkspaceSetting, TTeamosWorkspaceSettingValue } from "@/teamos/types";
 
 /** The settings by what they are about; a setting of no group is under Other. */
 const GROUPS: [string, string, string[]][] = [
@@ -28,7 +29,7 @@ const GROUPS: [string, string, string[]][] = [
   ],
 ];
 
-const shown = (value: string | number) => (typeof value === "string" ? `"${value}"` : String(value));
+const shown = (value: TTeamosWorkspaceSettingValue) => (typeof value === "string" ? `"${value}"` : String(value));
 
 /**
  * Admin › Settings: the workspace's settings (workspace_settings.py), by group, each with its help, its default
@@ -49,7 +50,11 @@ export function AdminSettings({ workspaceSlug }: { workspaceSlug: string }) {
         The settings could not be read: {toTeamosError(read.error).message}
       </p>
     );
-  const data = read.data;
+  // The industry and working week are on Plane's General settings page instead (TeamosCompanySettings).
+  const data = read.data && {
+    ...read.data,
+    settings: read.data.settings.filter((setting) => !COMPANY_KEYS.includes(setting.key)),
+  };
   if (!data) return <p className="text-body-sm-regular text-tertiary">Reading the settings…</p>;
 
   const valueOf = (setting: TTeamosWorkspaceSetting) => typed[setting.key] ?? String(setting.value);
