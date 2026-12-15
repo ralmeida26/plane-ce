@@ -124,6 +124,7 @@ class RoleMap:
                 "email",
                 "role_id",
                 "reports_to_role_id",
+                "reports_to_person_id",
                 "start_date",
                 "end_date",
                 "link_by_email",
@@ -237,10 +238,20 @@ class RoleMap:
             role_id = self.roles[role_id].get("reports_to_role_id")
         return None
 
+    def chosen_manager(self, person):
+        """Their manager chosen by hand, while that person is in the chart today on a higher level than
+        their role; None otherwise, and they follow the role map again."""
+        chosen = self.active.get(person.get("reports_to_person_id"))
+        if not chosen or chosen["id"] == person["id"] or person.get("role_id") not in self.roles:
+            return None
+        return chosen if self.rank(chosen["role_id"]) < self.rank(person["role_id"]) else None
+
     def manager_of(self, person):
         if person["id"] not in self.active:
             return None
-        return self.resolve_holder(self.reporting_role_id(person), exclude_id=person["id"])
+        return self.chosen_manager(person) or self.resolve_holder(
+            self.reporting_role_id(person), exclude_id=person["id"]
+        )
 
     def managers(self):
         if self._managers is None:
@@ -529,17 +540,36 @@ class RoleMap:
                 f'"{self.level_name(above["level_id"])}", which is not above "{self.level_name(role["level_id"])}".'
             )
 
-    def preview_person(self, role_id, reports_to_role_id=None, person_id=None):
+    def check_person_manager(self, role_id, manager_id, person_id=None):
+        """A manager chosen by hand is anyone in the chart today on a higher level than the person's role."""
+        if manager_id is None:
+            return
+        manager = self.active.get(manager_id)
+        if manager is None:
+            raise RuleError("Their manager must be someone in the org chart today.")
+        if manager_id == person_id:
+            raise RuleError("A person cannot be their own manager.")
+        role = self.roles[role_id]
+        if self.rank(manager["role_id"]) >= self.rank(role_id):
+            raise RuleError(
+                f'{manager["full_name"]} is on "{self.level_name(self.roles[manager["role_id"]]["level_id"])}", '
+                f'which is not above "{self.level_name(role["level_id"])}": a manager is on a higher level.'
+            )
+
+    def preview_person(self, role_id, reports_to_role_id=None, person_id=None, manager_id=None):
         """Where a person lands and who their manager will be, before anything is saved: the review
         step of adding or moving someone."""
         self.check_person_reports_to(role_id, reports_to_role_id)
+        self.check_person_manager(role_id, manager_id, person_id)
         role = self.roles[role_id]
         default = role.get("reports_to_role_id") if role.get("reports_to_role_id") in self.roles else None
         reporting = reports_to_role_id or default
         manager = self.resolve_holder(reporting, exclude_id=person_id) if reporting else None
         direct = [p for p in self.effective_holders(reporting) if p["id"] != person_id] if reporting else []
+        if manager_id:
+            manager = self.active[manager_id]
         notes = []
-        if reporting and not direct:
+        if reporting and not direct and not manager_id:
             name = self.roles[reporting]["name"]
             notes.append(
                 f'The role "{name}" is vacant, so they report to {manager["full_name"]} '
@@ -551,6 +581,8 @@ class RoleMap:
             notes.append("This role reports to no one: it is the top of the chart.")
         if reports_to_role_id and reports_to_role_id != default:
             notes.append("This differs from the role map, and holds for this person only.")
+        if manager_id:
+            notes.append(f"Their manager is chosen by hand: {manager['full_name']}, for this person only.")
         others = [p for p in self.holders(role_id) if p["id"] != person_id]
         if others:
             notes.append(f"{len(others)} other {'person holds' if len(others) == 1 else 'people hold'} this role.")

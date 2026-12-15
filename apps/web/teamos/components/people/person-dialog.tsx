@@ -40,6 +40,8 @@ type TForm = {
   name: string;
   roleId: string | null;
   reportsTo: string;
+  /** A manager chosen by hand (a person id), or MAP to follow the role map. */
+  manager: string;
   startDate: string;
   /** Changing: the day a new role takes effect; a later day keeps it as a planned change. */
   effectiveDate: string;
@@ -86,6 +88,7 @@ export function PersonDialog({
     name: memberNamed(preset)?.name ?? "",
     roleId: null,
     reportsTo: MAP,
+    manager: MAP,
     startDate: people.today,
     effectiveDate: people.today,
     endDate: "",
@@ -108,6 +111,7 @@ export function PersonDialog({
             name: person.full_name,
             roleId: person.role?.id ?? null,
             reportsTo: person.reports_to_role_id ?? MAP,
+            manager: person.reports_to_person_id ?? MAP,
             startDate: person.start_date,
             effectiveDate: people.today,
             endDate: person.end_date ?? "",
@@ -129,6 +133,14 @@ export function PersonDialog({
       )
     : [];
   const reportsTo = form.reportsTo === MAP ? null : form.reportsTo;
+  // A manager chosen by hand: anyone in the chart today on a higher level than the role.
+  const rankOf = (roleId: string | undefined) => roles.find((r) => r.id === roleId)?.level.rank;
+  const managers = role
+    ? (people.people ?? []).filter(
+        (p) => p.status === "active" && p.id !== person?.id && (rankOf(p.role?.id) ?? Infinity) < role.level.rank
+      )
+    : [];
+  const manager = managers.some((p) => p.id === form.manager) ? form.manager : null;
   const moving = !!person && (form.roleId !== (person.role?.id ?? null) || reportsTo !== person.reports_to_role_id);
   const endChanged = !!person && form.endDate !== (person.end_date ?? "");
   const emailChanged = !!person && form.email.trim() !== (person.email ?? "");
@@ -150,6 +162,7 @@ export function PersonDialog({
         full_name: form.name.trim(),
         role_id: form.roleId,
         reports_to_role_id: reportsTo,
+        reports_to_person_id: manager,
         start_date: form.startDate,
       };
     }
@@ -157,6 +170,7 @@ export function PersonDialog({
     if (form.name.trim() !== person.full_name) out.full_name = form.name.trim();
     if (form.roleId !== (person.role?.id ?? null)) out.role_id = form.roleId;
     if (reportsTo !== person.reports_to_role_id || out.role_id) out.reports_to_role_id = reportsTo;
+    if (manager !== person.reports_to_person_id) out.reports_to_person_id = manager;
     if (form.startDate !== person.start_date) out.start_date = form.startDate;
     if (emailChanged) out.email = form.email.trim();
     if (loginChanged) out.user_id = form.login === NO_LOGIN ? null : form.login;
@@ -323,6 +337,21 @@ export function PersonDialog({
                           label: roleMapsTo ? `As the role map: ${roleMapsTo.name}` : "As the role map: no one",
                         },
                         ...above.map((r) => ({ value: r.id, label: `${r.name} · ${r.department.name}` })),
+                      ]}
+                    />
+                    <SelectField<string>
+                      label="Manager"
+                      hint="Anyone in the chart on a higher level. Leave it to the role map unless this person reports to someone else."
+                      size="md"
+                      disabled={!role}
+                      value={manager ?? MAP}
+                      onValueChange={(value) => set({ manager: value ?? MAP })}
+                      options={[
+                        { value: MAP, label: "As the role map: whoever holds the role they report to" },
+                        ...managers.map((p) => ({
+                          value: p.id,
+                          label: `${p.full_name} · ${p.role?.name ?? ""}`,
+                        })),
                       ]}
                     />
                     <InputField

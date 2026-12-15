@@ -143,7 +143,9 @@ class People:
         """Who they report to: today, or on the day they start."""
         if person["role_id"] not in self.rolemap.roles:
             return None
-        return self.rolemap.resolve_holder(self.rolemap.reporting_role_id(person), exclude_id=person["id"])
+        return self.rolemap.chosen_manager(person) or self.rolemap.resolve_holder(
+            self.rolemap.reporting_role_id(person), exclude_id=person["id"]
+        )
 
     def view(self, person, full=True):
         rm = self.rolemap
@@ -168,6 +170,7 @@ class People:
             "level": {"id": role["level_id"], "name": rm.level_name(role["level_id"])} if role else None,
             "reporting_role": {"id": reporting, "name": rm.roles[reporting]["name"]} if reporting else None,
             "reports_to_role_id": person["reports_to_role_id"] if person["reports_to_role_id"] in rm.roles else None,
+            "reports_to_person_id": manager["id"] if manager and rm.chosen_manager(person) else None,
             "manager": self.view(manager, full=False) if manager else None,
             "start_date": person["start_date"],
             "end_date": person["end_date"],
@@ -311,10 +314,12 @@ def current_place(rolemap, person):
     touch it."""
     if person["role_id"] not in rolemap.roles:
         return None
+    chosen = rolemap.chosen_manager(person)
+    chosen_id = chosen["id"] if chosen else None
     try:
-        return rolemap.preview_person(person["role_id"], person["reports_to_role_id"], person["id"])
+        return rolemap.preview_person(person["role_id"], person["reports_to_role_id"], person["id"], chosen_id)
     except RuleError:
-        return rolemap.preview_person(person["role_id"], None, person["id"])
+        return rolemap.preview_person(person["role_id"], None, person["id"], chosen_id)
 
 
 def pending_moves(workspace):
@@ -432,12 +437,12 @@ class PeopleEndpoint(WorkspaceEndpoint):
             raise invalid(None, "There is no such person in this workspace's chart.", "not_found", 404)
         return person
 
-    def placing(self, body, rolemap, role_id, reports_to, person_id=None, current_role_id=None):
+    def placing(self, body, rolemap, role_id, reports_to, person_id=None, current_role_id=None, manager_id=None):
         """The review of where a person lands; a reporting role that says what the role map says is
         stored as none, so the person keeps following the role map. A deactivated role is refused unless
         they already hold it (current_role_id)."""
         rule(rolemap.check_assignable, role_id, current_role_id)
-        preview = rule(rolemap.preview_person, role_id, reports_to, person_id)
+        preview = rule(rolemap.preview_person, role_id, reports_to, person_id, manager_id)
         if reports_to == preview["default_reports_to_role_id"]:
             reports_to = None
         return preview, reports_to
@@ -507,7 +512,10 @@ class PeopleList(PeopleEndpoint):
         role_id = id_in(body, "role_id")
         if role_id is None:
             raise invalid("role_id", "Choose the person's role.")
-        preview, reports_to = self.placing(body, rolemap, role_id, id_in(body, "reports_to_role_id"))
+        manager_id = id_in(body, "reports_to_person_id")
+        preview, reports_to = self.placing(
+            body, rolemap, role_id, id_in(body, "reports_to_role_id"), manager_id=manager_id
+        )
         start = date_in(body, "start_date") or rolemap.today
         if is_review(request):
             return Response(
@@ -540,6 +548,7 @@ class PeopleList(PeopleEndpoint):
             email=email,
             role_id=role_id,
             reports_to_role_id=reports_to,
+            reports_to_person_id=manager_id,
             start_date=start,
         )
         self.history(workspace, person.id, HistoryKind.JOIN, rolemap, role_id, reports_to, start)
@@ -633,14 +642,24 @@ class PersonDetail(PeopleEndpoint):
             reports_to = None  # a new role follows the role map unless told otherwise
         else:
             reports_to = person["reports_to_role_id"]
+        manager_changed = "reports_to_person_id" in body
+        manager_id = id_in(body, "reports_to_person_id") if manager_changed else person["reports_to_person_id"]
+        if manager_changed and manager_id == person["reports_to_person_id"]:
+            manager_changed = False
         old_reports_to = person["reports_to_role_id"]
         old_role = rolemap.roles.get(person["role_id"])
         if old_role and old_reports_to == old_role["reports_to_role_id"]:
             old_reports_to = None
         if placing:
-            preview, reports_to = self.placing(body, rolemap, role_id, reports_to, person["id"], person["role_id"])
+            # A manager chosen earlier, and not changed now, holds only while they are above the new role.
+            kept = manager_id if manager_changed or rolemap.chosen_manager({**person, "role_id": role_id}) else None
+            preview, reports_to = self.placing(
+                body, rolemap, role_id, reports_to, person["id"], person["role_id"], manager_id=kept
+            )
         else:
-            preview = current_place(rolemap, person)
+            if manager_changed:
+                rule(rolemap.check_person_manager, role_id, manager_id, person["id"])
+            preview = current_place(rolemap, {**person, "reports_to_person_id": manager_id})
             if preview is None and end_changed and (end is None or end > today):
                 raise invalid(
                     "role_id",
@@ -704,6 +723,12 @@ class PersonDetail(PeopleEndpoint):
                     notes.append("the planned role change after it is cancelled")
                 if end <= today:
                     Role.objects.filter(acting_person_id=person["id"]).update(acting_person=None)
+        if manager_changed:
+            fields["reports_to_person_id"] = manager_id
+            if manager_id:
+                notes.append(f"manager chosen: {rolemap.people[manager_id]['full_name']}")
+            else:
+                notes.append("manager follows the role map again")
         if fields.get("full_name") not in (None, person["full_name"]):
             notes.append(f'renamed from "{person["full_name"]}"')
         if fields.get("start_date") not in (None, person["start_date"]):

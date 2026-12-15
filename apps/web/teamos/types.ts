@@ -163,6 +163,8 @@ export type TTeamosPerson = TTeamosPersonCard & {
   reporting_role: TTeamosNamed | null;
   /** Their own reporting role, only when it differs from the role map. */
   reports_to_role_id: string | null;
+  /** Their manager chosen by hand (anyone on a higher level), while it holds; null when the role map decides. */
+  reports_to_person_id: string | null;
   manager: TTeamosPersonCard | null;
   start_date: string;
   end_date: string | null;

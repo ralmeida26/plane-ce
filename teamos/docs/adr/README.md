@@ -20,6 +20,7 @@ Each file here records one decision about TeamOS: what we knew, what we chose, a
 | [0014](0014-retention.md)                                   | Retention: a setting per kind of row, removed by a daily cut, the audit trail kept unless an admin says | Accepted |
 | [0015](0015-company-answers-on-create-workspace.md)         | The company's time zone, industry and working week are asked on God mode's Create workspace form        | Accepted |
 | [0016](0016-workspace-settings-are-the-super-users.md)      | Workspace settings, but Members, are the super user's; invitations are the admins'                      | Accepted |
+| [0017](0017-a-manager-chosen-by-hand.md)                    | A manager can be chosen by hand, anyone on a higher level                                               | Accepted |
 
 ## Adding one
 

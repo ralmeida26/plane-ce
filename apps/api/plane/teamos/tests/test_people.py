@@ -549,3 +549,77 @@ class TestChart:
         data = client_for(company["newcomer"]).get(self.URL).json()
         assert data["me_id"] is None
         assert "Newcomer" not in [p["full_name"] for p in data["people"]]
+
+
+@pytest.mark.django_db
+class TestChosenManager:
+    """A manager chosen by hand: anyone in the chart on a higher level, over what the role map says."""
+
+    @pytest.fixture
+    def omar(self, company):
+        ops = Role.objects.create(
+            workspace=company["ws"], department=company["claims"], level=company["top"], name="Head of Operations"
+        )
+        login = user("omar")
+        WorkspaceMember.objects.create(workspace=company["ws"], member=login, role=15)
+        return Person.objects.create(
+            workspace=company["ws"], full_name="Omar", email=login.email, user=login, role=ops, start_date=LONG_AGO
+        )
+
+    def choose(self, company, name, manager_id):
+        hugo = Person.objects.get(full_name=name)
+        return client_for(company["hr"]).patch(f"{URL}{hugo.id}/", {"reports_to_person_id": manager_id}, format="json")
+
+    def profile(self, company, name):
+        person = Person.objects.get(full_name=name)
+        answer = client_for(company["hr"]).get(f"{URL}{person.id}/").json()
+        return {**answer["person"], "reports": answer["reports"]}
+
+    def test_a_chosen_manager_wins_over_the_role_map(self, company, omar):
+        assert self.profile(company, "Hugo")["manager"]["full_name"] == "Lena"
+        answer = self.choose(company, "Hugo", str(omar.id))
+        assert answer.status_code == 200, answer.json()
+        hugo = self.profile(company, "Hugo")
+        assert hugo["manager"]["full_name"] == "Omar" and hugo["reports_to_person_id"] == str(omar.id)
+        assert [p["full_name"] for p in self.profile(company, "Omar")["reports"]] == ["Hugo"]
+        assert "Hugo" not in [p["full_name"] for p in self.profile(company, "Lena")["reports"]]
+        assert (
+            Audit.objects.filter(action="person_changed").order_by("created_at").last().summary
+            == "Hugo: manager chosen: Omar"
+        )
+
+        # Back to the role map.
+        assert self.choose(company, "Hugo", None).status_code == 200
+        assert self.profile(company, "Hugo")["manager"]["full_name"] == "Lena"
+        assert Audit.objects.filter(action="person_changed").order_by("created_at").last().summary == (
+            "Hugo: manager follows the role map again"
+        )
+
+    def test_the_manager_is_on_a_higher_level(self, company):
+        harper = Person.objects.get(full_name="Harper")
+        refused = self.choose(company, "Hugo", str(harper.id))
+        assert refused.status_code == 409
+        assert refused.json()["error"] == (
+            'Harper is on "Staff", which is not above "Staff": a manager is on a higher level.'
+        )
+        refused = self.choose(company, "Hugo", str(Person.objects.get(full_name="Hugo").id))
+        assert refused.json()["error"] == "A person cannot be their own manager."
+
+    def test_once_they_leave_the_role_map_answers_again(self, company, omar):
+        assert self.choose(company, "Hugo", str(omar.id)).status_code == 200
+        Person.objects.filter(id=omar.id).update(end_date=datetime.date(2021, 1, 1))
+        hugo = self.profile(company, "Hugo")
+        assert hugo["manager"]["full_name"] == "Lena" and hugo["reports_to_person_id"] is None
+
+    def test_adding_someone_with_a_chosen_manager(self, company, omar):
+        newcomer = company["newcomer"]
+        body = {
+            "user_id": str(newcomer.id),
+            "role_id": str(company["handler_role"].id),
+            "reports_to_person_id": str(omar.id),
+        }
+        review = client_for(company["hr"]).post(URL + "?review=1", body, format="json").json()["review"]
+        assert review["manager"]["full_name"] == "Omar"
+        assert "Their manager is chosen by hand: Omar, for this person only." in review["notes"]
+        assert client_for(company["hr"]).post(URL, body, format="json").status_code == 201
+        assert Person.objects.get(user=newcomer).reports_to_person_id == omar.id
