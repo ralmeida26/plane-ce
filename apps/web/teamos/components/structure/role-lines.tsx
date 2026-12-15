@@ -6,7 +6,6 @@
 import { sortBy } from "lodash-es";
 import Link from "next/link";
 import { Badge } from "@makeplane/propel/components/badge";
-import { cn } from "@plane/utils";
 import { TreeBranch, TreeItem, TreeRoot } from "@/teamos/components/chart/tree";
 import type { TTeamosRole, TTeamosStructure } from "@/teamos/types";
 
@@ -55,9 +54,7 @@ export function RoleLines({ workspaceSlug, structure }: { workspaceSlug: string;
       <div className="overflow-x-auto">
         <TreeRoot label="Reporting lines">{order(tops).map(node)}</TreeRoot>
       </div>
-      <p className="text-body-xs-regular text-tertiary">
-        Each box is a role, under the role it reports to. A dashed box is a vacant role.
-      </p>
+      <p className="text-body-xs-regular text-tertiary">Each box is a role, under the role it reports to.</p>
     </div>
   );
 }
@@ -73,28 +70,21 @@ function RoleBox({
   department: string;
   level: string;
 }) {
-  const vacant = role.holders.length === 0;
   const person = (p: { id: string; full_name: string }) => (
     <Link key={p.id} href={`/${workspaceSlug}/teamos/people/${p.id}/`} className="hover:underline">
       {p.full_name}
     </Link>
   );
   return (
-    <div
-      className={cn(
-        "flex w-72 flex-col gap-0.5 rounded-md border px-3 py-2",
-        vacant ? "border-dashed border-strong" : "border-subtle bg-layer-1"
-      )}
-    >
+    <div className="flex w-72 flex-col gap-0.5 rounded-md border border-subtle bg-layer-1 px-3 py-2">
       <span className="flex items-center gap-2 text-body-sm-medium text-primary">
         {role.name}
         {role.is_lead && <Badge variant="brand" size="sm" label="Lead role" />}
       </span>
       <span className="text-body-xs-regular text-secondary">{[department, level].filter(Boolean).join(" · ")}</span>
-      <span className="text-body-xs-regular text-tertiary">
-        {vacant ? "Vacant" : <>Held by {role.holders.map((p, i) => [i ? ", " : null, person(p)])}</>}
-        {role.acting_person && <> · acting: {person(role.acting_person)}</>}
-      </span>
+      {role.acting_person && (
+        <span className="text-body-xs-regular text-tertiary">Acting: {person(role.acting_person)}</span>
+      )}
     </div>
   );
 }

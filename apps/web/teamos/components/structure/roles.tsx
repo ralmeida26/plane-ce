@@ -93,16 +93,7 @@ export const StructureRoles = observer(function StructureRoles({
       {view === "lines" && <RoleLines workspaceSlug={workspaceSlug} structure={structure} />}
       {view === "list" && (
         <StructureTable
-          head={[
-            "Role",
-            "Department",
-            words.Level,
-            "Reports to",
-            "Members",
-            "Held by",
-            "Acting holder",
-            ...(canEdit ? [""] : []),
-          ]}
+          head={["Role", "Department", words.Level, "Reports to", "Members", "Acting holder", ...(canEdit ? [""] : [])]}
           empty="No roles yet."
         >
           {roles.map((role) => (
@@ -121,13 +112,6 @@ export const StructureRoles = observer(function StructureRoles({
               <td className={cell}>{levelName(role.level_id)}</td>
               <td className={cell}>{roleName(role.reports_to_role_id) ?? "No one"}</td>
               <td className={cell}>{role.member_count}</td>
-              <td className={cell}>
-                {role.holders.length ? (
-                  role.holders.map((person) => person.full_name).join(", ")
-                ) : (
-                  <span className="text-tertiary">Vacant</span>
-                )}
-              </td>
               <td className={cell}>{role.acting_person?.full_name ?? "—"}</td>
               {canEdit && (
                 <td className={cell}>
