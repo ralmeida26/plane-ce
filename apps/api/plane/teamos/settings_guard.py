@@ -8,7 +8,8 @@ sidebar and its pages), and Plane's views behind the others refuse them: General
 workspace, PATCH and DELETE of `workspace`), Webhooks (every method of `webhooks`) and Exports (every method of
 `export-issues`). Members and guests keep what Plane gives them. One middleware does it, by the name of the URL
 Plane resolved, so Plane's views carry no marked line each; it is listed in Plane's MIDDLEWARE (settings/common.py)
-after Django's authentication, whose session sets request.user.
+after Django's authentication, whose session sets request.user. It also has each change written to the audit
+trail (settings_log).
 
 The company's industry and working week, on the General page, are the super user's too
 (workspace_settings.COMPANY_SUPER_USER_ONLY).
@@ -20,6 +21,7 @@ Plane's Members page reads for every reader before the members, and which answer
 
 from django.http import JsonResponse
 
+from . import settings_log
 from .members import SUPER_USER_ONLY, is_instance_admin
 from .plane import ROLE, WorkspaceMember
 
@@ -79,15 +81,19 @@ class SettingsGuard:
         self.get_response = get_response
 
     def __call__(self, request):
-        return self.get_response(request)
+        response = self.get_response(request)
+        settings_log.after(request, response)  # what was changed, once Plane's view has made it
+        return response
 
     def process_view(self, request, view_func, view_args, view_kwargs):
         match = getattr(request, "resolver_match", None)
         if match is None:
             return None
         if match.url_name == "workspace-invitations":
-            return invitations_answer(request.user, view_kwargs.get("slug"), request.method, "pk" in view_kwargs)
-        reason = refusal(request.user, view_kwargs.get("slug"), match.url_name, request.method)
-        if reason is None:
-            return None
-        return JsonResponse({"error": reason, "error_code": SUPER_USER_ONLY}, status=403)
+            answer = invitations_answer(request.user, view_kwargs.get("slug"), request.method, "pk" in view_kwargs)
+        else:
+            reason = refusal(request.user, view_kwargs.get("slug"), match.url_name, request.method)
+            answer = reason and JsonResponse({"error": reason, "error_code": SUPER_USER_ONLY}, status=403)
+        if answer is None:
+            settings_log.before(request, match.url_name, view_kwargs)
+        return answer

@@ -23,6 +23,7 @@ from plane.db.models import (
     State,
     User,
     UserNotificationPreference,
+    Webhook,
     Workspace,
     WorkspaceMember,
     WorkspaceMemberInvite,
@@ -55,6 +56,7 @@ __all__ = [
     "State",
     "User",
     "UserNotificationPreference",
+    "Webhook",
     "Workspace",
     "WorkspaceMember",
     "WorkspaceMemberInvite",
@@ -301,4 +303,3 @@ def archive_work_item(actor, issue, origin=None, automation=False):
     with impersonate(actor):
         issue.save()
     return issue
-

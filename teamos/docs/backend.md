@@ -259,6 +259,18 @@ Who does what with Plane's workspace settings ([ADR 0016](adr/0016-workspace-set
 
 The middleware reads the session's user (Django's authentication), as the web app signs in; a test reaches it with `force_login` (`test_settings_guard.py`).
 
+**Every change on the settings pages is written to the audit trail** (`settings_log.py`, area `workspace`), with who, when, and the values before and after. The same middleware reads what a change is about before Plane's view runs, and writes the row once the view answers with success, so a refused or failed change writes nothing and Plane's views carry no marked line each. Only the web app's session is seen: a client of Plane's API with a token is not written.
+
+| Page     | What is written                                                                                                          | Action                                                                              |
+| -------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| General  | The name, company size and time zone, each changed field from and to; the logo changed or removed; the workspace deleted | `general_changed`, `logo_changed`, `workspace_deleted`                              |
+| Members  | A member deactivated (Plane's Remove), someone leaving                                                                   | `member_deactivated`, `member_left`                                                 |
+| Members  | An invitation sent with Plane's Invite form, one row per address; an invitation's access changed                         | `invitation_sent`, `invitation_role_changed`                                        |
+| Webhooks | Added (with its events), changed (address, on or off, events), a new secret key (never the key), removed                 | `webhook_added`, `webhook_changed`, `webhook_secret_regenerated`, `webhook_removed` |
+| Exports  | Work items exported, how many projects and as what                                                                       | `work_items_exported`                                                               |
+
+Written elsewhere already: a role change (`members.record_role_change`), reactivating (`members.reactivate`), cancelling, resending and expiring an invitation (`invitations.py`), and the company's industry and working week (`workspace_settings.py`, area `settings`).
+
 ## Invitations
 
 Plane's invitations never expire, and Plane cannot send one again: inviting an address that has an invitation answers "Emails sent successfully" and sends nothing. `invitations.py` adds both:
