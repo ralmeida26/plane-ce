@@ -10,7 +10,7 @@ import uuid
 import pytest
 from django.utils import timezone
 
-from plane.db.models import User
+from plane.db.models import User, WorkspaceMember
 from plane.teamos import jobs
 from plane.license.models import InstanceAdmin
 from plane.teamos.models import Audit, Level, Person, PersonHistory, Role
@@ -124,8 +124,10 @@ class TestLine:
             name="Trainee",
             reports_to_role=company["handler_role"],
         )
+        tia = user("tia")  # tia@example.com, who has joined
+        WorkspaceMember.objects.create(workspace=company["ws"], member=tia, role=15)
         return Person.objects.create(
-            workspace=company["ws"], full_name="Tia", email="tia@example.com", role=role, start_date=LONG_AGO
+            workspace=company["ws"], full_name="Tia", email=tia.email, user=tia, role=role, start_date=LONG_AGO
         )
 
     def line(self, company, person, who="handler"):

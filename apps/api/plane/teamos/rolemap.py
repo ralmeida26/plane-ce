@@ -146,8 +146,21 @@ class RoleMap:
 
     # ---- people in the chart ----------------------------------------------------------------
     def is_active(self, person):
-        return person["start_date"] <= self.today and (
-            person.get("end_date") is None or person["end_date"] > self.today
+        return (
+            person["start_date"] <= self.today
+            and (person.get("end_date") is None or person["end_date"] > self.today)
+            and not self.is_waiting(person)
+        )
+
+    def is_waiting(self, person):
+        """Invited, and not joined yet: no login, and the login that joins with their email will be linked
+        (login_state "waiting"). They are in the chart only once they join. Someone whose login an editor
+        took off by hand (link_by_email false) is not waiting."""
+        return (
+            not person.get("user_id")
+            and bool(person.get("email"))
+            and person.get("link_by_email", True)
+            and (person.get("end_date") is None or person["end_date"] > self.today)
         )
 
     def is_upcoming(self, person):
@@ -405,7 +418,8 @@ class RoleMap:
             (
                 p["full_name"]
                 for p in self.people.values()
-                if p["reports_to_role_id"] == role_id and (self.is_active(p) or self.is_upcoming(p))
+                if p["reports_to_role_id"] == role_id
+                and (self.is_active(p) or self.is_upcoming(p) or self.is_waiting(p))
             ),
             key=str.lower,
         )
@@ -459,6 +473,11 @@ class RoleMap:
             )
         if any(self.is_upcoming(p) and p["role_id"] == role_id for p in self.people.values()):
             raise RuleError("Someone is due to start in this role: give them another role first.")
+        if any(self.is_waiting(p) and p["role_id"] == role_id for p in self.people.values()):
+            raise RuleError(
+                "Someone invited to this role has not joined yet: give them another role first, or cancel their "
+                "invitation."
+            )
         children = self.children(role_id)
         if children:
             names = ", ".join(f'"{r["name"]}"' for r in children[:3])

@@ -106,6 +106,35 @@ class TestInviteFirst:
         assert logins.end_uninvited(company["ws"], None, company["handler"].email, today_of(company)) == 0
         assert not Audit.objects.filter(action="person_left_invitation_cancelled").exists()
 
+    def test_someone_invited_is_in_the_chart_only_once_they_join(self, company):
+        invite(company, "nina@example.com")
+        assert add(company, email="nina@example.com", full_name="Nina").status_code == 201
+        chart = client_for(company["hr"]).get("/api/teamos/workspaces/harbour/chart/").json()
+        assert "Nina" not in str(chart)
+        nina = next(p for p in listing(company)["people"] if p["full_name"] == "Nina")
+        assert nina["status"] == "invited"
+
+        join(company, user("nina"))
+        nina = next(p for p in listing(company)["people"] if p["full_name"] == "Nina")
+        assert nina["status"] == "active"
+        assert "Nina" in str(client_for(company["hr"]).get("/api/teamos/workspaces/harbour/chart/").json())
+
+    def test_a_role_held_by_someone_invited_is_not_retired(self, company):
+        invite(company, "nina@example.com")
+        role = Role.objects.create(
+            workspace=company["ws"],
+            department=company["claims"],
+            level=company["staff"],
+            name="Clerk",
+            reports_to_role=company["head_role"],
+        )
+        assert add(company, email="nina@example.com", full_name="Nina", role_id=str(role.id)).status_code == 201
+        refused = client_for(company["hr"]).delete(f"/api/teamos/workspaces/harbour/structure/roles/{role.id}/")
+        assert refused.status_code == 409
+        assert refused.json()["error"] == (
+            "Someone invited to this role has not joined yet: give them another role first, or cancel their invitation."
+        )
+
     def test_an_address_nobody_invited_is_refused(self, company):
         answer = add(company, email="stranger@example.com", full_name="Stranger")
         assert answer.status_code == 400
@@ -326,4 +355,3 @@ class TestReactivating:
         assert hugo["status"] == "active" and hugo["end_date"] is None
         assert Audit.objects.get(action="person_returned_to_workspace").actor_name == "System"
         assert jobs.run_for(company["ws"], ["sync logins"]) == {"sync logins": 0}
-

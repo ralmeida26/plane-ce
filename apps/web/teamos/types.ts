@@ -141,7 +141,8 @@ export type TTeamosStructureChange = {
 };
 
 /** Whether a person is in the chart today, is due to start, or has left. */
-export type TTeamosPersonStatus = "active" | "upcoming" | "left";
+/** invited: added with an invitation, and in the chart once they join. */
+export type TTeamosPersonStatus = "active" | "invited" | "upcoming" | "left";
 
 type TTeamosNamed = { id: string; name: string };
 

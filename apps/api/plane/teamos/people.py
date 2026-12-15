@@ -117,6 +117,8 @@ class People:
     def status(self, person):
         if person["id"] in self.rolemap.active:
             return "active"
+        if self.rolemap.is_waiting(person):
+            return "invited"  # in the chart once they join
         return "upcoming" if self.rolemap.is_upcoming(person) else "left"
 
     def visible(self, person):
