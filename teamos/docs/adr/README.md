@@ -23,6 +23,7 @@ Each file here records one decision about TeamOS: what we knew, what we chose, a
 | [0017](0017-a-manager-chosen-by-hand.md)                    | A manager can be chosen by hand, anyone on a higher level                                               | Accepted                  |
 | [0018](0018-god-mode-setup-checks-the-address-first.md)     | God mode's setup checks the address first, with an emailed code                                         | Accepted                  |
 | [0019](0019-passwords-in-the-web-app-too.md)                | Passwords in the web app too, beside the emailed code                                                   | Accepted                  |
+| [0020](0020-workspace-admins-place-people.md)               | Workspace admins place people: role, reporting role and manager                                         | Accepted                  |
 
 ## Adding one
 

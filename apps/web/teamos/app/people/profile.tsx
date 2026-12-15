@@ -37,7 +37,7 @@ function ProfilePage() {
   const profile = getProfile(id);
   const error = getError(id);
   // The edit form takes its roles from the list.
-  useSWR(slug && profile?.can_edit ? `TEAMOS_PEOPLE_${slug}` : null, () => fetchPeople(slug), {
+  useSWR(slug && (profile?.can_edit || profile?.can_place) ? `TEAMOS_PEOPLE_${slug}` : null, () => fetchPeople(slug), {
     revalidateIfStale: false,
     revalidateOnFocus: false,
   });
@@ -116,7 +116,7 @@ function ProfilePage() {
               </p>
             </div>
           </div>
-          {profile.can_edit && (
+          {(profile.can_edit || profile.can_place) && (
             <Button
               variant="secondary"
               size="sm"

@@ -112,6 +112,8 @@ class People:
         self.rolemap = rolemap or RoleMap.load(workspace.id, self.today)
         self.members = members_of(workspace)
         self.can_edit = access.edits_chart
+        # A workspace admin places people too: role, reporting role and manager (ADR 0020).
+        self.can_place = access.assigns_designations
         me = next((p for p in self.rolemap.people.values() if p["user_id"] == access.user.id), None)
         self.me_id = me["id"] if me else None
 
@@ -192,14 +194,16 @@ class People:
         )
         out = {
             "can_edit": self.can_edit,
+            "can_place": self.can_place,
             "edit_refusal": self.access.chart_refusal(),
             "today": self.today,
             # Who reads it, in the chart or not (a parked login, or a workspace admin outside the chart).
             "me_id": self.me_id,
             "people": [self.view(p) for p in people],
         }
-        if self.can_edit:
+        if self.can_place:
             out["roles"] = role_options(rm)
+        if self.can_edit:
             linked = {p["user_id"] for p in rm.people.values() if p["user_id"]}
             people_by_id = rm.people
             out["planned_moves"] = [
@@ -257,6 +261,7 @@ class People:
         team = rm.department_members(department_id) if department_id else []
         return {
             "can_edit": self.can_edit,
+            "can_place": self.can_place,
             "person": view,
             "department_path": rm.department_path(department_id) if department_id else [],
             "reports": [self.view(p, full=False) for p in sorted(rm.reports_of(person["id"]), key=by_name)],
@@ -411,20 +416,31 @@ def apply_planned_moves(workspace, today):
 
 
 # ---- the views ----------------------------------------------------------------------------------
-# What a workspace admin may send when they only give someone a role (AXX-92): no reporting line of their own and
-# no start date, which change the chart and stay the instance admin's.
-ASSIGNING_FIELDS = {"user_id", "email", "full_name", "role_id", "invite_role", "reports_to_role_id"}
+# What a workspace admin may send when they place someone (AXX-92, ADR 0020): a role, a reporting role of their
+# own and a manager chosen by hand. A start date stays the instance admin's.
+ASSIGNING_FIELDS = {
+    "user_id",
+    "email",
+    "full_name",
+    "role_id",
+    "invite_role",
+    "reports_to_role_id",
+    "reports_to_person_id",
+}
+# What a workspace admin may change on someone already in the chart: where they sit, today. Their name, email,
+# login, dates and planned moves stay the instance admin's.
+PLACING_FIELDS = {"role_id", "reports_to_role_id", "reports_to_person_id"}
 
 
 def only_assigning(body, allowed=ASSIGNING_FIELDS):
-    """The body gives a role and nothing an editor of the chart alone may change."""
-    return set(body) <= allowed and body.get("reports_to_role_id") in (None, "")
+    """The body places someone and changes nothing an editor of the chart alone may change."""
+    return set(body) <= allowed
 
 
 class PeopleEndpoint(WorkspaceEndpoint):
     def editing(self, assigning=False):
         """The workspace and its role map, once the user may change them: the instance admin; or, when the
-        change only gives someone a role (assigning), an admin of the workspace too."""
+        change only places someone (assigning: role, reporting role, manager), an admin of the workspace too."""
         if assigning:
             self.access.require_designation_assigner()
         else:
@@ -643,7 +659,7 @@ class PersonDetail(PeopleEndpoint):
     @transaction.atomic
     def patch(self, request, slug, person_id):
         body = body_of(request)
-        workspace, rolemap = self.editing(assigning=only_assigning(body, {"role_id"}))
+        workspace, rolemap = self.editing(assigning=only_assigning(body, PLACING_FIELDS))
         today = rolemap.today
         person = self.person(rolemap, person_id)
         fields, notes = {}, []

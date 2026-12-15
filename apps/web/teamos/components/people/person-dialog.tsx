@@ -77,6 +77,9 @@ export function PersonDialog({
 }: TPersonDialogProps) {
   const { review: reviewChange, save } = useTeamosPeople();
   const roles = people.roles ?? [];
+  // A workspace admin changes where someone sits, today: role, reporting role, manager (ADR 0020). Everything
+  // else of a person, and a later effective date, stays the instance admin's.
+  const editor = people.can_edit;
   const candidates = people.can_be_added ?? [];
   const invitations = people.invited ?? [];
   const day = (date: string) => renderFormattedDate(date) ?? date;
@@ -167,6 +170,12 @@ export function PersonDialog({
       };
     }
     const out: Record<string, unknown> = {};
+    if (!editor) {
+      if (form.roleId !== (person.role?.id ?? null)) out.role_id = form.roleId;
+      if (reportsTo !== person.reports_to_role_id || out.role_id) out.reports_to_role_id = reportsTo;
+      if (manager !== person.reports_to_person_id) out.reports_to_person_id = manager;
+      return out;
+    }
     if (form.name.trim() !== person.full_name) out.full_name = form.name.trim();
     if (form.roleId !== (person.role?.id ?? null)) out.role_id = form.roleId;
     if (reportsTo !== person.reports_to_role_id || out.role_id) out.reports_to_role_id = reportsTo;
@@ -279,16 +288,18 @@ export function PersonDialog({
                           Plane&apos;s workspace settings (Members) first, then add them here.
                         </p>
                       ))}
-                    <InputField
-                      size="lg"
-                      orientation="vertical"
-                      name="full_name"
-                      label="Name in the chart"
-                      required
-                      value={form.name}
-                      onChange={(event) => set({ name: event.target.value })}
-                    />
-                    {person && (
+                    {(editor || !person) && (
+                      <InputField
+                        size="lg"
+                        orientation="vertical"
+                        name="full_name"
+                        label="Name in the chart"
+                        required
+                        value={form.name}
+                        onChange={(event) => set({ name: event.target.value })}
+                      />
+                    )}
+                    {person && editor && (
                       <>
                         <InputField
                           size="lg"
@@ -354,18 +365,20 @@ export function PersonDialog({
                         })),
                       ]}
                     />
-                    <InputField
-                      size="lg"
-                      orientation="vertical"
-                      name="start_date"
-                      type="date"
-                      label="Start date"
-                      description="The day they join the chart. Until then they are listed as starting later."
-                      required
-                      value={form.startDate}
-                      onChange={(event) => set({ startDate: event.target.value })}
-                    />
-                    {moving && (
+                    {editor && (
+                      <InputField
+                        size="lg"
+                        orientation="vertical"
+                        name="start_date"
+                        type="date"
+                        label="Start date"
+                        description="The day they join the chart. Until then they are listed as starting later."
+                        required
+                        value={form.startDate}
+                        onChange={(event) => set({ startDate: event.target.value })}
+                      />
+                    )}
+                    {moving && editor && (
                       <InputField
                         size="lg"
                         orientation="vertical"
@@ -378,7 +391,7 @@ export function PersonDialog({
                         onChange={(event) => set({ effectiveDate: event.target.value })}
                       />
                     )}
-                    {person && (
+                    {person && editor && (
                       <InputField
                         size="lg"
                         orientation="vertical"

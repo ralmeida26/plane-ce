@@ -205,6 +205,8 @@ export type TTeamosCandidate = { user_id: string; name: string; email: string; i
 /** GET …/people/: the people in the chart; roles and can_be_added only for whoever may edit it. */
 export type TTeamosPeople = {
   can_edit: boolean;
+  /** The instance admin or a workspace admin: may change someone's role, reporting role and manager (ADR 0020). */
+  can_place: boolean;
   edit_refusal: string | null;
   today: string;
   /** The reader's own person, in the chart or not yet; null for a login outside it. */
@@ -221,6 +223,8 @@ export type TTeamosPeople = {
 /** GET …/people/<id>/: a profile. */
 export type TTeamosProfile = {
   can_edit: boolean;
+  /** As TTeamosPeople's: "Change" with the role, reporting role and manager only, for a workspace admin. */
+  can_place: boolean;
   person: TTeamosPerson;
   department_path: string[];
   reports: TTeamosPersonCard[];

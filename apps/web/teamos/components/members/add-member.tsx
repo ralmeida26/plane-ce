@@ -71,8 +71,8 @@ const blank = (): TForm => ({
  * "Add member" in Plane's Members settings: invite one person or several, and place each in the org chart in
  * the same save (department, role, who they report to, start date); all or none (people/invite/): "Send invitation" sends Plane's invitation and places them, with a department, level or role that is not there yet
  * added from the dialog. Plane's own invite, for several people at once without a place in the chart, stays one
- * click away. A workspace admin gives the role (their designation) from the roles there are, and nothing else of the
- * chart: only the instance admin adds departments or roles, a reporting line or a start date. Anyone else gets
+ * click away. A workspace admin places them from the roles there are, with who they report to (ADR 0020): only the
+ * instance admin adds departments or roles, or gives a start date. Anyone else gets
  * Plane's invite as it was.
  */
 export const TeamosAddMember = observer(function TeamosAddMember(props: TSendWorkspaceInvitationModalProps) {
@@ -157,7 +157,7 @@ function AddMemberForm({
     invite_role: Number(form.access),
     full_name: form.name.trim(),
     role_id: form.roleId,
-    reports_to_role_id: form.reportsTo === MAP || !editor ? null : form.reportsTo,
+    reports_to_role_id: form.reportsTo === MAP ? null : form.reportsTo,
     ...(form.startDate && editor ? { start_date: form.startDate } : {}),
   });
 
@@ -388,29 +388,29 @@ function PersonFields({
           onCancel={() => onAdding(null)}
         />
       )}
-      {editor && (
-        <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <SelectField<string>
-              label="Reports to"
-              hint="Only roles on a higher level. Leave it to the role map unless this person is the exception."
-              size="md"
-              disabled={!role || adding === "role"}
-              value={adding === "manager" ? NEW : above.some((r) => r.id === form.reportsTo) ? form.reportsTo : MAP}
-              onValueChange={(value) => {
-                if (value === NEW) return onAdding("manager");
-                onAdding(null);
-                onChange({ reportsTo: value ?? MAP });
-              }}
-              options={[
-                {
-                  value: MAP,
-                  label: roleMapsTo ? `As the role map: ${roleMapsTo.name}` : "As the role map: no one",
-                },
-                ...above.map((r) => ({ value: r.id, label: `${r.name} · ${departmentName(r.department_id)}` })),
-                { value: NEW, label: "+ New role to report to…" },
-              ]}
-            />
+      <>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <SelectField<string>
+            label="Reports to"
+            hint="Only roles on a higher level. Leave it to the role map unless this person is the exception."
+            size="md"
+            disabled={!role || adding === "role"}
+            value={adding === "manager" ? NEW : above.some((r) => r.id === form.reportsTo) ? form.reportsTo : MAP}
+            onValueChange={(value) => {
+              if (value === NEW) return onAdding("manager");
+              onAdding(null);
+              onChange({ reportsTo: value ?? MAP });
+            }}
+            options={[
+              {
+                value: MAP,
+                label: roleMapsTo ? `As the role map: ${roleMapsTo.name}` : "As the role map: no one",
+              },
+              ...above.map((r) => ({ value: r.id, label: `${r.name} · ${departmentName(r.department_id)}` })),
+              ...(editor ? [{ value: NEW, label: "+ New role to report to…" }] : []),
+            ]}
+          />
+          {editor && (
             <InputField
               size="lg"
               orientation="vertical"
@@ -421,20 +421,20 @@ function PersonFields({
               value={form.startDate}
               onChange={(event) => onChange({ startDate: event.target.value })}
             />
-          </div>
-          {adding === "manager" && role && (
-            <NewRole
-              title="New role to report to"
-              slug={slug}
-              structure={structure}
-              departmentId={null}
-              aboveRank={rank(role.level_id)}
-              onAdded={(id) => onAdded({ reportsTo: id })}
-              onCancel={() => onAdding(null)}
-            />
           )}
-        </>
-      )}
+        </div>
+        {adding === "manager" && role && (
+          <NewRole
+            title="New role to report to"
+            slug={slug}
+            structure={structure}
+            departmentId={null}
+            aboveRank={rank(role.level_id)}
+            onAdded={(id) => onAdded({ reportsTo: id })}
+            onCancel={() => onAdding(null)}
+          />
+        )}
+      </>
     </fieldset>
   );
 }
