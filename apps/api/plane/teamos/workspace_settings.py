@@ -70,16 +70,19 @@ class Definition:
     help: str
     # Set: only an admin of the workspace changes it, and this is why (the refusal, for anyone else).
     admin_only: str | None = None
+    # And only the super user (the instance admin), not any admin: admin_only is the reason.
+    super_user_only: bool = False
     choices: tuple = ()  # for "choice": (value, label) pairs
 
     def label_of(self, value):
         return dict(self.choices).get(value, value)
 
 
-# The industry and working week sit on Plane's General workspace settings page, which only its admins change.
-COMPANY_ADMIN_ONLY = (
-    "Only an admin of the workspace changes the industry and the working days and hours, on the workspace's General "
-    "settings page."
+# The industry and working week sit on Plane's General workspace settings page, which only the super user opens
+# (settings_guard.py).
+COMPANY_SUPER_USER_ONLY = (
+    "Only the super user (the instance admin) changes the industry and the working days and hours, on the "
+    "workspace's General settings page."
 )
 
 SETTINGS = {
@@ -90,7 +93,8 @@ SETTINGS = {
         0,
         "Industry",
         "The industry the company works in.",
-        admin_only=COMPANY_ADMIN_ONLY,
+        admin_only=COMPANY_SUPER_USER_ONLY,
+        super_user_only=True,
         choices=tuple((name, name) for name in INDUSTRIES),
     ),
     "working_week": Definition(
@@ -100,7 +104,8 @@ SETTINGS = {
         0,
         "Working days and hours",
         "The days the company works and its hours on each of them, for timing KPIs and deadlines.",
-        admin_only=COMPANY_ADMIN_ONLY,
+        admin_only=COMPANY_SUPER_USER_ONLY,
+        super_user_only=True,
     ),
     "level_term": Definition(
         "Level",
@@ -282,6 +287,15 @@ def terms(workspace, values=None):
     return {"level": term, "levels": plural(term)}
 
 
+def may_change(access, setting):
+    """Whether this reader, who may edit the settings at all, may change this one."""
+    if setting.admin_only is None:
+        return True
+    if setting.super_user_only:
+        return access.edits_chart  # the instance admin
+    return access.is_admin
+
+
 def listing(access, values=None):
     """What GET answers: every setting with its value, default, label, help and limits, and whether the reader may
     change it."""
@@ -298,7 +312,7 @@ def listing(access, values=None):
                 "help": setting.help,
                 "min": setting.low,
                 "max": setting.high,
-                "editable": can_edit and (setting.admin_only is None or access.is_admin),
+                "editable": can_edit and may_change(access, setting),
                 "admin_only": setting.admin_only,
                 "choices": [{"value": value, "label": label} for value, label in setting.choices],
             }
@@ -386,8 +400,9 @@ def change(access, body):
         before = values_of(workspace)
         changed = {key: value for key, value in wanted.items() if value != before[key]}
         for key in changed:
-            if SETTINGS[key].admin_only and not access.is_admin:
-                raise TeamosError(SETTINGS[key].admin_only, code="admin_only", status=403)
+            if not may_change(access, SETTINGS[key]):
+                code = "super_user_only" if SETTINGS[key].super_user_only else "admin_only"
+                raise TeamosError(SETTINGS[key].admin_only, code=code, status=403)
         for key, value in changed.items():
             Setting.objects.update_or_create(workspace=workspace, key=key, defaults={"value": value})
         if changed:

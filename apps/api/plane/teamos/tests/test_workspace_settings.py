@@ -173,22 +173,23 @@ WEEK = {"days": ["mon", "tue", "wed", "thu", "fri"], "start": "09:00", "end": "1
 
 @pytest.mark.django_db
 class TestTheIndustry:
-    def test_only_an_admin_changes_the_industry_and_the_working_week(self, company):
-        hr = client_for(company["hr"])
-        editable = {row["key"]: row["editable"] for row in hr.get(URL).json()["settings"]}
+    def test_only_the_super_user_changes_the_industry_and_the_working_week(self, company):
+        admin = client_for(company["admin"])  # an admin of the workspace, not the instance admin
+        editable = {row["key"]: row["editable"] for row in admin.get(URL).json()["settings"]}
         assert editable["industry"] is False and editable["working_week"] is False
+        assert editable["notification_days"] is True
         for key, value in (("industry", "Insurance"), ("working_week", {**WEEK, "days": ["mon"]})):
-            answer = hr.patch(URL, {key: value}, format="json")
+            answer = admin.patch(URL, {key: value}, format="json")
             assert answer.status_code == 403
-            assert answer.json() == {"error": workspace_settings.COMPANY_ADMIN_ONLY, "code": "admin_only"}
+            assert answer.json() == {"error": workspace_settings.COMPANY_SUPER_USER_ONLY, "code": "super_user_only"}
         assert not Setting.objects.exists()
 
     def test_one_is_picked_and_changed_but_not_cleared(self, company):
-        admin = client_for(company["admin"])
-        answer = admin.patch(URL, {"industry": "Insurance"}, format="json")
+        hr = client_for(company["hr"])
+        answer = hr.patch(URL, {"industry": "Insurance"}, format="json")
         assert answer.json()["changed"] == ["industry"]
         assert workspace_settings.get(company["ws"], "industry") == "Insurance"
-        assert admin.patch(URL, {"industry": "Other"}, format="json").json()["changed"] == ["industry"]
+        assert hr.patch(URL, {"industry": "Other"}, format="json").json()["changed"] == ["industry"]
         summaries = list(Audit.objects.filter(area="settings").order_by("created_at").values_list("summary", flat=True))
         assert summaries == [
             'Changed settings: Industry, none → "Insurance"',
@@ -197,7 +198,7 @@ class TestTheIndustry:
 
     @pytest.mark.parametrize("value", ["Space travel", "insurance", "", 3, None])
     def test_one_off_the_list_is_refused(self, company, value):
-        answer = client_for(company["admin"]).patch(URL, {"industry": value}, format="json")
+        answer = client_for(company["hr"]).patch(URL, {"industry": value}, format="json")
         assert answer.status_code == 400
         assert answer.json()["error"] == "Industry: pick one from the list."
 
@@ -214,7 +215,7 @@ class TestTheWorkingWeek:
 
     def test_a_sunday_to_thursday_week_is_saved_in_week_order(self, company):
         sent = {"days": ["thu", "sun", "mon", "tue", "wed", "mon"], "start": "08:30", "end": "17:30"}
-        answer = client_for(company["admin"]).patch(URL, {"working_week": sent}, format="json")
+        answer = client_for(company["hr"]).patch(URL, {"working_week": sent}, format="json")
         assert answer.status_code == 200
         assert values(answer.json())["working_week"] == {
             "days": ["mon", "tue", "wed", "thu", "sun"],
@@ -229,7 +230,7 @@ class TestTheWorkingWeek:
         assert workspace_settings.working_week(company["ws"]).weekdays == frozenset({6, 0, 1, 2, 3})
 
     def test_the_same_week_sent_again_is_not_a_change(self, company):
-        answer = client_for(company["admin"]).patch(URL, {"working_week": dict(WEEK)}, format="json")
+        answer = client_for(company["hr"]).patch(URL, {"working_week": dict(WEEK)}, format="json")
         assert answer.json()["changed"] == []
         assert not Setting.objects.exists()
 
@@ -253,7 +254,7 @@ class TestTheWorkingWeek:
         ],
     )
     def test_a_refused_week_says_why(self, company, week, reason):
-        answer = client_for(company["admin"]).patch(URL, {"working_week": week}, format="json")
+        answer = client_for(company["hr"]).patch(URL, {"working_week": week}, format="json")
         assert answer.status_code == 400
         assert answer.json()["error"] == reason
         assert not Setting.objects.exists()

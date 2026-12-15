@@ -35,7 +35,8 @@ export const TEAMOS_INSTANCE_ADMIN_PROJECT_LOCKED = "The instance admin cannot b
 export const TEAMOS_ADMIN_SUPER_USER_ONLY =
   "Only the super user (the instance admin) can change or deactivate an admin.";
 
-function useInstanceAdminsAnswer(workspaceSlug: string) {
+/** GET …/instance-admins/: who the instance admins are, and whether the reader is the super user. */
+export function useInstanceAdminsAnswer(workspaceSlug: string) {
   const { data } = useSWR(
     workspaceSlug ? `TEAMOS_INSTANCE_ADMINS_${workspaceSlug}` : null,
     () => service.instanceAdmins(workspaceSlug),
