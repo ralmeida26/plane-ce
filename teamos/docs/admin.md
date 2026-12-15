@@ -92,7 +92,7 @@ Plane makes whoever first sends God mode's setup form ("Setup your Plane Instanc
 
 God mode signs in with a password, and Plane gives it no reset. Under Password, TeamOS adds **Forgot password?** (`apps/admin/teamos/forgot-password.tsx`), which opens Plane's own reset in the web app, `/accounts/forgot-password`, with the address typed carried over. The instance admin's God mode password is the one of their Plane account, so the link Plane emails sets the password they sign in to God mode with; Plane then opens the web app's sign-in, and they go back to `/god-mode/`. It needs mail (God mode › Email). Whoever runs the installation can also set it from the server: `docker exec -it <api container> python manage.py reset_password`.
 
-The web app has no password while God mode › Authentication › Passwords is off, as TeamOS sets it (sign-in by an emailed code, [deploy README](../deploy/README.md)): nothing to forget there. Turned on, Plane's own password step shows its "Forgot your password?".
+In the web app, Plane's own password form has "Forgot your password?": God mode › Authentication › Passwords is on, as TeamOS sets it ([ADR 0019](adr/0019-passwords-in-the-web-app-too.md)), for whoever has set a password; everyone else signs in by code.
 
 ## When a page fails
 

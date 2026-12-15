@@ -26,11 +26,11 @@ services:
       # a workspace", which Plane sets from this the first time it starts (manage.py configure_instance) and the
       # instance admin may change in God mode after. 0 here leaves it off. See teamos/docs/admin.md.
       DISABLE_WORKSPACE_CREATION: ${DISABLE_WORKSPACE_CREATION:-1}
-      # Sign-up by invitation only, sign-in by a unique code emailed to the address and no password in the
-      # web app: Plane's own God mode › Authentication settings, which Plane sets from these the first time
+      # Sign-up by invitation only; sign-in by a unique code emailed to the address, or a password for whoever has set
+      # one (ADR 0019): Plane's own God mode › Authentication settings, which Plane sets from these the first time
       # it starts. Codes need email (God mode › Email). See teamos/deploy/README.md and teamos/docs/backend.md.
       ENABLE_SIGNUP: ${ENABLE_SIGNUP:-0}
-      ENABLE_EMAIL_PASSWORD: ${ENABLE_EMAIL_PASSWORD:-0}
+      ENABLE_EMAIL_PASSWORD: ${ENABLE_EMAIL_PASSWORD:-1}
       ENABLE_MAGIC_LINK_LOGIN: ${ENABLE_MAGIC_LINK_LOGIN:-1}
       # The only address that may set up God mode on a new installation, once it has typed the code emailed to it
       # (plane/teamos/instance_setup.py). Empty: whoever opens /god-mode/ first, as in Plane. See teamos/deploy/README.md.

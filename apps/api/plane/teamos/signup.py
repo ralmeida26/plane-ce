@@ -1,12 +1,13 @@
 # Copyright (c) 2026-present Axxion and contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Sign-up by invitation only, sign-in by unique code.
+"""Sign-up by invitation only, sign-in by unique code (or a password, ADR 0019).
 
 Both rules are Plane's own God mode settings (God mode › Authentication), which a TeamOS installation
 sets the first time it starts (teamos/deploy/docker-compose.teamos.yml): "Allow anyone to sign up even
-without an invite" off (ENABLE_SIGNUP), "Unique codes" on (ENABLE_MAGIC_LINK_LOGIN), "Passwords" off
-(ENABLE_EMAIL_PASSWORD). This module adds what Plane leaves out, in marked lines of Plane's email step
+without an invite" off (ENABLE_SIGNUP), "Unique codes" on (ENABLE_MAGIC_LINK_LOGIN), and "Passwords" on
+(ENABLE_EMAIL_PASSWORD), which the instance admin may turn off to make codes the only way in. This module
+adds what Plane leaves out, in marked lines of Plane's email step
 (POST /auth/email-check/, authentication/views/app/check.py) and of its code request
 (POST /auth/magic-generate/, authentication/views/app/magic.py):
 
