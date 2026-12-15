@@ -167,6 +167,7 @@ class WorkspaceInvitationsViewset(BaseViewSet):
     def destroy(self, request, slug, pk):
         workspace_member_invite = WorkspaceMemberInvite.objects.get(pk=pk, workspace__slug=slug)
         workspace_member_invite.delete()
+        teamos_invitations.withdrawn(request.user, workspace_member_invite)  # TEAMOS: cancelling is logged
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

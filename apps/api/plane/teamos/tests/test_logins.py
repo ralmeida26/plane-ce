@@ -6,12 +6,14 @@ linking and taking off a login by hand, and a login that leaves the workspace ta
 the chart."""
 
 import datetime
+from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from plane.db.models import WorkspaceMember, WorkspaceMemberInvite
-from plane.teamos import jobs
+from plane.teamos import jobs, logins
 from plane.teamos.models import Audit, Person, PersonHistory, Role
 from plane.teamos.permissions import workspace_today
 
@@ -81,6 +83,28 @@ class TestInviteFirst:
             "Nina: login linked (nina@example.com joined the workspace and is the email on their record)"
         )
         assert client_for(nina).get(URL).json()["me_id"] == str(person.id)
+
+    def test_cancelling_the_invitation_takes_the_person_out_of_the_chart(self, company):
+        invitation = invite(company, "nina@example.com")
+        assert add(company, email="nina@example.com", full_name="Nina").status_code == 201
+        Role.objects.filter(id=company["officer"].id).update(acting_person=Person.objects.get(full_name="Nina"))
+        admin = APIClient()
+        admin.force_login(company["admin"])  # an admin of the workspace; the guard reads the session
+        assert admin.delete(f"/api/workspaces/harbour/invitations/{invitation.id}/").status_code == 204
+
+        nina = next(p for p in listing(company)["people"] if p["full_name"] == "Nina")
+        assert nina["status"] == "left" and nina["end_date"] == today_of(company).isoformat()
+        assert Role.objects.get(id=company["officer"].id).acting_person is None
+        row = Audit.objects.get(action="person_left_invitation_cancelled")
+        assert row.actor_user_id == company["admin"].id
+        assert row.summary == (
+            "Nina left the org chart: the invitation to nina@example.com was cancelled; end date set to "
+            f"{today_of(company).isoformat()}"
+        )
+
+    def test_cancelling_leaves_a_person_with_a_login_alone(self, company):
+        assert logins.end_uninvited(company["ws"], None, company["handler"].email, today_of(company)) == 0
+        assert not Audit.objects.filter(action="person_left_invitation_cancelled").exists()
 
     def test_an_address_nobody_invited_is_refused(self, company):
         answer = add(company, email="stranger@example.com", full_name="Stranger")
@@ -161,6 +185,22 @@ class TestParkedLogins:
 
 @pytest.mark.django_db
 class TestLeavingTheWorkspace:
+    def test_two_reads_at_once_write_the_leave_once(self, company):
+        leave(company, company["handler"])
+        today, real_now, raced = today_of(company), timezone.now, []
+
+        def now():
+            # Another read finds the same login gone, and finishes first.
+            if not raced:
+                raced.append(True)
+                logins.end_departed(company["ws"], today)
+            return real_now()
+
+        with patch.object(logins.timezone, "now", now):
+            assert logins.end_departed(company["ws"], today) == 0
+        assert Audit.objects.filter(action="person_left_workspace").count() == 1
+        assert PersonHistory.objects.filter(kind="leave", cancelled_at__isnull=True).count() == 1
+
     def test_a_login_that_leaves_takes_its_person_out_of_the_chart(self, company):
         later = (today_of(company) + datetime.timedelta(days=10)).isoformat()
         change(company, "Hugo", role_id=str(company["officer"].id), effective_date=later)

@@ -57,6 +57,7 @@ VALID_DAYS = 7
 VALID_FOR = datetime.timedelta(days=VALID_DAYS)
 EXPIRED = "invitation_expired"
 RESENT = "invitation_resent"
+WITHDRAWN = "invitation_cancelled"
 SENT = "invitation_sent"
 # What someone invited may do in the workspace, as Plane's invite form names Plane's roles.
 ACCESS = {ROLE.ADMIN.value: "Admin", ROLE.MEMBER.value: "Member", ROLE.GUEST.value: "Guest"}
@@ -297,6 +298,34 @@ def resend(workspace, request, invitation_id):
 
 
 # ---- inviting from the chart --------------------------------------------------------------------
+def withdrawn(user, invitation):
+    """Write Plane's Remove (cancelling a pending invitation) to the audit trail: who, when, and which
+    address, and take out of the org chart the person added for it, who now has no way to join
+    (logins.end_uninvited). Called from Plane's view, in a marked line, once the invitation is removed."""
+    from . import logins  # logins imports this module
+    from .permissions import workspace_today
+
+    workspace = invitation.workspace
+    audit.record(
+        workspace,
+        user,
+        "workspace",
+        WITHDRAWN,
+        "invitation",
+        invitation.id,
+        f"Cancelled the invitation to {invitation.email}, invited as {ACCESS.get(invitation.role, invitation.role)}",
+        before={
+            "id": invitation.id,
+            "email": invitation.email,
+            "role": ACCESS.get(invitation.role, invitation.role),
+            "sent_at": invitation.created_at,
+            "expires_at": expires_at(invitation),
+        },
+    )
+    if not invitation.accepted:
+        logins.end_uninvited(workspace, user, invitation.email, workspace_today(workspace))
+
+
 def invite_refusal(workspace, user):
     """Why this user may not invite someone new to the workspace, or None: Plane lets its admins only."""
     role = (
