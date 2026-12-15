@@ -118,6 +118,7 @@ export async function addLevel(body: { workspace: string; name: string; position
 export async function addRole(body: {
   workspace: string;
   name: string;
+  description?: string;
   department_id: string;
   level_id: string;
   reports_to_role_id: string | null;

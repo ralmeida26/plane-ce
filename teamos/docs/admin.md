@@ -72,7 +72,7 @@ God mode's Create workspace form, where the workspace's name is first set, also 
 What a person needs and the workspace does not have yet is added from the form, as TeamOS › Structure adds it (and written to the audit trail the same way), then chosen:
 
 - **Department** ends with "+ New department…": a name, then **Add department**.
-- **Role** ends with "+ New role in this department…": a name, a level (or "+ New level…", added at the bottom), and the role it reports to in the role map ("No one", or a role on a higher level). A department's first role becomes its lead role.
+- **Role** ends with "+ New role in this department…": a name, a short description (optional, as in TeamOS › Structure), a level (or "+ New level…", added at the bottom), and the role it reports to in the role map ("No one", or a role on a higher level). A department's first role becomes its lead role.
 - **Reports to** ends with "+ New role to report to…": the same, in any department, on a level above the person's role ("+ New level, just above theirs…" adds one directly above it).
 
 A refused add shows the server's reason in its panel ("There is already a department called "Claims".") and nothing is chosen. A new level stays when its role is then refused, and is chosen, so a second try does not add it twice. A workspace with no roles yet says so, with a link to TeamOS › Structure, and the form still works from nothing.
