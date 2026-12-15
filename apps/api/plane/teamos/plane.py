@@ -31,7 +31,7 @@ from plane.db.models import (
 from plane.db.models.session import SessionStore
 from plane.license.models import Instance, InstanceAdmin
 from plane.license.utils.encryption import decrypt_data, encrypt_data
-from plane.license.utils.instance_value import get_configuration_value
+from plane.license.utils.instance_value import get_configuration_value, get_email_configuration
 from plane.utils.cache import invalidate_cache_directly
 from plane.utils.content_validator import validate_html_content
 from plane.utils.host import base_host
@@ -75,6 +75,7 @@ __all__ = [
     "log_exception",
     "validate_html_content",
     "workspace_invitation",
+    "get_email_configuration",
 ]
 
 
