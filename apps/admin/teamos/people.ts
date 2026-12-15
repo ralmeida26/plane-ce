@@ -19,6 +19,7 @@ export type TPeopleRole = {
   department: { id: string; name: string };
   level: { id: string; name: string; rank: number };
   reports_to_role_id: string | null;
+  is_active: boolean;
 };
 
 /** GET /api/teamos/instances/people/ (apps/api/plane/teamos/instance.py). */

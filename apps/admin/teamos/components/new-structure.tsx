@@ -138,7 +138,8 @@ export function NewRole({
   // Where the role's level is (or will be, once added): it reports to a role above that.
   const rank =
     levelId === NEW ? (aboveRank ?? people.levels.length + 1) : people.levels.find((l) => l.id === levelId)?.rank;
-  const above = rank === undefined ? [] : people.roles.filter((r) => r.level.rank < rank);
+  // Nobody new reports to a deactivated role.
+  const above = rank === undefined ? [] : people.roles.filter((r) => r.level.rank < rank && r.is_active);
 
   const add = () => {
     if (busy) return;

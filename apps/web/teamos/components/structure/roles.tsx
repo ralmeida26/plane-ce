@@ -237,7 +237,13 @@ function RoleDialog({
   const levelName = (levelId: string) => structure.levels.find((level) => level.id === levelId)?.name ?? "";
   const words = levelWords(structure.terms);
   const departmentName = (id: string) => structure.departments.find((d) => d.id === id)?.name ?? "";
-  const above = structure.roles.filter((r) => rank(r.level_id) < rank(form.level) && r.id !== existing?.id);
+  // Nobody new reports to a deactivated role; one it already reports to stays listed.
+  const above = structure.roles.filter(
+    (r) =>
+      rank(r.level_id) < rank(form.level) &&
+      r.id !== existing?.id &&
+      (r.is_active || r.id === existing?.reports_to_role_id)
+  );
   const set = (part: Partial<TRoleForm>) => setForm((now) => ({ ...now, ...part }));
   const leadsNow = !!existing && existing.is_lead && existing.department_id === form.department;
 

@@ -63,6 +63,16 @@ def parse_ladder(line):
     return names
 
 
+def quoted(names, most=3):
+    """'"A", "B", "C" and 2 more'."""
+    shown = ", ".join(f'"{n}"' for n in names[:most])
+    return shown + (f" and {len(names) - most} more" if len(names) > most else "")
+
+
+def reports(names):
+    return "reports" if len(names) == 1 else "report"
+
+
 class RoleMap:
     def __init__(self, levels, departments, roles, people, today):
         """levels, departments and roles: rows that are not retired, as dicts of their columns (ids in
@@ -366,6 +376,7 @@ class RoleMap:
         above = self.roles.get(reports_to_role_id)
         if not above:
             raise RuleError("The role it reports to does not exist, or it has been retired.")
+        self.check_not_inactive(above)
         if role_id is not None:
             if reports_to_role_id == role_id:
                 raise RuleError("A role cannot report to itself.")
@@ -376,6 +387,38 @@ class RoleMap:
                 f'A role may only report to a role on a higher level: "{above["name"]}" is on '
                 f'"{self.level_name(above["level_id"])}", which is not above "{level["name"]}".'
             )
+
+    @staticmethod
+    def check_not_inactive(above):
+        """Nobody new reports to a deactivated role, as nobody new is given it."""
+        if above.get("deactivated_at"):
+            raise RuleError(
+                f'The role "{above["name"]}" is deactivated: nobody new reports to it. Choose another role, or '
+                "reactivate it on the Structure page."
+            )
+
+    def check_deactivate(self, role_id):
+        """A role is deactivated only once no role, and nobody in the chart or due to start, reports to it:
+        those who report to it are moved to another role first."""
+        roles = sorted((r["name"] for r in self.children(role_id)), key=str.lower)
+        people = sorted(
+            (
+                p["full_name"]
+                for p in self.people.values()
+                if p["reports_to_role_id"] == role_id and (self.is_active(p) or self.is_upcoming(p))
+            ),
+            key=str.lower,
+        )
+        if not roles and not people:
+            return
+        why = []
+        if roles:
+            why.append(f"{quoted(roles)} {reports(roles)} to it: choose another role for it to report to, on this page")
+        if people:
+            why.append(f"{quoted(people)} {reports(people)} to it: choose another role for them, on the People page")
+        raise RuleError(
+            f'Deactivate "{self.roles[role_id]["name"]}" once nothing reports to it. ' + "; ".join(why) + "."
+        )
 
     def check_level_of_role(self, role_id, level_id):
         """A role that moves to another level must stay above the roles that report to it."""
@@ -457,6 +500,7 @@ class RoleMap:
         above = self.roles.get(reports_to_role_id)
         if not above:
             raise RuleError("The role they report to does not exist, or it has been retired.")
+        self.check_not_inactive(above)
         if reports_to_role_id == role_id:
             raise RuleError("A person cannot report to their own role.")
         if self.rank(reports_to_role_id) >= self.rank(role_id):

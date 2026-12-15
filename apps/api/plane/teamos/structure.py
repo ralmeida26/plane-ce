@@ -738,6 +738,8 @@ class RoleDetail(StructureEndpoint):
             # Deactivated: those who hold it keep it, and nobody new is given it.
             active = active_in(body)
             if active != (role.deactivated_at is None):
+                if not active:
+                    rule(rolemap.check_deactivate, role_id)
                 role.deactivated_at = None if active else timezone.now()
         if "level_id" in body:
             role.level_id = id_in(body, "level_id", required=True)

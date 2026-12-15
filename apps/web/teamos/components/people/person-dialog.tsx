@@ -122,7 +122,12 @@ export function PersonDialog({
   const set = (part: Partial<TForm>) => setForm((now) => ({ ...now, ...part }));
   const role = roles.find((r) => r.id === form.roleId);
   const roleMapsTo = roles.find((r) => r.id === role?.reports_to_role_id);
-  const above = role ? roles.filter((r) => r.level.rank < role.level.rank) : [];
+  // Nobody new reports to a deactivated role; one they already report to stays listed.
+  const above = role
+    ? roles.filter(
+        (r) => r.level.rank < role.level.rank && (r.is_active !== false || r.id === person?.reports_to_role_id)
+      )
+    : [];
   const reportsTo = form.reportsTo === MAP ? null : form.reportsTo;
   const moving = !!person && (form.roleId !== (person.role?.id ?? null) || reportsTo !== person.reports_to_role_id);
   const endChanged = !!person && form.endDate !== (person.end_date ?? "");
