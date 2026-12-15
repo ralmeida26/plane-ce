@@ -5,7 +5,7 @@
 
 from django.urls import path, re_path
 
-from .people import Chart, PeopleList, PersonDetail, PersonLine, PlannedMove
+from .people import Chart, PeopleInvite, PeopleList, PersonDetail, PersonLine, PlannedMove
 from .designations import Designations, MemberDesignation
 from .intake_templates import IntakeTemplateDetail, IntakeTemplateList
 from .task_types import TaskTypeDetail, TaskTypeList
@@ -191,6 +191,7 @@ urlpatterns = [
         name="teamos-member-designation",
     ),
     path("workspaces/<str:slug>/people/", PeopleList.as_view(), name="teamos-people"),
+    path("workspaces/<str:slug>/people/invite/", PeopleInvite.as_view(), name="teamos-people-invite"),
     path("workspaces/<str:slug>/people/<uuid:person_id>/", PersonDetail.as_view(), name="teamos-person"),
     path("workspaces/<str:slug>/people/<uuid:person_id>/line/", PersonLine.as_view(), name="teamos-person-line"),
     path(

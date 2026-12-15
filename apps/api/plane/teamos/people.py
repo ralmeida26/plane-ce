@@ -29,6 +29,7 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from . import audit, invitations, jobs
+from .errors import TeamosError
 from .logins import check_email, check_login, login_state, lower, members_of, name_of, waiting
 from .models import Person, PersonHistory, Role
 from .models.org import HistoryKind
@@ -483,7 +484,10 @@ class PeopleList(PeopleEndpoint):
 
     @transaction.atomic
     def post(self, request, slug):
-        body = body_of(request)
+        return self.add(request, body_of(request), is_review(request))
+
+    def add(self, request, body, review):
+        """Add one person (the body above); with review, only check it and answer {"review": …}."""
         workspace, rolemap = self.editing(assigning=only_assigning(body))
         members = members_of(workspace)
         user_id = id_in(body, "user_id")
@@ -517,7 +521,7 @@ class PeopleList(PeopleEndpoint):
             body, rolemap, role_id, id_in(body, "reports_to_role_id"), manager_id=manager_id
         )
         start = date_in(body, "start_date") or rolemap.today
-        if is_review(request):
+        if review:
             return Response(
                 {
                     "review": {
@@ -566,6 +570,61 @@ class PeopleList(PeopleEndpoint):
             after={"full_name": name, "role": preview["role"]["name"], "start_date": start.isoformat(), "email": email},
         )
         return self.answer(person.id, status.HTTP_201_CREATED)
+
+
+INVITE_LIMIT = 50
+
+
+class PeopleInvite(PeopleList):
+    """POST .../people/invite/: invite several people at once, as Plane's Invite form does, and place each
+    in the chart as inviting one person does (Members › Add member). Each row is allowed as PeopleList's
+    add allows it: the instance admin places someone fully; an admin of the workspace gives a role and
+    nothing else of the chart. Body:
+    {"people": [{email, invite_role, full_name, role_id, reports_to_role_id, start_date}, …]}. A row with a
+    role_id is invited and added to the chart (PeopleList's add, with invite_role); a row without one is only
+    invited. All or none: a refusal names the row, and nothing is sent. ?review=1 checks every row and
+    answers {"reviews": [the review, or null for a row only invited, …]}."""
+
+    @transaction.atomic
+    def post(self, request, slug):
+        rows = body_of(request).get("people")
+        if not isinstance(rows, list) or not rows:
+            raise invalid("people", "Add at least one person to invite.")
+        if len(rows) > INVITE_LIMIT:
+            raise invalid("people", f"Invite at most {INVITE_LIMIT} people at once.")
+        seen = {}
+        for number, row in enumerate(rows, start=1):
+            email = str(row.get("email") or "").strip().lower() if isinstance(row, dict) else ""
+            if email and email in seen:
+                raise invalid("people", f"{email} is in the list twice (people {seen[email]} and {number}).")
+            seen[email] = number
+        review = is_review(request)
+        reviews, added = [], []
+        for number, row in enumerate(rows, start=1):
+            if not isinstance(row, dict):
+                raise invalid("people", f"Person {number} is not an object.")
+            try:
+                if row.get("role_id"):
+                    answer = self.add(request, {**row, "user_id": None}, review)
+                    reviews.append(answer.data["review"] if review else None)
+                    if not review:
+                        added.append(answer.data["person"]["id"])
+                else:
+                    email, access = invitations.check_new(
+                        self.access.workspace, request.user, row.get("email"), row.get("invite_role")
+                    )
+                    reviews.append(None)
+                    if not review:
+                        invitations.send_new(self.access.workspace, request, email, access, origin="")
+            except TeamosError as exc:
+                who = (row.get("email") or "").strip() or f"person {number}"
+                raise TeamosError(
+                    f"{who}: {exc.detail}", code=exc.get_codes(), status=exc.status_code, row=number
+                ) from None
+        if review:
+            transaction.set_rollback(True)  # a review sends nothing
+            return Response({"reviews": reviews}, status=status.HTTP_200_OK)
+        return Response({"invited": len(rows), "added": added}, status=status.HTTP_201_CREATED)
 
 
 class PersonDetail(PeopleEndpoint):

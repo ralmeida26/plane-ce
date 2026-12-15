@@ -214,6 +214,7 @@ Plane's own General workspace settings page (`/:workspaceSlug/settings/`) has a 
 
 Plane's workspace settings, for an admin of the workspace who is not the super user (the instance admin), are Members only ([backend.md](backend.md#workspace-settings-and-invitations), [ADR 0016](adr/0016-workspace-settings-are-the-super-users.md)). `components/settings/access.ts` (`useTeamosSettingsAccess`), from `GET …/instance-admins/` (`is_super_user`):
 
+- **Add member** (Members, `teamos/components/members/add-member.tsx`, in place of Plane's Invite dialog for whoever may give a role): one card per person, each with email, name, workspace access, department and role, and for the super user reports to and start date, with a new department or role added from the card. "+ Add another person" adds a card; "Send N invitations" invites them all and places each in the chart in one save, all or none (`POST …/people/invite/`, [backend.md](backend.md#people)); each joins the chart once they accept. "Invite without placing them in the chart" opens Plane's own dialog.
 - **The sidebar** shows them Members only; while it is not known yet whether an admin is the super user, it shows Members only, and the rest appears for the super user once it is.
 - **The other pages** (General, Billing, Exports, Webhooks) show Plane's "not authorized" view; **General**, where "Settings" lands, sends them to Members instead.
 - Members and guests keep Plane's own pages.

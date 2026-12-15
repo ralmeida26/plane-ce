@@ -355,3 +355,78 @@ class TestReactivating:
         assert hugo["status"] == "active" and hugo["end_date"] is None
         assert Audit.objects.get(action="person_returned_to_workspace").actor_name == "System"
         assert jobs.run_for(company["ws"], ["sync logins"]) == {"sync logins": 0}
+
+
+@pytest.mark.django_db
+class TestInvitingSeveral:
+    """Plane's Invite form for the instance admin: several people at once, each placed in the chart."""
+
+    INVITE = URL + "invite/"
+
+    @pytest.fixture(autouse=True)
+    def super_user(self, company):
+        """The instance admin is an admin of the workspace, as the super user is: Plane's admins invite."""
+        WorkspaceMember.objects.filter(workspace=company["ws"], member=company["hr"]).update(role=20)
+
+    def rows(self, company):
+        return [
+            {
+                "email": "Nina@Example.com",
+                "invite_role": 15,
+                "full_name": "Nina",
+                "role_id": str(company["handler_role"].id),
+            },
+            {"email": "omar@example.com", "invite_role": 5},
+        ]
+
+    def test_each_is_invited_and_the_placed_ones_join_the_chart_when_they_join(self, company):
+        answer = client_for(company["hr"]).post(self.INVITE, {"people": self.rows(company)}, format="json")
+        assert answer.status_code == 201, answer.json()
+        assert answer.json()["invited"] == 2 and len(answer.json()["added"]) == 1
+        emails = set(WorkspaceMemberInvite.objects.filter(workspace=company["ws"]).values_list("email", flat=True))
+        assert emails == {"nina@example.com", "omar@example.com"}
+        nina = next(p for p in listing(company)["people"] if p["full_name"] == "Nina")
+        assert nina["status"] == "invited"
+        assert sorted(Audit.objects.filter(action="invitation_sent").values_list("summary", flat=True)) == [
+            "Invited nina@example.com to the workspace as Member, from the org chart",
+            "Invited omar@example.com to the workspace as Guest",
+        ]
+
+    def test_a_review_sends_nothing(self, company):
+        answer = client_for(company["hr"]).post(
+            self.INVITE + "?review=1", {"people": self.rows(company)}, format="json"
+        )
+        assert answer.status_code == 200, answer.json()
+        reviews = answer.json()["reviews"]
+        assert reviews[0]["role"]["name"] == "Handler" and reviews[1] is None
+        assert not WorkspaceMemberInvite.objects.filter(workspace=company["ws"]).exists()
+        assert not Person.objects.filter(full_name="Nina").exists()
+
+    def test_all_or_none_and_the_refusal_names_the_person(self, company):
+        rows = self.rows(company) + [{"email": "handler@example.com", "invite_role": 15}]
+        answer = client_for(company["hr"]).post(self.INVITE, {"people": rows}, format="json")
+        assert answer.status_code == 409
+        assert answer.json()["error"].startswith("handler@example.com: handler@example.com is already a member")
+        assert not WorkspaceMemberInvite.objects.filter(workspace=company["ws"]).exists()
+        assert not Person.objects.filter(full_name="Nina").exists()
+
+    def test_an_address_twice_is_refused(self, company):
+        rows = [{"email": "omar@example.com", "invite_role": 5}, {"email": "OMAR@example.com", "invite_role": 15}]
+        answer = client_for(company["hr"]).post(self.INVITE, {"people": rows}, format="json")
+        assert answer.status_code == 400
+        assert answer.json()["error"] == "omar@example.com is in the list twice (people 1 and 2)."
+
+    def test_an_admin_gives_a_role_and_nothing_else_of_the_chart(self, company):
+        rows = [
+            {
+                "email": "nina@example.com",
+                "invite_role": 15,
+                "full_name": "Nina",
+                "role_id": str(company["handler_role"].id),
+            }
+        ]
+        assert client_for(company["admin"]).post(self.INVITE, {"people": rows}, format="json").status_code == 201
+        later = [{**rows[0], "email": "omar@example.com", "full_name": "Omar", "start_date": "2030-01-01"}]
+        assert client_for(company["admin"]).post(self.INVITE, {"people": later}, format="json").status_code == 403
+        # A member does not invite.
+        assert client_for(company["handler"]).post(self.INVITE, {"people": rows}, format="json").status_code == 403

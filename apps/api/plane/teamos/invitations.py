@@ -367,7 +367,7 @@ def check_new(workspace, user, email, access):
     return email, access
 
 
-def send_new(workspace, request, email, access):
+def send_new(workspace, request, email, access, origin=", from the org chart"):
     """Invite the address checked by check_new(), inside the caller's transaction. An expired invitation to
     it is removed first, as its job would. Plane's task mails the new one once the transaction commits."""
     WorkspaceMemberInvite.objects.filter(workspace=workspace, email__iexact=email).delete()
@@ -381,7 +381,7 @@ def send_new(workspace, request, email, access):
         SENT,
         "invitation",
         new.id,
-        f"Invited {email} to the workspace as {ACCESS[access]}, from the org chart",
+        f"Invited {email} to the workspace as {ACCESS[access]}{origin}",
         after={"id": new.id, "email": email, "role": ACCESS[access], "expires_at": expires_at(new)},
     )
     site = base_host(request=request, is_app=True)
