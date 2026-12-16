@@ -5,15 +5,16 @@
 
 Plane's tests are written for Plane's roles, where a member of the workspace adds cycles, drafts and work items. TeamOS
 makes members read-only by default (member_access, ADR 0021), so these tests run with the setting's default turned to
-"As Plane gives them"; and they invite by address alone, so an invitation needs no name there (ADR 0022). Plane's
-conftest imports the fixture with one marked line; our own tests (plane/teamos/tests) keep the real rules.
+"As Plane gives them"; they invite by address alone, so an invitation needs no name there (ADR 0022); and they
+change their own name in profile settings (ADR 0024). Plane's conftest imports the fixture with one marked line;
+our own tests (plane/teamos/tests) keep the real rules.
 """
 
 import dataclasses
 
 import pytest
 
-from . import invitations, workspace_settings
+from . import invitations, names, workspace_settings
 
 
 @pytest.fixture(autouse=True)
@@ -26,3 +27,4 @@ def teamos_members_as_plane(monkeypatch):
         dataclasses.replace(definition, default=workspace_settings.MEMBERS_AS_PLANE),
     )
     monkeypatch.setattr(invitations, "NAMES_REQUIRED", False)
+    monkeypatch.setattr(names, "FROM_THE_CHART", False)

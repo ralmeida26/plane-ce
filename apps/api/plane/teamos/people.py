@@ -28,7 +28,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
 
-from . import audit, invitations, jobs
+from . import audit, invitations, jobs, names
 from .errors import TeamosError
 from .logins import check_email, check_login, login_state, lower, members_of, name_of, waiting
 from .models import Person, PersonHistory, Role
@@ -820,6 +820,10 @@ class PersonDetail(PeopleEndpoint):
         changed = {key: value for key, value in fields.items() if person.get(key) != value}
         if changed:
             Person.objects.filter(id=person["id"]).update(**changed, updated_at=timezone.now())
+        if "full_name" in changed:  # their login's first and last name in Plane follow the chart (ADR 0024)
+            names.copy_to_login(
+                request, self.access.workspace, fields.get("user_id", person["user_id"]), changed["full_name"]
+            )
         if notes:
 
             def text(value):

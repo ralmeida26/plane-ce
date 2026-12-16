@@ -217,6 +217,13 @@ The settings of a level or a role are `can_create_tickets`, `can_create_projects
 - **The review** of a change also answers `effective_date`, `applies_now` and `end_date`. For someone whose role has been retired since they left, it has no place (`role` and the others are `null`) and says so in its notes.
 - **A new manager** is told: "Your manager is now Harper" ([Notifications](#notifications)), from `teamos_manager_snapshot`, which keeps who each person's manager was.
 
+## Names
+
+A person's name is the company's, kept in the org chart ([ADR 0024](adr/0024-names-come-from-the-org-chart.md)), `names.py`:
+
+- **Not changed in Plane's profile settings.** Once an account has a first name (the one typed when inviting them, [ADR 0022](adr/0022-invitation-link-is-a-token.md)), `settings_guard.py` refuses a change of the first or last name on Plane's `PATCH /api/users/me/` (`refusal()`), for anyone but the instance admin: `403`, `error_code` `NAME_LOCKED`, `fields` (the names it would change), "Your first and last name come from the company's org chart, so they are not changed here. Whoever keeps the chart changes them on your page under People." The same names sent back unchanged, and the rest of the profile (display name, picture, the rest), save as before. An account with no first name yet gives itself one, as Plane's onboarding asks. Plane's own tests change names there, so `plane_tests.py` turns the rule off for them (`FROM_THE_CHART`).
+- **A rename in the chart is the login's name.** When `PATCH …/people/<id>/` changes `full_name`, the person's login (the one linked after the change) takes it (`copy_to_login()`): the first word as the first name, the rest as the last, and Plane's cached member list is read again. A person with no login changes no one.
+
 ## Logins
 
 `logins.py` keeps the link between a person and their Plane login.

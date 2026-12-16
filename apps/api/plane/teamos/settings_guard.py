@@ -24,7 +24,7 @@ Plane's Members page reads for every reader before the members, and which answer
 
 from django.http import JsonResponse
 
-from . import invite_links, member_guard, settings_log
+from . import invite_links, member_guard, names, settings_log
 from .members import SUPER_USER_ONLY, is_instance_admin
 from .plane import ROLE, WorkspaceMember
 
@@ -95,6 +95,9 @@ class SettingsGuard:
         # A member of the workspace reads projects, cycles and work items, and changes a work item's status.
         refused = member_guard.answer(request, match.url_name, view_kwargs)
         if refused is not None:
+            return refused
+        # One's first and last name are the org chart's: only the instance admin changes their own (ADR 0024).
+        if match.url_name == "users" and (refused := names.refusal(request)) is not None:
             return refused
         # Plane's link of an invitation, by its id, is switched off: TeamOS mails a token-only link (ADR 0022).
         if match.url_name == "workspace-join":
