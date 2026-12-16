@@ -118,6 +118,19 @@ def refuse_admin_role_change(user, membership, role):
     return _super_user_only(user, ROLE_CHANGE_SUPER_USER)
 
 
+def member_fields(role):
+    """For Plane's members list and member view: the serializer for a reader of this role, or None for a guest
+    (Plane's own fields then: id, member and role). An admin gets every member's email and sign-in method; a member
+    gets their names, role, whether they are active and when they joined, without the email (UserLiteSerializer)."""
+    from plane.app.serializers import WorkspaceMemberAdminSerializer, WorkSpaceMemberSerializer
+
+    if role >= ROLE.ADMIN.value:
+        return WorkspaceMemberAdminSerializer
+    if role >= ROLE.MEMBER.value:
+        return WorkSpaceMemberSerializer
+    return None
+
+
 ROLE_NAMES = {ROLE.ADMIN.value: "admin", ROLE.MEMBER.value: "member", ROLE.GUEST.value: "guest"}
 
 

@@ -5,7 +5,8 @@
 
 from django.urls import path, re_path
 
-from .people import Chart, PeopleList, PersonDetail, PersonLine, PlannedMove
+from .instance_setup import SetupCode
+from .people import Chart, PeopleInvite, PeopleList, PersonDetail, PersonLine, PlannedMove
 from .designations import Designations, MemberDesignation
 from .intake_templates import IntakeTemplateDetail, IntakeTemplateList
 from .task_types import TaskTypeDetail, TaskTypeList
@@ -31,7 +32,7 @@ from .views import (
     TeamosEndpoint,
     WorkItemFieldsEndpoint,
 )
-from .instance import InstanceDepartments, InstanceLevels, InstancePeople, InstanceRoles, WorkspaceLimit
+from .instance import CompanyChoices, InstanceDepartments, InstanceLevels, InstancePeople, InstanceRoles, WorkspaceLimit
 from .structure import (
     DepartmentDetail,
     DepartmentList,
@@ -50,6 +51,8 @@ from .structure import (
 urlpatterns = [
     path("", TeamosEndpoint.as_view(), name="teamos"),
     # God mode (instance.py): Plane reads God mode's session for an address with "instances" in it
+    path("instances/company-choices/", CompanyChoices.as_view(), name="teamos-company-choices"),
+    path("instances/setup-code/", SetupCode.as_view(), name="teamos-setup-code"),
     path("instances/workspace-limit/", WorkspaceLimit.as_view(), name="teamos-workspace-limit"),
     path("instances/people/", InstancePeople.as_view(), name="teamos-instance-people"),
     path("instances/structure/departments/", InstanceDepartments.as_view(), name="teamos-instance-departments"),
@@ -190,6 +193,7 @@ urlpatterns = [
         name="teamos-member-designation",
     ),
     path("workspaces/<str:slug>/people/", PeopleList.as_view(), name="teamos-people"),
+    path("workspaces/<str:slug>/people/invite/", PeopleInvite.as_view(), name="teamos-people-invite"),
     path("workspaces/<str:slug>/people/<uuid:person_id>/", PersonDetail.as_view(), name="teamos-person"),
     path("workspaces/<str:slug>/people/<uuid:person_id>/line/", PersonLine.as_view(), name="teamos-person-line"),
     path(

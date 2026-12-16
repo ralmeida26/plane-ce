@@ -106,7 +106,8 @@ function InviteForm({ people, refresh }: { people: TInstancePeople; refresh: () 
   const roles = people.roles.filter((r) => r.department.id === form.departmentId);
   const role = people.roles.find((r) => r.id === form.roleId);
   const roleMapsTo = people.roles.find((r) => r.id === role?.reports_to_role_id);
-  const above = role ? people.roles.filter((r) => r.level.rank < role.level.rank) : [];
+  // Nobody new reports to a deactivated role.
+  const above = role ? people.roles.filter((r) => r.level.rank < role.level.rank && r.is_active) : [];
 
   const body = (): TInvitePerson => ({
     workspace: slug,

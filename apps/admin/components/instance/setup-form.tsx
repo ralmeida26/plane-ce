@@ -22,6 +22,7 @@ import { getPasswordStrength, validatePersonName, validateCompanyName } from "@p
 import { AuthHeader } from "@/app/(all)/(home)/auth-header";
 import { FormHeader } from "./form-header";
 import { setupRefusal } from "@/teamos/setup-refusal"; // TEAMOS: why the setup was sent back
+import { TeamosSetupCode } from "@/teamos/setup-code"; // TEAMOS: the code emailed to TEAMOS_ADMIN_EMAIL
 // hooks
 import { useCsrfToken } from "@/hooks/use-csrf-token";
 
@@ -226,6 +227,9 @@ export function InstanceSetupForm() {
               required
               error={errorData.type === EErrorCodes.INVALID_EMAIL && errorData.message ? errorData.message : undefined}
             />
+            {/* TEAMOS: begin (the code emailed to TEAMOS_ADMIN_EMAIL, before God mode is set up) */}
+            <TeamosSetupCode email={formData.email} />
+            {/* TEAMOS: end */}
 
             <InputField
               size="xl"

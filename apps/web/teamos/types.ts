@@ -141,7 +141,8 @@ export type TTeamosStructureChange = {
 };
 
 /** Whether a person is in the chart today, is due to start, or has left. */
-export type TTeamosPersonStatus = "active" | "upcoming" | "left";
+/** invited: added with an invitation, and in the chart once they join. */
+export type TTeamosPersonStatus = "active" | "invited" | "upcoming" | "left";
 
 type TTeamosNamed = { id: string; name: string };
 
@@ -162,6 +163,8 @@ export type TTeamosPerson = TTeamosPersonCard & {
   reporting_role: TTeamosNamed | null;
   /** Their own reporting role, only when it differs from the role map. */
   reports_to_role_id: string | null;
+  /** Their manager chosen by hand (anyone on a higher level), while it holds; null when the role map decides. */
+  reports_to_person_id: string | null;
   manager: TTeamosPersonCard | null;
   start_date: string;
   end_date: string | null;
@@ -202,6 +205,8 @@ export type TTeamosCandidate = { user_id: string; name: string; email: string; i
 /** GET …/people/: the people in the chart; roles and can_be_added only for whoever may edit it. */
 export type TTeamosPeople = {
   can_edit: boolean;
+  /** The instance admin or a workspace admin: may change someone's role, reporting role and manager (ADR 0020). */
+  can_place: boolean;
   edit_refusal: string | null;
   today: string;
   /** The reader's own person, in the chart or not yet; null for a login outside it. */
@@ -218,6 +223,8 @@ export type TTeamosPeople = {
 /** GET …/people/<id>/: a profile. */
 export type TTeamosProfile = {
   can_edit: boolean;
+  /** As TTeamosPeople's: "Change" with the role, reporting role and manager only, for a workspace admin. */
+  can_place: boolean;
   person: TTeamosPerson;
   department_path: string[];
   reports: TTeamosPersonCard[];
@@ -783,12 +790,22 @@ export type TTeamosIntakeTemplateInput = {
 /** DELETE of a task type or an intake template: what to tell the person. */
 export type TTeamosRetired = { retired: boolean; message: string };
 
+/** A day of the working week, as the server stores it (workspace_settings.DAYS). */
+export type TTeamosWeekDay = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+
+/** The working days and hours (the setting `working_week`); times are "HH:MM", 24-hour. */
+export type TTeamosWorkingWeek = { days: TTeamosWeekDay[]; start: string; end: string };
+
+/** What a setting of the workspace holds. */
+export type TTeamosWorkspaceSettingValue = string | number | TTeamosWorkingWeek;
+
 /** A setting of the workspace (workspace_settings.py). */
 export type TTeamosWorkspaceSetting = {
   key: string;
-  value: string | number;
-  default: string | number;
-  kind: "int" | "text";
+  value: TTeamosWorkspaceSettingValue;
+  default: TTeamosWorkspaceSettingValue;
+  /** int and text: typed; choice: one of `choices`, or "" for none; week: the days and the hours. */
+  kind: "int" | "text" | "choice" | "week";
   label: string;
   help: string;
   min: number;
@@ -797,6 +814,8 @@ export type TTeamosWorkspaceSetting = {
   editable: boolean;
   /** Set when only an admin of the workspace changes it: why. */
   admin_only: string | null;
+  /** For a choice: what may be picked. */
+  choices: { value: string; label: string }[];
 };
 
 /** GET …/settings/. */

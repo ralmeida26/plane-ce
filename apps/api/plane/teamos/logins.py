@@ -207,42 +207,80 @@ def end_departed(workspace, today):
         end = max(today, person.start_date)
         if person.end_date is not None and person.end_date <= end:
             continue
-        now = timezone.now()
-        with transaction.atomic():
-            if person.end_date is not None:
-                # A leaving date still to come gives way to this one.
-                PersonHistory.objects.filter(
-                    person=person, kind=HistoryKind.LEAVE, effective_date=person.end_date, cancelled_at__isnull=True
-                ).update(cancelled_at=now)
-            Person.objects.filter(id=person.id).update(end_date=end, updated_at=now)
-            PersonHistory.objects.create(
-                workspace=workspace,
-                person=person,
-                kind=HistoryKind.LEAVE,
-                role=person.role,
-                reports_to_role_id=person.reports_to_role_id,
-                role_name=person.role.name,
-                department_name=person.role.department.name,
-                effective_date=end,
-                applied_at=now,
-            )
-            cancelled = PersonHistory.objects.filter(
-                person=person, kind=HistoryKind.MOVE, applied_at__isnull=True, cancelled_at__isnull=True
+        ended += take_out(
+            workspace,
+            None,
+            person,
+            end,
+            "person_left_workspace",
+            f"{person.full_name} left the org chart: their login is no longer a member of the workspace; "
+            f"end date set to {end.isoformat()}",
+        )
+    return ended
+
+
+def take_out(workspace, actor, person, end, action, summary):
+    """End one person on `end` (the first day they are out of the chart), as leaving does: a leaving date
+    still to come gives way, a planned role change is cancelled and a role they act in is let go, all
+    written to the audit trail. Returns 1, or 0 when another request changed them first."""
+    now = timezone.now()
+    with transaction.atomic():
+        # Two requests at once both find them: only the one that changes the row goes on.
+        if not Person.objects.filter(id=person.id, end_date=person.end_date).update(end_date=end, updated_at=now):
+            return 0
+        if person.end_date is not None:
+            PersonHistory.objects.filter(
+                person=person, kind=HistoryKind.LEAVE, effective_date=person.end_date, cancelled_at__isnull=True
             ).update(cancelled_at=now)
-            Role.objects.filter(acting_person=person).update(acting_person=None)
-            audit.record(
-                workspace,
-                None,
-                "chart",
-                "person_left_workspace",
-                "person",
-                person.id,
-                f"{person.full_name} left the org chart: their login is no longer a member of the workspace; "
-                f"end date set to {end.isoformat()}" + ("; the planned role change is cancelled" if cancelled else ""),
-                before={"end_date": person.end_date},
-                after={"end_date": end},
-            )
-        ended += 1
+        PersonHistory.objects.create(
+            workspace=workspace,
+            person=person,
+            kind=HistoryKind.LEAVE,
+            role=person.role,
+            reports_to_role_id=person.reports_to_role_id,
+            role_name=person.role.name,
+            department_name=person.role.department.name,
+            effective_date=end,
+            applied_at=now,
+        )
+        cancelled = PersonHistory.objects.filter(
+            person=person, kind=HistoryKind.MOVE, applied_at__isnull=True, cancelled_at__isnull=True
+        ).update(cancelled_at=now)
+        Role.objects.filter(acting_person=person).update(acting_person=None)
+        audit.record(
+            workspace,
+            actor,
+            "chart",
+            action,
+            "person",
+            person.id,
+            summary + ("; the planned role change is cancelled" if cancelled else ""),
+            before={"end_date": person.end_date},
+            after={"end_date": end},
+        )
+    return 1
+
+
+def end_uninvited(workspace, actor, email, today):
+    """Take out of the chart, from today, the people added for an invitation that was cancelled: those
+    with its email, no login, and not left. Someone who has not started yet ends on their start date."""
+    people = (
+        Person.objects.filter(workspace=workspace, user__isnull=True, email__iexact=email)
+        .filter(not_left(today))
+        .select_related("role__department")
+    )
+    ended = 0
+    for person in people:
+        end = max(today, person.start_date)
+        ended += take_out(
+            workspace,
+            actor,
+            person,
+            end,
+            "person_left_invitation_cancelled",
+            f"{person.full_name} left the org chart: the invitation to {email} was cancelled; "
+            f"end date set to {end.isoformat()}",
+        )
     return ended
 
 

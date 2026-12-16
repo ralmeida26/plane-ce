@@ -432,3 +432,46 @@ class TestDepartmentsAndRoles:
         answer = client_for(company["hr"]).delete(URL + "roles/00000000-0000-0000-0000-000000000000/")
         assert answer.status_code == 404
         assert answer.json()["error"] == "This role does not exist, or it has been retired."
+
+
+@pytest.mark.django_db
+class TestDeactivatingARoleWithReports:
+    def deactivate(self, client, role):
+        return client.patch(URL + f"roles/{role.id}/", {"is_active": False}, format="json")
+
+    def test_refused_while_roles_or_people_report_to_it(self, company):
+        client = client_for(company["hr"])
+        head = company["head_role"]
+        Person.objects.filter(full_name="Hugo").update(reports_to_role=head)
+        refused = self.deactivate(client, head)
+        assert refused.status_code == 409
+        assert refused.json()["error"] == (
+            'Deactivate "Head of Claims" once nothing reports to it. "Handler", "HR Officer" report to it: choose '
+            'another role for it to report to, on this page; "Hugo" reports to it: choose another role for them, '
+            "on the People page."
+        )
+        assert Role.objects.get(id=head.id).deactivated_at is None
+
+        # Someone who has left no longer counts; once the roles are moved too, it is deactivated.
+        Person.objects.filter(full_name="Hugo").update(end_date=datetime.date(2021, 1, 1))
+        Role.objects.filter(reports_to_role=head).update(reports_to_role=None)
+        assert self.deactivate(client, head).status_code == 200
+        assert Role.objects.get(id=head.id).deactivated_at is not None
+
+    def test_nobody_new_reports_to_a_deactivated_role(self, company):
+        client = client_for(company["hr"])
+        head = company["head_role"]
+        Role.objects.filter(reports_to_role=head).update(reports_to_role=None)
+        assert self.deactivate(client, head).status_code == 200
+        refused = client.patch(
+            URL + f"roles/{company['handler_role'].id}/", {"reports_to_role_id": str(head.id)}, format="json"
+        )
+        assert refused.status_code == 409
+        assert refused.json()["error"] == (
+            'The role "Head of Claims" is deactivated: nobody new reports to it. Choose another role, or reactivate '
+            "it on the Structure page."
+        )
+        with pytest.raises(RuleError):
+            RoleMap.load(company["ws"].id, datetime.date.today()).check_person_reports_to(
+                company["handler_role"].id, head.id
+            )

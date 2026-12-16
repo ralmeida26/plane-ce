@@ -10,7 +10,7 @@ import uuid
 import pytest
 from django.utils import timezone
 
-from plane.db.models import User
+from plane.db.models import User, WorkspaceMember
 from plane.teamos import jobs
 from plane.license.models import InstanceAdmin
 from plane.teamos.models import Audit, Level, Person, PersonHistory, Role
@@ -124,8 +124,10 @@ class TestLine:
             name="Trainee",
             reports_to_role=company["handler_role"],
         )
+        tia = user("tia")  # tia@example.com, who has joined
+        WorkspaceMember.objects.create(workspace=company["ws"], member=tia, role=15)
         return Person.objects.create(
-            workspace=company["ws"], full_name="Tia", email="tia@example.com", role=role, start_date=LONG_AGO
+            workspace=company["ws"], full_name="Tia", email=tia.email, user=tia, role=role, start_date=LONG_AGO
         )
 
     def line(self, company, person, who="handler"):
@@ -215,19 +217,21 @@ class TestAdding:
         assert "Newcomer" not in names(client_for(company["handler"]).get(URL).json()["people"])
         assert "Newcomer" in names(client_for(company["hr"]).get(URL).json()["people"])
 
-    def test_a_workspace_admin_only_gives_someone_a_role(self, company):
+    def test_a_workspace_admin_places_someone_but_gives_no_start_date(self, company):
         # A role that may manage the company set-up edits the chart no more, and gives no role either.
         InstanceAdmin.objects.filter(user=company["hr"]).delete()
         hr = self.add(company, who="hr")
         assert hr.status_code == 403 and hr.json() == {"error": DESIGNATION_ASSIGNERS_ONLY, "code": "not_allowed"}
-        # A workspace admin gives someone a role (AXX-92), but anything more, such as a start date, changes the
-        # chart, which stays the instance admin's.
+        # A workspace admin places someone (AXX-92, ADR 0020), but a start date stays the instance admin's.
         later = (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
         dated = self.add(company, who="admin", start_date=later)
         assert dated.status_code == 403 and dated.json() == {"error": CHART_EDITOR_ONLY, "code": "not_allowed"}
         assert not Person.objects.filter(user=company["newcomer"]).exists()
         body = client_for(company["admin"]).get(URL).json()
-        assert body["can_edit"] is False
+        assert body["can_edit"] is False and body["can_place"] is True
+        # The roles to place someone in, but not what only an editor reads.
+        assert {r["name"] for r in body["roles"]} == {"Head of Claims", "Handler", "HR Officer"}
+        assert "can_be_added" not in body and "planned_moves" not in body
         # Nor do they read what only an editor reads: other people's emails.
         assert [p["email"] for p in body["people"]] == [None, None, None]
         assert self.add(company, who="admin").status_code == 201
@@ -547,3 +551,133 @@ class TestChart:
         data = client_for(company["newcomer"]).get(self.URL).json()
         assert data["me_id"] is None
         assert "Newcomer" not in [p["full_name"] for p in data["people"]]
+
+
+@pytest.mark.django_db
+class TestChosenManager:
+    """A manager chosen by hand: anyone in the chart on a higher level, over what the role map says."""
+
+    @pytest.fixture
+    def omar(self, company):
+        ops = Role.objects.create(
+            workspace=company["ws"], department=company["claims"], level=company["top"], name="Head of Operations"
+        )
+        login = user("omar")
+        WorkspaceMember.objects.create(workspace=company["ws"], member=login, role=15)
+        return Person.objects.create(
+            workspace=company["ws"], full_name="Omar", email=login.email, user=login, role=ops, start_date=LONG_AGO
+        )
+
+    def choose(self, company, name, manager_id):
+        hugo = Person.objects.get(full_name=name)
+        return client_for(company["hr"]).patch(f"{URL}{hugo.id}/", {"reports_to_person_id": manager_id}, format="json")
+
+    def profile(self, company, name):
+        person = Person.objects.get(full_name=name)
+        answer = client_for(company["hr"]).get(f"{URL}{person.id}/").json()
+        return {**answer["person"], "reports": answer["reports"]}
+
+    def test_a_chosen_manager_wins_over_the_role_map(self, company, omar):
+        assert self.profile(company, "Hugo")["manager"]["full_name"] == "Lena"
+        answer = self.choose(company, "Hugo", str(omar.id))
+        assert answer.status_code == 200, answer.json()
+        hugo = self.profile(company, "Hugo")
+        assert hugo["manager"]["full_name"] == "Omar" and hugo["reports_to_person_id"] == str(omar.id)
+        assert [p["full_name"] for p in self.profile(company, "Omar")["reports"]] == ["Hugo"]
+        assert "Hugo" not in [p["full_name"] for p in self.profile(company, "Lena")["reports"]]
+        assert (
+            Audit.objects.filter(action="person_changed").order_by("created_at").last().summary
+            == "Hugo: manager chosen: Omar"
+        )
+
+        # Back to the role map.
+        assert self.choose(company, "Hugo", None).status_code == 200
+        assert self.profile(company, "Hugo")["manager"]["full_name"] == "Lena"
+        assert Audit.objects.filter(action="person_changed").order_by("created_at").last().summary == (
+            "Hugo: manager follows the role map again"
+        )
+
+    def test_the_manager_is_on_a_higher_level(self, company):
+        harper = Person.objects.get(full_name="Harper")
+        refused = self.choose(company, "Hugo", str(harper.id))
+        assert refused.status_code == 409
+        assert refused.json()["error"] == (
+            'Harper is on "Staff", which is not above "Staff": a manager is on a higher level.'
+        )
+        refused = self.choose(company, "Hugo", str(Person.objects.get(full_name="Hugo").id))
+        assert refused.json()["error"] == "A person cannot be their own manager."
+
+    def test_once_they_leave_the_role_map_answers_again(self, company, omar):
+        assert self.choose(company, "Hugo", str(omar.id)).status_code == 200
+        Person.objects.filter(id=omar.id).update(end_date=datetime.date(2021, 1, 1))
+        hugo = self.profile(company, "Hugo")
+        assert hugo["manager"]["full_name"] == "Lena" and hugo["reports_to_person_id"] is None
+
+    def test_adding_someone_with_a_chosen_manager(self, company, omar):
+        newcomer = company["newcomer"]
+        body = {
+            "user_id": str(newcomer.id),
+            "role_id": str(company["handler_role"].id),
+            "reports_to_person_id": str(omar.id),
+        }
+        review = client_for(company["hr"]).post(URL + "?review=1", body, format="json").json()["review"]
+        assert review["manager"]["full_name"] == "Omar"
+        assert "Their manager is chosen by hand: Omar, for this person only." in review["notes"]
+        assert client_for(company["hr"]).post(URL, body, format="json").status_code == 201
+        assert Person.objects.get(user=newcomer).reports_to_person_id == omar.id
+
+
+@pytest.mark.django_db
+class TestAdminPlaces:
+    """A workspace admin changes someone's role, reporting role and manager (ADR 0020), and nothing else of them."""
+
+    def change(self, company, name, who="admin", **body):
+        person = Person.objects.get(full_name=name)
+        return client_for(company[who]).patch(f"{URL}{person.id}/", body, format="json")
+
+    def test_the_profile_offers_change(self, company):
+        hugo = Person.objects.get(full_name="Hugo")
+        answer = client_for(company["admin"]).get(f"{URL}{hugo.id}/").json()
+        assert answer["can_edit"] is False and answer["can_place"] is True
+        handler = client_for(company["handler"]).get(f"{URL}{hugo.id}/").json()
+        assert handler["can_place"] is False
+
+    def test_role_reporting_role_and_manager(self, company):
+        answer = self.change(company, "Hugo", role_id=str(company["officer"].id))
+        assert answer.status_code == 200, answer.json()
+        assert Person.objects.get(full_name="Hugo").role_id == company["officer"].id
+        # A role above that the role map does not name: Hugo's own reporting line.
+        people_head = Role.objects.create(
+            workspace=company["ws"], department=company["people_dept"], level=company["top"], name="Head of People"
+        )
+        answer = self.change(company, "Hugo", reports_to_role_id=str(people_head.id))
+        assert answer.status_code == 200, answer.json()
+        assert Person.objects.get(full_name="Hugo").reports_to_role_id == people_head.id
+        lena = Person.objects.get(full_name="Lena")
+        answer = self.change(company, "Hugo", reports_to_person_id=str(lena.id))
+        assert answer.status_code == 200, answer.json()
+        assert Person.objects.get(full_name="Hugo").reports_to_person_id == lena.id
+        last = Audit.objects.filter(action="person_changed").order_by("created_at").last()
+        assert last.actor_user_id == company["admin"].id and last.summary == "Hugo: manager chosen: Lena"
+
+    def test_the_chart_s_rules_still_hold(self, company):
+        harper = Person.objects.get(full_name="Harper")
+        refused = self.change(company, "Hugo", reports_to_person_id=str(harper.id))
+        assert refused.status_code == 409
+
+    def test_the_rest_stays_the_instance_admin_s(self, company):
+        later = (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
+        for body in (
+            {"full_name": "Hugh"},
+            {"email": "hugh@example.com"},
+            {"start_date": "2021-01-01"},
+            {"end_date": later},
+            {"role_id": str(company["officer"].id), "effective_date": later},
+        ):
+            refused = self.change(company, "Hugo", **body)
+            assert refused.status_code == 403 and refused.json()["error"] == CHART_EDITOR_ONLY, body
+        assert Person.objects.get(full_name="Hugo").full_name == "Hugo"
+
+    def test_a_member_changes_nothing(self, company):
+        refused = self.change(company, "Lena", who="handler", role_id=str(company["officer"].id))
+        assert refused.status_code == 403 and refused.json()["error"] == DESIGNATION_ASSIGNERS_ONLY

@@ -14,7 +14,7 @@ from rest_framework.test import APIClient
 
 from plane.db.models import User, Workspace, WorkspaceMember, WorkspaceMemberInvite
 from plane.teamos import jobs, logins
-from plane.teamos.invitations import EXPIRED, RESENT
+from plane.teamos.invitations import EXPIRED, RESENT, WITHDRAWN
 from plane.teamos.models import Audit
 
 MAIL_INVITATION = "plane.bgtasks.workspace_invitation_task.workspace_invitation.delay"
@@ -217,6 +217,29 @@ class TestResend:
         answer = self.resend(member_client(workspace), workspace, old.id)
         assert answer.status_code == 403
         assert WorkspaceMemberInvite.objects.filter(pk=old.pk).exists()
+
+
+@pytest.mark.django_db
+class TestCancel:
+    def test_cancelling_a_pending_invitation_is_logged(self, workspace, session_client):
+        invitation = invite(workspace)
+        answer = session_client.delete(f"/api/workspaces/{workspace.slug}/invitations/{invitation.id}/")
+        assert answer.status_code == 204
+        assert not WorkspaceMemberInvite.objects.filter(pk=invitation.pk).exists()
+        row = Audit.objects.get(action=WITHDRAWN)
+        assert row.area == "workspace" and row.entity_id == invitation.id
+        assert row.actor_user_id is not None
+        assert row.summary == f"Cancelled the invitation to {GUEST}, invited as Member"
+        assert row.before["email"] == GUEST and row.before["role"] == "Member"
+
+    def test_a_refused_cancel_writes_nothing(self, workspace):
+        invitation = invite(workspace)
+        member_client(workspace)
+        client = APIClient()
+        client.force_login(User.objects.get(email="member@teamos.invalid"))  # the guard reads the session
+        answer = client.delete(f"/api/workspaces/{workspace.slug}/invitations/{invitation.id}/")
+        assert answer.status_code == 403
+        assert not Audit.objects.filter(action=WITHDRAWN).exists()
 
 
 @pytest.mark.django_db

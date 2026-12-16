@@ -134,6 +134,7 @@ MIDDLEWARE = [
     "plane.middleware.request_body_size.RequestBodySizeLimitMiddleware",
     "plane.middleware.logger.APITokenLogMiddleware",
     "plane.middleware.logger.RequestLoggerMiddleware",
+    "plane.teamos.settings_guard.SettingsGuard",  # TEAMOS: workspace settings but Members are the super user's
 ]
 
 # Rest Framework settings
