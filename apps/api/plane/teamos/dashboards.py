@@ -42,6 +42,7 @@ NOT_FOUND = "There is no such dashboard, or it is not shared with you: it may ha
 NOT_YOURS = (
     "You may not change this dashboard: only its owner changes it, or an admin of the workspace when it is shared."
 )
+ADMINS_ONLY = "You may not add or change dashboards: only an admin of the workspace does. You read them."
 SHARING_WORDS = {Sharing.PRIVATE: "Only me", Sharing.WORKSPACE: "Everyone in the workspace"}
 
 
@@ -55,7 +56,15 @@ def seen_by(access):
 
 
 def may_edit(access, dashboard):
+    """Its owner, or an admin of the workspace when it is shared; nobody who only reads (ADR 0021)."""
+    if access.reads_only:
+        return False
     return dashboard.owner_id == access.user.id or (dashboard.sharing == Sharing.WORKSPACE and access.is_admin)
+
+
+def require_adder(access):
+    if access.reads_only:
+        raise TeamosError(ADMINS_ONLY, code="not_allowed", status=403)
 
 
 def dashboard_of(access, dashboard_id, edit=False):
@@ -63,6 +72,7 @@ def dashboard_of(access, dashboard_id, edit=False):
     if dashboard is None:
         raise TeamosError(NOT_FOUND, code="not_found", status=404)
     if edit and not may_edit(access, dashboard):
+        require_adder(access)
         raise TeamosError(NOT_YOURS, code="not_allowed", status=403)
     return dashboard
 
@@ -218,6 +228,7 @@ def list_dashboards(access):
             for row in sorted(mine, key=order) + sorted(shared, key=order)
         ],
         "templates": dashboard_templates.listed(access),
+        "can_add": not access.reads_only,
         **editor_choices(access),
     }
 
@@ -240,6 +251,7 @@ def starting_widgets(access, body):
 
 
 def add_dashboard(access, body):
+    require_adder(access)
     as_object(body)
     if Dashboard.objects.filter(workspace=access.workspace, owner=access.user).count() >= MAX_DASHBOARDS:
         raise invalid(None, f"You have {MAX_DASHBOARDS} dashboards: delete one first.")
@@ -275,7 +287,11 @@ def add_dashboard(access, body):
 
 def read_dashboard(access, dashboard_id):
     dashboard = dashboard_of(access, dashboard_id)
-    return {"dashboard": dashboard_dict(access, dashboard, with_widgets=True), **editor_choices(access)}
+    return {
+        "dashboard": dashboard_dict(access, dashboard, with_widgets=True),
+        "can_add": not access.reads_only,
+        **editor_choices(access),
+    }
 
 
 def arrange(dashboard, layout):

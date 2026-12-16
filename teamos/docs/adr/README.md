@@ -24,6 +24,7 @@ Each file here records one decision about TeamOS: what we knew, what we chose, a
 | [0018](0018-god-mode-setup-checks-the-address-first.md)     | God mode's setup checks the address first, with an emailed code                                         | Accepted                  |
 | [0019](0019-passwords-in-the-web-app-too.md)                | Passwords in the web app too, beside the emailed code                                                   | Accepted                  |
 | [0020](0020-workspace-admins-place-people.md)               | Workspace admins place people: role, reporting role and manager                                         | Accepted                  |
+| [0021](0021-members-read-and-change-a-status.md)            | Members read projects, cycles and work items, and change a work item's status                           | Accepted                  |
 
 ## Adding one
 

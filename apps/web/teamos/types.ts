@@ -9,7 +9,7 @@ export type TTeamosPlaneRole = "admin" | "member" | "guest";
 export type TTeamosAssignScope = "own" | "named" | "any";
 export type TTeamosVisibilityScope = "self" | "own" | "below" | "all";
 /** Where a permission comes from: the person's role, their level, the rules for everyone, or Plane. */
-export type TTeamosPermissionSource = "role" | "level" | "auto" | "admin" | "not_in_chart";
+export type TTeamosPermissionSource = "role" | "level" | "auto" | "admin" | "not_in_chart" | "plane_role";
 
 export type TTeamosPermissions = {
   can_create_tickets: boolean;
@@ -40,6 +40,8 @@ export type TTeamosAccess = {
   } | null;
   permissions: TTeamosPermissions;
   sources: Record<keyof TTeamosPermissions, TTeamosPermissionSource>;
+  /** A member (or guest) who reads projects, cycles, work items and dashboards, and changes a status (ADR 0021). */
+  reads_only: boolean;
   /** null: every department. */
   visible_departments: string[] | null;
   /** null: any department. */
@@ -928,10 +930,16 @@ export type TTeamosDashboardChoices = {
 export type TTeamosDashboards = TTeamosDashboardChoices & {
   dashboards: TTeamosDashboard[];
   templates: TTeamosDashboardTemplate[];
+  /** false for a member who only reads (ADR 0021): only an admin of the workspace adds dashboards. */
+  can_add: boolean;
 };
 
 /** GET …/dashboards/<id>/. */
-export type TTeamosDashboardDetail = TTeamosDashboardChoices & { dashboard: TTeamosDashboard };
+export type TTeamosDashboardDetail = TTeamosDashboardChoices & {
+  dashboard: TTeamosDashboard;
+  /** false for a member who only reads (ADR 0021): no "Make a copy". */
+  can_add: boolean;
+};
 
 /** POST or PATCH of a dashboard. */
 export type TTeamosDashboardInput = {

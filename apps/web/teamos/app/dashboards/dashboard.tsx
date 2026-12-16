@@ -156,13 +156,15 @@ export default function DashboardPage() {
                       />
                     </>
                   )}
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    stretch="auto"
-                    label="Make a copy"
-                    onClick={() => setCopying(true)}
-                  />
+                  {data.can_add && (
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      stretch="auto"
+                      label="Make a copy"
+                      onClick={() => setCopying(true)}
+                    />
+                  )}
                 </div>
               )}
               {layout && (

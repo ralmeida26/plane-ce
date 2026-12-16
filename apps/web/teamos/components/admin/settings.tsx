@@ -7,6 +7,7 @@ import { useState } from "react";
 import useSWR from "swr";
 import { Button } from "@makeplane/propel/components/button";
 import { InputField } from "@makeplane/propel/components/input-field";
+import { SelectField } from "@makeplane/propel/components/select-field";
 import { setToast } from "@plane/blocks/toast";
 import { plural } from "@/teamos/components/structure/common";
 import { adminService } from "@/teamos/services/admin.service";
@@ -16,6 +17,11 @@ import type { TTeamosWorkspaceSetting, TTeamosWorkspaceSettingValue } from "@/te
 
 /** The settings by what they are about; a setting of no group is under Other. */
 const GROUPS: [string, string, string[]][] = [
+  [
+    "Members",
+    "What members of the workspace change in projects, cycles, work items and dashboards. Admins change everything.",
+    ["member_access"],
+  ],
   ["Org chart", "What the org chart pages call a step of the ladder.", ["level_term"]],
   [
     "Tasks",
@@ -29,7 +35,11 @@ const GROUPS: [string, string, string[]][] = [
   ],
 ];
 
-const shown = (value: TTeamosWorkspaceSettingValue) => (typeof value === "string" ? `"${value}"` : String(value));
+const shown = (value: TTeamosWorkspaceSettingValue, setting?: TTeamosWorkspaceSetting) => {
+  const label = setting?.choices.find((choice) => choice.value === value)?.label;
+  if (label) return `"${label}"`;
+  return typeof value === "string" ? `"${value}"` : String(value);
+};
 
 /**
  * Admin › Settings: the workspace's settings (workspace_settings.py), by group, each with its help, its default
@@ -133,21 +143,39 @@ export function AdminSettings({ workspaceSlug }: { workspaceSlug: string }) {
                 return (
                   <div key={setting.key} className="flex flex-wrap items-end gap-3">
                     <div className="max-w-md min-w-64 flex-1">
-                      <InputField
-                        size="md"
-                        orientation="vertical"
-                        name={setting.key}
-                        type={setting.kind === "int" ? "number" : "text"}
-                        label={setting.label}
-                        description={
-                          data.can_edit && !setting.editable && setting.admin_only
-                            ? `${setting.help} Default: ${shown(setting.default)}. ${setting.admin_only}`
-                            : `${setting.help} Default: ${shown(setting.default)}.`
-                        }
-                        value={value}
-                        disabled={!setting.editable}
-                        onChange={(event) => setTyped((now) => ({ ...now, [setting.key]: event.target.value }))}
-                      />
+                      {setting.kind === "choice" ? (
+                        <SelectField<string>
+                          label={setting.label}
+                          size="md"
+                          value={value}
+                          disabled={!setting.editable}
+                          onValueChange={(picked) => setTyped((now) => ({ ...now, [setting.key]: picked ?? "" }))}
+                          options={setting.choices}
+                        />
+                      ) : (
+                        <InputField
+                          size="md"
+                          orientation="vertical"
+                          name={setting.key}
+                          type={setting.kind === "int" ? "number" : "text"}
+                          label={setting.label}
+                          description={
+                            data.can_edit && !setting.editable && setting.admin_only
+                              ? `${setting.help} Default: ${shown(setting.default)}. ${setting.admin_only}`
+                              : `${setting.help} Default: ${shown(setting.default)}.`
+                          }
+                          value={value}
+                          disabled={!setting.editable}
+                          onChange={(event) => setTyped((now) => ({ ...now, [setting.key]: event.target.value }))}
+                        />
+                      )}
+                      {setting.kind === "choice" && (
+                        <p className="mt-1 text-body-xs-regular text-tertiary">
+                          {data.can_edit && !setting.editable && setting.admin_only
+                            ? `${setting.help} Default: ${shown(setting.default, setting)}. ${setting.admin_only}`
+                            : `${setting.help} Default: ${shown(setting.default, setting)}.`}
+                        </p>
+                      )}
                     </div>
                     {setting.editable && !isDefault && (
                       <Button

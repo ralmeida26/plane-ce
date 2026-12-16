@@ -4,8 +4,9 @@
 """Who may do what in a workspace: Plane's own workspace role, plus the role map.
 
 A Plane workspace admin may do everything but edit the org chart. Anyone else is what their place in
-the role map gives them (rolemap.py); someone who is not in the chart today may do what any Plane member
-may. Only the instance admin edits the org chart (its levels, departments, roles and people), and reads
+the role map gives them (rolemap.py), but for creating tickets and projects, which only an admin does
+while the workspace's member_access says members only read (ADR 0021); someone who is not in the chart today
+may do what any Plane member may. Only the instance admin edits the org chart (its levels, departments, roles and people), and reads
 what only an editor of the chart reads. A refusal says why, in words the person can act on.
 """
 
@@ -14,11 +15,12 @@ from zoneinfo import ZoneInfo
 from django.utils import timezone
 from rest_framework.permissions import BasePermission
 
-from . import audit
+from . import audit, workspace_settings
 from .errors import TeamosError
 from .members import is_instance_admin
 from .plane import ROLE, Workspace, WorkspaceMember
 from .rolemap import PERMISSION_ACTIONS, RoleMap
+from .system import BOT_TYPE as SYSTEM_BOT_TYPE
 
 PLANE_ROLES = {ROLE.ADMIN.value: "admin", ROLE.MEMBER.value: "member", ROLE.GUEST.value: "guest"}
 NOT_A_MEMBER = "You are not a member of this workspace."
@@ -28,6 +30,10 @@ CHART_EDITOR_ONLY = (
 DESIGNATION_ASSIGNERS_ONLY = (
     "You may not give members their roles: only the instance admin and the admins of the workspace do."
 )
+
+
+# What only an admin of the workspace does: a member or guest reads, and changes a work item's status (ADR 0021).
+ADMIN_ONLY_PERMISSIONS = ("can_create_tickets", "can_create_projects")
 
 
 def workspace_today(workspace):
@@ -47,6 +53,16 @@ class Access:
         # The instance admin alone edits the org chart, whatever their role in the workspace or the chart.
         self.edits_chart = is_instance_admin(user.id)
         self.permissions, self.sources = rolemap.permissions(self.person, self.is_admin)
+        self.reads_only = (
+            not self.is_admin
+            and getattr(user, "bot_type", None) != SYSTEM_BOT_TYPE
+            and workspace_settings.members_read_only(workspace)
+        )
+        if self.reads_only:
+            # Only an admin of the workspace creates work items and projects, whatever the chart says (ADR 0021).
+            for permission in ADMIN_ONLY_PERMISSIONS:
+                self.permissions[permission] = False
+                self.sources[permission] = "plane_role"
 
     @classmethod
     def of(cls, user, slug):
@@ -84,6 +100,8 @@ class Access:
         if self.can(permission):
             return None
         action = PERMISSION_ACTIONS[permission]
+        if self.sources.get(permission) == "plane_role":
+            return f"You may not {action}: only an admin of the workspace does."
         if self.person is None:
             return f"You may not {action}: you are not in this workspace's org chart."
         return f"You may not {action}: your role, {self.role['name']}, does not allow it."
@@ -138,6 +156,7 @@ class Access:
             else None,
             "permissions": self.permissions,
             "sources": self.sources,
+            "reads_only": self.reads_only,
             "visible_departments": self.rolemap.visible_department_ids(person, self.is_admin),
             "assignable_departments": self.rolemap.assignable_department_ids(person, self.is_admin),
         }

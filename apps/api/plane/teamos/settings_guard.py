@@ -14,6 +14,9 @@ trail (settings_log).
 The company's industry and working week, on the General page, are the super user's too
 (workspace_settings.COMPANY_SUPER_USER_ONLY).
 
+A member (or guest) of the workspace changes no project, cycle or work item but for a work item's status
+(member_guard.py), asked here first.
+
 Invitations are the admins'. Plane lets a member (not a guest) invite, and change or cancel an invitation; only an
 admin of the workspace may (`workspace-invitations`): anyone else is refused, but for reading the list, which
 Plane's Members page reads for every reader before the members, and which answers a non-admin with none.
@@ -21,7 +24,7 @@ Plane's Members page reads for every reader before the members, and which answer
 
 from django.http import JsonResponse
 
-from . import settings_log
+from . import member_guard, settings_log
 from .members import SUPER_USER_ONLY, is_instance_admin
 from .plane import ROLE, WorkspaceMember
 
@@ -89,6 +92,10 @@ class SettingsGuard:
         match = getattr(request, "resolver_match", None)
         if match is None:
             return None
+        # A member of the workspace reads projects, cycles and work items, and changes a work item's status.
+        refused = member_guard.answer(request, match.url_name, view_kwargs)
+        if refused is not None:
+            return refused
         if match.url_name == "workspace-invitations":
             answer = invitations_answer(request.user, view_kwargs.get("slug"), request.method, "pk" in view_kwargs)
         else:

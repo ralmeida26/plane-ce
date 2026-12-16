@@ -12,6 +12,7 @@ from plane.authentication.utils.host import base_host as auth_base_host
 from plane.authentication.adapter.error import AUTHENTICATION_ERROR_CODES, AuthenticationException
 from plane.bgtasks.workspace_invitation_task import workspace_invitation
 from plane.db.models import (
+    APIToken,
     Issue,
     IssueActivity,
     IssueAssignee,

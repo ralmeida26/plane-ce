@@ -26,6 +26,7 @@
     { "name": "Senior Agent", "department": "Service desk", "level": "Senior", "reports_to": "Desk Lead" },
     { "name": "Agent", "department": "Service desk", "level": "Agent", "reports_to": "Desk Lead" }
   ],
+  "settings": { "member_access": "plane" },
   "people": [
     {
       "key": "admin",

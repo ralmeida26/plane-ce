@@ -1,0 +1,27 @@
+# Copyright (c) 2026-present Axxion and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+"""What Plane's own test suite (plane/tests) needs from TeamOS.
+
+Plane's tests are written for Plane's roles, where a member of the workspace adds cycles, drafts and work items. TeamOS
+makes members read-only by default (member_access, ADR 0021), so these tests run with the setting's default turned to
+"As Plane gives them". Plane's conftest imports the fixture with one marked line; our own tests (plane/teamos/tests)
+keep the real default.
+"""
+
+import dataclasses
+
+import pytest
+
+from . import workspace_settings
+
+
+@pytest.fixture(autouse=True)
+def teamos_members_as_plane(monkeypatch):
+    """Every workspace in Plane's tests gives members Plane's rights, unless a test stores member_access itself."""
+    definition = workspace_settings.SETTINGS["member_access"]
+    monkeypatch.setitem(
+        workspace_settings.SETTINGS,
+        "member_access",
+        dataclasses.replace(definition, default=workspace_settings.MEMBERS_AS_PLANE),
+    )

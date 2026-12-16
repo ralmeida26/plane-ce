@@ -85,6 +85,9 @@ COMPANY_SUPER_USER_ONLY = (
     "workspace's General settings page."
 )
 
+MEMBERS_READ, MEMBERS_AS_PLANE = "status_only", "plane"
+MEMBER_ACCESS_SUPER_USER_ONLY = "Only the super user (the instance admin) changes what members of the workspace change."
+
 SETTINGS = {
     "industry": Definition(
         "",
@@ -106,6 +109,20 @@ SETTINGS = {
         "The days the company works and its hours on each of them, for timing KPIs and deadlines.",
         admin_only=COMPANY_SUPER_USER_ONLY,
         super_user_only=True,
+    ),
+    # What a member (or guest) of the workspace may change in projects, cycles, work items and dashboards (ADR 0021).
+    "member_access": Definition(
+        MEMBERS_READ,
+        "choice",
+        0,
+        0,
+        "What members change",
+        "Read only, but for a work item's status: only admins create or change projects, their settings, cycles, "
+        "work items and dashboards; members change a work item's status, comment and attach files. Or as Plane "
+        "gives them: members create and change work, as their role on the org chart allows.",
+        admin_only=MEMBER_ACCESS_SUPER_USER_ONLY,
+        super_user_only=True,
+        choices=((MEMBERS_READ, "Read, and change a work item's status"), (MEMBERS_AS_PLANE, "As Plane gives them")),
     ),
     "level_term": Definition(
         "Level",
@@ -258,6 +275,12 @@ class WorkingWeek:
 
     def is_working_day(self, day):
         return day.weekday() in self.weekdays
+
+
+def members_read_only(workspace):
+    """True when a member (or guest) of the workspace only reads its projects, cycles, work items and dashboards, and
+    changes a work item's status (member_access, ADR 0021)."""
+    return get(workspace, "member_access") == MEMBERS_READ
 
 
 def working_week(workspace):
