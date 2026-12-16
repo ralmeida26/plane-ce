@@ -24,7 +24,7 @@ Plane's Members page reads for every reader before the members, and which answer
 
 from django.http import JsonResponse
 
-from . import member_guard, settings_log
+from . import invite_links, member_guard, settings_log
 from .members import SUPER_USER_ONLY, is_instance_admin
 from .plane import ROLE, WorkspaceMember
 
@@ -96,6 +96,9 @@ class SettingsGuard:
         refused = member_guard.answer(request, match.url_name, view_kwargs)
         if refused is not None:
             return refused
+        # Plane's link of an invitation, by its id, is switched off: TeamOS mails a token-only link (ADR 0022).
+        if match.url_name == "workspace-join":
+            return JsonResponse({"error": invite_links.OLD_LINK, "error_code": "OLD_INVITATION_LINK"}, status=410)
         if match.url_name == "workspace-invitations":
             answer = invitations_answer(request.user, view_kwargs.get("slug"), request.method, "pk" in view_kwargs)
         else:

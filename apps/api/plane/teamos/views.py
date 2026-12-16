@@ -4,12 +4,12 @@
 from django.urls import Resolver404, resolve
 from rest_framework import status
 from rest_framework.exceptions import NotFound
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from plane.app.views.base import BaseAPIView
 
-from . import audit, invitations, members, work_items, workspace_settings
+from . import audit, invitations, invite_links, members, work_items, workspace_settings
 from .errors import TeamosError, error_response
 from .permissions import IsWorkspaceMember
 
@@ -90,6 +90,36 @@ class InvitationResend(InvitationsEndpoint):
     def post(self, request, slug, invitation_id):
         self.require_admin()
         return Response(invitations.resend(self.access.workspace, request, invitation_id), status=status.HTTP_200_OK)
+
+
+class InviteLinkView(TeamosView):
+    """The page of the link in an invitation email, /invite/<token> (invite_links.py, ADR 0022): open to
+    anyone, as the token is the proof."""
+
+    permission_classes = [AllowAny]
+
+
+class InviteLinkDetail(InviteLinkView):
+    """GET /api/teamos/invite/<token>/: the invitation, and what its holder does next."""
+
+    def get(self, request, token):
+        return Response(invite_links.details(request, token), status=status.HTTP_200_OK)
+
+
+class InviteLinkSetUp(InviteLinkView):
+    """POST /api/teamos/invite/<token>/set-up/ {first_name, last_name, password}: the invited address's
+    account, signed in and a member of the workspace, with no emailed code."""
+
+    def post(self, request, token):
+        return Response(invite_links.set_up(request, token, request.data), status=status.HTTP_200_OK)
+
+
+class InviteLinkJoin(InviteLinkView):
+    """POST /api/teamos/invite/<token>/join/: the signed-in person, whose address the invitation is for,
+    joins the workspace."""
+
+    def post(self, request, token):
+        return Response(invite_links.join(request, token), status=status.HTTP_200_OK)
 
 
 class InstanceAdminsEndpoint(WorkspaceEndpoint):

@@ -69,12 +69,14 @@ class WorkspaceInvitationsViewset(BaseViewSet):
 
         # Get the workspace object
         workspace = Workspace.objects.get(slug=slug)
-        # TEAMOS: begin (only the super user invites an admin; an address already in or invited is named, nothing sent)
+        # TEAMOS: begin (only the super user invites an admin; an address already in or invited is named, nothing sent; each needs a name)
         if refusal := teamos_members.refuse_admin_invite(
             request.user, [e.get("role", 5) for e in emails if isinstance(e, dict)]
         ):
             return refusal
         if refusal := teamos_invitations.refuse_taken(workspace, emails):
+            return refusal
+        if refusal := teamos_invitations.refuse_unnamed(emails):
             return refusal
         teamos_invitations.clear_expired(workspace, emails)
         # TEAMOS: end
@@ -123,6 +125,7 @@ class WorkspaceInvitationsViewset(BaseViewSet):
         workspace_invitations = WorkspaceMemberInvite.objects.bulk_create(
             workspace_invitations, batch_size=10, ignore_conflicts=True
         )
+        teamos_invitations.keep_names(workspace, emails)  # TEAMOS: the name typed for each, for its account (ADR 0022)
 
         current_site = base_host(request=request, is_app=True)
 

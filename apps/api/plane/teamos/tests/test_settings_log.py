@@ -83,7 +83,7 @@ class TestInvitations:
         with patch("plane.app.views.workspace.invite.workspace_invitation.delay"):
             answer = admin.post(
                 f"{WORKSPACE}invitations/",
-                {"emails": [{"email": "nina@example.com", "role": 15}, {"email": "omar@example.com", "role": 5}]},
+                {"emails": [{"email": "nina@example.com", "role": 15, "first_name": "Nina"}, {"email": "omar@example.com", "role": 5, "first_name": "Omar"}]},
                 format="json",
             )
         assert answer.status_code == 200, answer.json()

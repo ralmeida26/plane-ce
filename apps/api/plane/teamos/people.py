@@ -559,7 +559,7 @@ class PeopleList(PeopleEndpoint):
             )
 
         if invite:
-            invitations.send_new(workspace, request, *invite)
+            invitations.send_new(workspace, request, *invite, full_name=name)
 
         person = Person.objects.create(
             workspace=workspace,
@@ -631,7 +631,9 @@ class PeopleInvite(PeopleList):
                     )
                     reviews.append(None)
                     if not review:
-                        invitations.send_new(self.access.workspace, request, email, access, origin="")
+                        invitations.send_new(
+                            self.access.workspace, request, email, access, origin="", full_name=row.get("full_name") or ""
+                        )
             except TeamosError as exc:
                 who = (row.get("email") or "").strip() or f"person {number}"
                 raise TeamosError(

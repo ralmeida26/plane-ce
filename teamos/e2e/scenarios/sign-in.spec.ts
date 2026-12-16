@@ -3,7 +3,7 @@ import { expect, test } from "../fixtures";
 /**
  * Sign-up by invitation only, and sign-in by unique code or a password (ADR 0019): God mode › Authentication as a
  * TeamOS installation starts, and Plane's email step, which refuses an address nobody invited with the reason (shown in the banner of
- * Plane's sign-in and sign-up pages) and lets an invited address and a member go on. Only the claims company plays
+ * Plane's sign-in and sign-up pages), tells an invited new address to open its invitation link, and lets a member go on. Only the claims company plays
  * it: the settings are the installation's, and Plane allows each address ten sign-in requests a minute.
  */
 test("Sign-up is by invitation only, and sign-in by unique code or password", async ({
@@ -37,7 +37,7 @@ test("Sign-up is by invitation only, and sign-in by unique code or password", as
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ emails: [{ email, role: 15 }] }),
+        body: JSON.stringify({ emails: [{ email, role: 15, first_name: "Invited" }] }),
       });
       return answer.status;
     },
@@ -69,7 +69,11 @@ test("Sign-up is by invitation only, and sign-in by unique code or password", as
         reason_code: "INVITATION_REQUIRED",
       },
     });
-    expect(await check(invited)).toMatchObject({ status: 200, body: { existing: false } });
+    // An invited new address sets up its account from the link in the invitation email: no code (ADR 0022).
+    expect(await check(invited)).toMatchObject({
+      status: 400,
+      body: { error_message: "SIGNUP_DISABLED", email: invited, reason_code: "INVITATION_LINK" },
+    });
     expect(await check(member.email)).toMatchObject({ status: 200, body: { existing: true } });
 
     // Plane's sign-in and sign-up pages stay on the email step, and their banner gives the reason, not Plane's

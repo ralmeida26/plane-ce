@@ -8,6 +8,7 @@ from .dashboards import Dashboard, Widget
 from .fields import Field, FieldOption, FieldValue
 from .flow import EscalationStep, TaskSchedule, TaskTypeTransition
 from .intake import IntakeDelivery, IntakeHook
+from .invitations import InvitationLink, InvitationName
 from .org import Department, Level, ManagerSnapshot, Person, PersonHistory, Role
 from .tasks import IntakeTemplate, IntakeTemplateField, IntakeTemplateFirstType, Task, TaskType, TaskTypeField
 from .templates import WorkItemTemplate, WorkItemTemplateField
@@ -25,6 +26,8 @@ __all__ = [
     "IntakeTemplate",
     "IntakeTemplateField",
     "IntakeTemplateFirstType",
+    "InvitationLink",
+    "InvitationName",
     "Level",
     "ManagerSnapshot",
     "Notification",

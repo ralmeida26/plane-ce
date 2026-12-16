@@ -1041,3 +1041,22 @@ export type TTeamosWidgetData = {
       population: number;
     }
 );
+
+/** The page of the link in an invitation email, /invite/<token> (apps/api/plane/teamos/invite_links.py). */
+export type TTeamosInviteLink = {
+  email: string;
+  /** The name the admin typed when inviting, which the account takes; null for an invitation sent without one. */
+  name: { first_name: string; last_name: string } | null;
+  /** "Admin", "Member" or "Guest". */
+  access: string;
+  workspace: { name: string; slug: string };
+  invited_by: string;
+  expires_at: string;
+  /** What its holder does next: set up an account, sign in to theirs, join, or switch from another account. */
+  next: "set_up" | "sign_in" | "join" | "switch";
+  signed_in_as: string | null;
+  /** God mode's Passwords are on: a new account chooses one. */
+  passwords: boolean;
+};
+
+export type TTeamosInviteJoined = { workspace: { name: string; slug: string }; redirect: string };

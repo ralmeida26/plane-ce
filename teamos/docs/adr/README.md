@@ -25,6 +25,7 @@ Each file here records one decision about TeamOS: what we knew, what we chose, a
 | [0019](0019-passwords-in-the-web-app-too.md)                | Passwords in the web app too, beside the emailed code                                                   | Accepted                  |
 | [0020](0020-workspace-admins-place-people.md)               | Workspace admins place people: role, reporting role and manager                                         | Accepted                  |
 | [0021](0021-members-read-and-change-a-status.md)            | Members read projects, cycles and work items, and change a work item's status                           | Accepted                  |
+| [0022](0022-invitation-link-is-a-token.md)                  | The invitation link is a token, and sets up the account without a code or name                          | Accepted                  |
 
 ## Adding one
 
