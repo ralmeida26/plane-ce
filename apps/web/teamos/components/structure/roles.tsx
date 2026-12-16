@@ -13,7 +13,7 @@ import { SelectField } from "@makeplane/propel/components/select-field";
 import { useTeamosStructure } from "@/teamos/hooks/use-teamos";
 import type { TTeamosRole, TTeamosStructure } from "@/teamos/types";
 import { RowActions, StructureDialog, StructureTable, cell, levelWords, useStructureChange } from "./common";
-import { RoleLines } from "./role-lines";
+import { RoleChart } from "./role-chart";
 
 const NONE = "none";
 
@@ -90,7 +90,7 @@ export const StructureRoles = observer(function StructureRoles({
           />
         ))}
       </div>
-      {view === "lines" && <RoleLines workspaceSlug={workspaceSlug} structure={structure} />}
+      {view === "lines" && <RoleChart workspaceSlug={workspaceSlug} structure={structure} />}
       {view === "list" && (
         <StructureTable
           head={["Role", "Department", words.Level, "Reports to", "Members", "Acting holder", ...(canEdit ? [""] : [])]}

@@ -9,7 +9,7 @@ from rest_framework.response import Response
 
 from plane.app.views.base import BaseAPIView
 
-from . import audit, invitations, invite_links, members, work_items, workspace_settings
+from . import audit, invitations, invite_links, members, super_admin, work_items, workspace_settings
 from .errors import TeamosError, error_response
 from .permissions import IsWorkspaceMember
 
@@ -125,7 +125,8 @@ class InviteLinkJoin(InviteLinkView):
 class InstanceAdminsEndpoint(WorkspaceEndpoint):
     """GET /api/teamos/workspaces/<slug>/instance-admins/: {"user_ids"} of the members who are instance
     admins, whose role, removal and leaving Plane's Members settings lock (members.py), and "is_super_user": whether
-    the signed-in user is one."""
+    the signed-in user is one; "super_admin_ids", which of them is the super admin, and "is_super_admin", whether the
+    signed-in user is (super_admin.py)."""
 
     def get(self, request, slug):
         return Response(
@@ -133,6 +134,9 @@ class InstanceAdminsEndpoint(WorkspaceEndpoint):
                 "user_ids": members.instance_admins_of(self.access.workspace),
                 # Whether the signed-in user is the super user, who alone invites, promotes and changes admins.
                 "is_super_user": self.access.edits_chart,
+                # The super admin (ADR 0023): shown as "Super admin"; only they invite a super user.
+                "super_admin_ids": super_admin.super_admin_ids(),
+                "is_super_admin": super_admin.is_super_admin(request.user.id),
             },
             status=status.HTTP_200_OK,
         )

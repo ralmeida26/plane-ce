@@ -1,7 +1,8 @@
 # Copyright (c) 2026-present Axxion and contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The link in an invitation email and the name of whom it invites (invite_links.py, ADR 0022)."""
+"""The link in an invitation email, the name of whom it invites (invite_links.py, ADR 0022), and whether it makes
+them an instance admin (super_admin.py, ADR 0023)."""
 
 from django.db import models
 
@@ -31,3 +32,13 @@ class InvitationName(WorkspaceModel):
 
     class Meta:
         db_table = "teamos_invitation_name"
+
+
+class InstanceAdminInvitation(WorkspaceModel):
+    """An invitation the super admin sent to make someone an instance admin: whoever accepts it joins the workspace
+    as an Admin and becomes an instance admin (super_admin.grant)."""
+
+    invitation = models.OneToOneField(WorkspaceMemberInvite, on_delete=models.CASCADE, related_name=PLANE)
+
+    class Meta:
+        db_table = "teamos_instance_admin_invitation"

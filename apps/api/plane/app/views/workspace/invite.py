@@ -3,12 +3,12 @@
 # See the LICENSE file for details.
 
 # Python imports
-from datetime import datetime
+# from datetime import datetime  # TEAMOS: unused, the token is TeamOS's (token_for)
 
-import jwt
+# import jwt  # TEAMOS: unused, the token is TeamOS's (token_for)
 
 # Django imports
-from django.conf import settings
+# from django.conf import settings  # TEAMOS: unused, the token is TeamOS's (token_for)
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.utils import timezone
@@ -32,6 +32,7 @@ from plane.utils.cache import invalidate_cache, invalidate_cache_directly
 from plane.utils.host import base_host
 from plane.teamos import invitations as teamos_invitations  # TEAMOS: invitations expire after 7 days
 from plane.teamos import members as teamos_members  # TEAMOS: only the super user invites an admin
+from plane.teamos import super_admin as teamos_super_admin  # TEAMOS: only the super admin invites an instance admin
 from .. import BaseViewSet
 
 
@@ -74,6 +75,8 @@ class WorkspaceInvitationsViewset(BaseViewSet):
             request.user, [e.get("role", 5) for e in emails if isinstance(e, dict)]
         ):
             return refusal
+        if refusal := teamos_super_admin.refuse_invite(request.user, emails):
+            return refusal
         if refusal := teamos_invitations.refuse_taken(workspace, emails):
             return refusal
         if refusal := teamos_invitations.refuse_unnamed(emails):
@@ -105,11 +108,14 @@ class WorkspaceInvitationsViewset(BaseViewSet):
                     WorkspaceMemberInvite(
                         email=email.get("email").strip().lower(),
                         workspace_id=workspace.id,
-                        token=jwt.encode(
-                            {"email": email, "timestamp": datetime.now().timestamp()},
-                            settings.SECRET_KEY,
-                            algorithm="HS256",
-                        ),
+                        # TEAMOS: begin (only the address in the token: the whole row overflows the column)
+                        # token=jwt.encode(
+                        #     {"email": email, "timestamp": datetime.now().timestamp()},
+                        #     settings.SECRET_KEY,
+                        #     algorithm="HS256",
+                        # ),
+                        token=teamos_invitations.token_for(email.get("email").strip().lower()),
+                        # TEAMOS: end
                         role=email.get("role", 5),
                         created_by=request.user,
                     )
@@ -126,6 +132,7 @@ class WorkspaceInvitationsViewset(BaseViewSet):
             workspace_invitations, batch_size=10, ignore_conflicts=True
         )
         teamos_invitations.keep_names(workspace, emails)  # TEAMOS: the name typed for each, for its account (ADR 0022)
+        teamos_super_admin.keep_invites(workspace, emails)  # TEAMOS: those that invite an instance admin (ADR 0023)
 
         current_site = base_host(request=request, is_app=True)
 
@@ -339,6 +346,7 @@ class UserWorkspaceInvitationsViewSet(BaseViewSet):
             ignore_conflicts=True,
         )
 
+        teamos_super_admin.grant_all(request.user, workspace_invitations)  # TEAMOS: a super user's (ADR 0023)
         # Delete joined workspace invites
         workspace_invitations.delete()
 

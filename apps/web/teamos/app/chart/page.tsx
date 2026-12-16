@@ -57,7 +57,7 @@ function ChartPage() {
           <h1 className="text-h4-semibold text-primary">My chart</h1>
           <p className="max-w-2xl text-body-sm-regular text-secondary">
             Who reports to whom today, from where you are: your manager above you, your reports below. A name centres
-            the chart on that person.
+            the chart on that person; a box opens their details beside the chart.
           </p>
         </div>
         {!chart && error && (
@@ -91,43 +91,45 @@ function ChartPage() {
                 The person in this address is not in the org chart today.
               </p>
             )}
-            <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Move around the chart">
-              <Button
-                variant="secondary"
-                size="sm"
-                stretch="auto"
-                label="Centre on me"
-                disabled={!me || onMe}
-                onClick={() => me && centre(me)}
-              />
-              <Button
-                variant="secondary"
-                size="sm"
-                stretch="auto"
-                label="View up"
-                disabled={up >= model.managersAbove(focus.id).length}
-                onClick={() => show({ focus: focus.id, up: up + 1, down })}
-              />
-              <Button
-                variant="secondary"
-                size="sm"
-                stretch="auto"
-                label="View down"
-                disabled={up + down >= deepest}
-                onClick={() => show({ focus: focus.id, up, down: down + 1 })}
-              />
-            </div>
-            <div className="overflow-x-auto">
-              <ChartTree
-                workspaceSlug={slug}
-                model={model}
-                focus={focus}
-                up={up}
-                down={down}
-                meId={me}
-                onCentre={centre}
-              />
-            </div>
+            <ChartTree
+              workspaceSlug={slug}
+              model={model}
+              focus={focus}
+              up={up}
+              down={down}
+              meId={me}
+              canEdit={chart.can_edit}
+              onCentre={centre}
+              toolbar={
+                <>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    stretch="auto"
+                    label="Centre on me"
+                    disabled={!me || onMe}
+                    onClick={() => me && centre(me)}
+                  />
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    stretch="auto"
+                    label="View up"
+                    disabled={up >= model.managersAbove(focus.id).length}
+                    onClick={() => show({ focus: focus.id, up: up + 1, down })}
+                  />
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    stretch="auto"
+                    label="View down"
+                    disabled={up + down >= deepest}
+                    onClick={() => show({ focus: focus.id, up, down: down + 1 })}
+                  />
+                  <span className="mx-1 h-5 border-l border-subtle" />
+                </>
+              }
+            />
           </>
         )}
       </div>

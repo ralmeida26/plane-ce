@@ -8,6 +8,7 @@ import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { observer } from "mobx-react";
 import { useParams } from "next/navigation";
 import { Button } from "@makeplane/propel/components/button";
+import { CheckboxField } from "@makeplane/propel/components/checkbox-field";
 import {
   Dialog,
   DialogActions,
@@ -25,6 +26,7 @@ import { setToast } from "@plane/blocks/toast";
 import { SendWorkspaceInvitationModal } from "@/components/workspace/members";
 import type { TSendWorkspaceInvitationModalProps } from "@/components/workspace/members/invite-modal";
 import { useMember } from "@/hooks/store/use-member";
+import { useTeamosIsSuperAdmin } from "@/teamos/components/members/instance-admin";
 import { useTeamosPeople, useTeamosStructure } from "@/teamos/hooks/use-teamos";
 import { toTeamosError } from "@/teamos/services/api.service";
 import type { TTeamosStructure } from "@/teamos/types";
@@ -41,6 +43,11 @@ const ACCESS = [
   { value: "20", label: "Admin" },
   { value: "5", label: "Guest" },
 ];
+/** Plane's Admin, as a select's value: the only access a super user is invited with (ADR 0023). */
+const ADMIN = "20";
+
+const SUPER_USER_HINT =
+  "They also become an instance admin, with God mode, as you are. Only the super admin can send this invitation.";
 
 const message = (failure: unknown) => toTeamosError(failure).message;
 
@@ -52,6 +59,8 @@ type TForm = {
   roleId: string | null;
   reportsTo: string;
   startDate: string;
+  /** A super user (an instance admin): the super admin's choice, for someone invited as Admin (ADR 0023). */
+  superUser: boolean;
 };
 
 /** What is being added to the structure from the dialog, if anything. */
@@ -65,6 +74,7 @@ const blank = (): TForm => ({
   roleId: null,
   reportsTo: MAP,
   startDate: "",
+  superUser: false,
 });
 
 /**
@@ -147,6 +157,7 @@ function AddMemberForm({
     set(row, part);
     setAdding(null);
   };
+  const isSuperAdmin = useTeamosIsSuperAdmin(slug);
   const remove = (row: number) => {
     setForms((now) => now.filter((_, index) => index !== row));
     setAdding(null);
@@ -159,6 +170,7 @@ function AddMemberForm({
     role_id: form.roleId,
     reports_to_role_id: form.reportsTo === MAP ? null : form.reportsTo,
     ...(form.startDate && editor ? { start_date: form.startDate } : {}),
+    ...(form.superUser && form.access === ADMIN ? { instance_admin: true } : {}),
   });
 
   const check = () => {
@@ -216,6 +228,7 @@ function AddMemberForm({
                 slug={slug}
                 structure={structure}
                 editor={editor}
+                superAdmin={isSuperAdmin}
                 form={form}
                 number={forms.length > 1 ? row + 1 : null}
                 adding={adding?.row === row ? adding.kind : null}
@@ -267,6 +280,7 @@ function PersonFields({
   slug,
   structure,
   editor,
+  superAdmin,
   form,
   number,
   adding,
@@ -278,6 +292,8 @@ function PersonFields({
   slug: string;
   structure: TTeamosStructure;
   editor: boolean;
+  /** The signed-in user is the super admin, who alone invites a super user (ADR 0023). */
+  superAdmin: boolean;
   form: TForm;
   /** Person 1, 2, …: shown when there are several. */
   number: number | null;
@@ -331,9 +347,23 @@ function PersonFields({
         hint="What they may do in Plane."
         size="md"
         value={form.access}
-        onValueChange={(value) => onChange({ access: value ?? ACCESS[0].value })}
+        onValueChange={(value) => {
+          const access = value ?? ACCESS[0].value;
+          // Not invited as Admin any more: not a super user either.
+          onChange(access === ADMIN ? { access } : { access, superUser: false });
+        }}
         options={ACCESS}
       />
+      {superAdmin && form.access === ADMIN && (
+        <div title={SUPER_USER_HINT}>
+          <CheckboxField
+            size="md"
+            label="Super user (instance admin)"
+            checked={form.superUser}
+            onCheckedChange={(checked) => onChange({ superUser: checked === true })}
+          />
+        </div>
+      )}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <SelectField<string>
           label="Department"

@@ -32,9 +32,9 @@ import secrets
 from django.db import transaction
 from django.utils import timezone
 
-from . import audit, invitations
+from . import audit, invitations, super_admin
 from .errors import TeamosError
-from .models import InvitationLink
+from .models import InstanceAdminInvitation, InvitationLink
 from .plane import (
     AUTHENTICATION_ERROR_CODES,
     AuthenticationException,
@@ -150,6 +150,8 @@ def details(request, token):
         # invitation sent without (before names were asked, or by Plane's API): the page asks for it then.
         "name": {"first_name": named[0], "last_name": named[1]} if named else None,
         "access": invitations.ACCESS.get(invitation.role, str(invitation.role)),
+        # The invitation also makes them a super user (an instance admin): ADR 0023.
+        "instance_admin": InstanceAdminInvitation.objects.filter(invitation_id=invitation.pk).exists(),
         "workspace": {"name": invitation.workspace.name, "slug": invitation.workspace.slug},
         "invited_by": (f"{inviter.first_name} {inviter.last_name}".strip() or inviter.display_name) if inviter else "",
         "expires_at": invitations.expires_at(invitation).isoformat(),
@@ -175,6 +177,7 @@ def accept(request, invitation, user):
         membership.role = invitation.role
         membership.save(update_fields=["is_active", "role", "updated_at"])
     Profile.objects.filter(user=user).update(last_workspace_id=workspace.id)
+    super_admin.grant(invitation, user)
     invitation.delete()
     audit.record(
         workspace,

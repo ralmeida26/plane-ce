@@ -352,7 +352,14 @@ export type TTeamosResentInvitation = {
 };
 
 /** GET …/instance-admins/: the members who are instance admins, whose place in the workspace is locked. */
-export type TTeamosInstanceAdmins = { user_ids: string[]; is_super_user?: boolean };
+export type TTeamosInstanceAdmins = {
+  user_ids: string[];
+  is_super_user?: boolean;
+  /** The super admin, the service provider's instance admin (ADR 0023): shown as "Super admin". */
+  super_admin_ids?: string[];
+  /** The signed-in user is the super admin, who alone invites a super user. */
+  is_super_admin?: boolean;
+};
 
 /** GET /api/teamos/workspaces/<slug>/designations/: each member's role in the chart (apps/api/plane/teamos/designations.py). */
 export type TTeamosDesignations = {
@@ -1049,6 +1056,8 @@ export type TTeamosInviteLink = {
   name: { first_name: string; last_name: string } | null;
   /** "Admin", "Member" or "Guest". */
   access: string;
+  /** The invitation also makes them a super user (an instance admin): ADR 0023. */
+  instance_admin?: boolean;
   workspace: { name: string; slug: string };
   invited_by: string;
   expires_at: string;

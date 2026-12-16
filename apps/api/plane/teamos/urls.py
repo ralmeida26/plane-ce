@@ -5,7 +5,6 @@
 
 from django.urls import path, re_path
 
-from .instance_setup import SetupCode
 from .people import Chart, PeopleInvite, PeopleList, PersonDetail, PersonLine, PlannedMove
 from .designations import Designations, MemberDesignation
 from .intake_templates import IntakeTemplateDetail, IntakeTemplateList
@@ -59,7 +58,6 @@ urlpatterns = [
     path("invite/<str:token>/join/", InviteLinkJoin.as_view(), name="teamos-invite-link-join"),
     # God mode (instance.py): Plane reads God mode's session for an address with "instances" in it
     path("instances/company-choices/", CompanyChoices.as_view(), name="teamos-company-choices"),
-    path("instances/setup-code/", SetupCode.as_view(), name="teamos-setup-code"),
     path("instances/workspace-limit/", WorkspaceLimit.as_view(), name="teamos-workspace-limit"),
     path("instances/people/", InstancePeople.as_view(), name="teamos-instance-people"),
     path("instances/structure/departments/", InstanceDepartments.as_view(), name="teamos-instance-departments"),

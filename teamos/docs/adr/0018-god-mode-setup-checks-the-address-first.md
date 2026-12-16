@@ -1,6 +1,6 @@
 # 0018. God mode's setup checks the address first, with an emailed code
 
-- Status: Accepted
+- Status: Accepted; the emailed code is replaced by [0023](0023-super-admin-from-plane-env.md), which makes the super admin from `plane.env` and removes the send-code step. The address check stays.
 - Date: 2026-12-15
 
 ## Context

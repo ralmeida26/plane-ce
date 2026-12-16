@@ -47,7 +47,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
 
-from . import audit, jobs
+from . import audit, jobs, super_admin
 from .errors import TeamosError
 from .members import INVITE_ADMIN, is_instance_admin
 from .models import Audit, InvitationName
@@ -163,7 +163,6 @@ def addresses(emails):
     return found
 
 
-
 # ---- the name of whom an invitation is for ------------------------------------------------------
 NAME_LENGTH = 255
 # Plane's own tests invite by address alone: plane_tests.py turns this off for them only.
@@ -198,9 +197,7 @@ def refuse_unnamed(emails):
         return None
     if not any(isinstance(row, dict) and "first_name" in row for row in emails):
         # A form with no name fields (Plane's onboarding "Invite your team"): say where names are asked.
-        return Response(
-            {"error": NAMES_ELSEWHERE, "code": "NAME_NEEDED"}, status=status.HTTP_400_BAD_REQUEST
-        )
+        return Response({"error": NAMES_ELSEWHERE, "code": "NAME_NEEDED"}, status=status.HTTP_400_BAD_REQUEST)
     reasons = []
     if unnamed:
         reasons.append(f"Type the first name of each person you invite: {', '.join(unnamed)}.")
@@ -371,6 +368,7 @@ def resend(workspace, request, invitation_id):
         )
         if named := name_of(old):
             name(new, *named)
+        super_admin.carry(old, new)
         audit.record(
             workspace,
             request.user,
@@ -464,14 +462,18 @@ def check_new(workspace, user, email, access):
     return email, access
 
 
-def send_new(workspace, request, email, access, origin=", from the org chart", full_name=""):
+def send_new(workspace, request, email, access, origin=", from the org chart", full_name="", instance_admin=False):
     """Invite the address checked by check_new(), inside the caller's transaction. An expired invitation to
-    it is removed first, as its job would. Plane's task mails the new one once the transaction commits."""
+    it is removed first, as its job would. Plane's task mails the new one once the transaction commits. With
+    instance_admin (checked by super_admin.check_ticked), whoever accepts it also becomes an instance admin."""
     WorkspaceMemberInvite.objects.filter(workspace=workspace, email__iexact=email).delete()
     new = WorkspaceMemberInvite.objects.create(
         workspace=workspace, email=email, role=access, token=token_for(email), created_by=request.user
     )
     name(new, *split_name(full_name))
+    if instance_admin:
+        super_admin.mark(new)
+        origin += ", as a super user (an instance admin)"
     audit.record(
         workspace,
         request.user,

@@ -12,6 +12,7 @@ from plane.authentication.utils.host import base_host as auth_base_host
 from plane.authentication.adapter.credential import CredentialAdapter
 from plane.authentication.adapter.error import AUTHENTICATION_ERROR_CODES, AuthenticationException
 from plane.authentication.utils.login import user_login
+from plane.authentication.utils.password import is_password_strong
 from plane.authentication.utils.user_auth_workflow import post_user_auth_workflow
 from plane.bgtasks.workspace_invitation_task import workspace_invitation
 from plane.db.models import (
@@ -77,6 +78,7 @@ __all__ = [
     "update_work_item",
     "get_configuration_value",
     "invalidate_cache_directly",
+    "is_password_strong",
     "log_exception",
     "post_user_auth_workflow",
     "user_login",

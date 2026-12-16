@@ -83,7 +83,9 @@ function Invitation({
       <header className="flex flex-col gap-2">
         <h1 className="text-h4-medium text-primary">Join {invitation.workspace.name}</h1>
         <p className="text-body-sm-regular text-secondary">
-          {by} to {invitation.workspace.name} as {invitation.access}. This link works until {until}.
+          {by} to {invitation.workspace.name} as {invitation.access}
+          {invitation.instance_admin ? ", and as a super user (an instance admin, with God mode)" : ""}
+          {`. This link works until ${until}.`}
         </p>
       </header>
       {invitation.next === "set_up" && <SetUp token={token} invitation={invitation} />}

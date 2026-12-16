@@ -607,6 +607,62 @@ class TestChosenManager:
         refused = self.choose(company, "Hugo", str(Person.objects.get(full_name="Hugo").id))
         assert refused.json()["error"] == "A person cannot be their own manager."
 
+    def test_my_chart_reviews_a_move_before_it_is_saved(self, company, omar):
+        """My chart's confirmation asks first (?review=1): who the manager will be, and nothing is saved."""
+        hugo = Person.objects.get(full_name="Hugo")
+        client = client_for(company["hr"])
+        answer = client.patch(f"{URL}{hugo.id}/?review=1", {"reports_to_person_id": str(omar.id)}, format="json")
+        assert answer.status_code == 200, answer.json()
+        assert answer.json()["review"]["manager"]["full_name"] == "Omar"
+        assert Person.objects.get(id=hugo.id).reports_to_person_id is None
+        assert not Audit.objects.filter(action="person_changed").exists()
+        # Back to the role map: the answer names the role map's manager.
+        assert self.choose(company, "Hugo", str(omar.id)).status_code == 200
+        back = client.patch(f"{URL}{hugo.id}/?review=1", {"reports_to_person_id": None}, format="json")
+        assert back.json()["review"]["manager"]["full_name"] == "Lena"
+        # A refused move is refused in the review too, with its reason.
+        harper = Person.objects.get(full_name="Harper")
+        refused = client.patch(f"{URL}{hugo.id}/?review=1", {"reports_to_person_id": str(harper.id)}, format="json")
+        assert refused.status_code == 409
+        assert "a manager is on a higher level" in refused.json()["error"]
+
+    def test_my_chart_moves_someone_into_another_department(self, company):
+        """Dropped under someone in another department, a person takes a role there (a department comes with a
+        role): My chart sends the role and, when the role map would not put them under that person, the manager."""
+        people_head = Role.objects.create(
+            workspace=company["ws"], department=company["people_dept"], level=company["top"], name="Head of People"
+        )
+        login = user("pia")
+        WorkspaceMember.objects.create(workspace=company["ws"], member=login, role=15)
+        pia = Person.objects.create(
+            workspace=company["ws"],
+            full_name="Pia",
+            email=login.email,
+            user=login,
+            role=people_head,
+            start_date=LONG_AGO,
+        )
+        hugo = Person.objects.get(full_name="Hugo")
+        client = client_for(company["hr"])
+        url = f"{URL}{hugo.id}/"
+        # The HR Officer role reports to the Head of Claims, so the role map alone would keep Lena.
+        mapped = {"role_id": str(company["officer"].id), "reports_to_person_id": None}
+        by_map = client.patch(f"{url}?review=1", mapped, format="json")
+        assert by_map.status_code == 200, by_map.json()
+        assert by_map.json()["review"]["manager"]["full_name"] == "Lena"
+        assert by_map.json()["review"]["department"]["name"] == "People"
+        body = {"role_id": str(company["officer"].id), "reports_to_person_id": str(pia.id)}
+        chosen = client.patch(f"{url}?review=1", body, format="json")
+        assert chosen.json()["review"]["manager"]["full_name"] == "Pia"
+        assert Person.objects.get(id=hugo.id).role_id == company["handler_role"].id
+
+        assert client.patch(url, body, format="json").status_code == 200
+        moved = self.profile(company, "Hugo")
+        assert moved["department"]["name"] == "People" and moved["role"]["name"] == "HR Officer"
+        assert moved["manager"]["full_name"] == "Pia"
+        summary = Audit.objects.filter(action="person_changed").order_by("created_at").last().summary
+        assert 'moved to "HR Officer" in "People"' in summary and "manager chosen: Pia" in summary
+
     def test_once_they_leave_the_role_map_answers_again(self, company, omar):
         assert self.choose(company, "Hugo", str(omar.id)).status_code == 200
         Person.objects.filter(id=omar.id).update(end_date=datetime.date(2021, 1, 1))

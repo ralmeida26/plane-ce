@@ -90,8 +90,13 @@ export const InvitationFields = observer(function InvitationFields(props: TInvit
                       {errors.emails?.[index]?.email?.message}
                     </span>
                   )}
-                  {/* TEAMOS: begin (the name of whom it invites, which the account takes: ADR 0022) */}
-                  <TeamosInviteNameFields index={index} control={control} errors={errors} />
+                  {/* TEAMOS: begin (the name of whom it invites, which the account takes: ADR 0022; a super user: ADR 0023) */}
+                  <TeamosInviteNameFields
+                    index={index}
+                    control={control}
+                    errors={errors}
+                    workspaceSlug={workspaceSlug}
+                  />
                   {/* TEAMOS: end */}
                 </>
               )}
