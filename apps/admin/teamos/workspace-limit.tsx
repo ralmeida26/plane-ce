@@ -28,11 +28,12 @@ const LIMIT_URL = `${API_BASE_URL}/api/teamos/instances/workspace-limit/`;
  */
 async function readWorkspaceLimit(): Promise<TTeamosWorkspaceLimit> {
   const response = await fetch(LIMIT_URL, { credentials: "include" });
-  const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const said = data && typeof data === "object" && "error" in data ? data.error : null;
+    const error: unknown = await response.json().catch(() => null);
+    const said = error && typeof error === "object" && "error" in error ? error.error : null;
     throw new Error(typeof said === "string" && said ? said : `${response.status}: ${response.statusText}`);
   }
+  const data: unknown = await response.json().catch(() => null);
   return data as TTeamosWorkspaceLimit;
 }
 

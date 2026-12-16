@@ -127,6 +127,42 @@ function Preferences({ slug }: { slug: string }) {
   );
 }
 
+type TInbox = Awaited<ReturnType<typeof notificationsService.inbox>>;
+
+/** The inbox's notifications: the error, while they are read, none, or the list. */
+function InboxList({
+  data,
+  error,
+  unreadOnly,
+  onRead,
+}: {
+  data: TInbox | undefined;
+  error: unknown;
+  unreadOnly: boolean;
+  onRead: (item: TTeamosNotification) => Promise<void>;
+}) {
+  return (
+    <>
+      {!!error && (
+        <p role="alert" className="text-body-sm-regular text-danger-primary">
+          Your notifications could not be read: {toTeamosError(error).message}
+        </p>
+      )}
+      {!data && !error && <p className="text-body-sm-regular text-tertiary">Reading your notifications…</p>}
+      {data && data.notifications.length === 0 && (
+        <p className="text-body-sm-regular text-tertiary">{unreadOnly ? "Nothing unread." : "No notifications yet."}</p>
+      )}
+      {data && data.notifications.length > 0 && (
+        <ul className="flex flex-col gap-2">
+          {data.notifications.map((item) => (
+            <NotificationRow key={item.id} item={item} onRead={onRead} />
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
 /** /:workspaceSlug/teamos/notifications: the caller's TeamOS inbox, and how they want to be told. */
 export default function TeamosNotificationsPage() {
   const { workspaceSlug } = useParams();
@@ -177,24 +213,12 @@ export default function TeamosNotificationsPage() {
               )}
             </div>
           </div>
-          {inbox.error && (
-            <p role="alert" className="text-body-sm-regular text-danger-primary">
-              Your notifications could not be read: {toTeamosError(inbox.error).message}
-            </p>
-          )}
-          {!data && !inbox.error && <p className="text-body-sm-regular text-tertiary">Reading your notifications…</p>}
-          {data && data.notifications.length === 0 && (
-            <p className="text-body-sm-regular text-tertiary">
-              {unreadOnly ? "Nothing unread." : "No notifications yet."}
-            </p>
-          )}
-          {data && data.notifications.length > 0 && (
-            <ul className="flex flex-col gap-2">
-              {data.notifications.map((item) => (
-                <NotificationRow key={item.id} item={item} onRead={(one) => markRead({ ids: [one.id] })} />
-              ))}
-            </ul>
-          )}
+          <InboxList
+            data={data}
+            error={inbox.error}
+            unreadOnly={unreadOnly}
+            onRead={(one) => markRead({ ids: [one.id] })}
+          />
         </section>
 
         <Preferences slug={slug} />

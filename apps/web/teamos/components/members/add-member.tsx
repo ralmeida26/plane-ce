@@ -147,29 +147,8 @@ function AddMemberForm({
     setAdding(null);
   };
 
-  const rank = (levelId: string) => structure.levels.find((l) => l.id === levelId)?.rank ?? 0;
-  const departmentName = (id: string) => structure.departments.find((d) => d.id === id)?.name ?? "";
   const roles = structure.roles.filter((r) => r.department_id === form.departmentId && r.is_active);
   const role = structure.roles.find((r) => r.id === form.roleId);
-  const roleMapsTo = structure.roles.find((r) => r.id === role?.reports_to_role_id);
-  const above = role ? structure.roles.filter((r) => rank(r.level_id) < rank(role.level_id)) : [];
-
-  const body = () => ({
-    email: form.email.trim(),
-    invite_role: Number(form.access),
-    full_name: form.name.trim(),
-    role_id: form.roleId,
-    reports_to_role_id: form.reportsTo === MAP || !editor ? null : form.reportsTo,
-    ...(form.startDate && editor ? { start_date: form.startDate } : {}),
-  });
-
-  const check = () => {
-    if (adding) throw new Error("Add the new department or role first, or cancel it.");
-    if (!form.email.trim()) throw new Error("Type the email to send the invitation to.");
-    if (!form.name.trim()) throw new Error("Type their name, as the org chart shows it.");
-    if (!form.departmentId) throw new Error("Choose their department.");
-    if (!form.roleId) throw new Error("Choose their role.");
-  };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -177,8 +156,8 @@ function AddMemberForm({
     setError(null);
     void (async () => {
       try {
-        check();
-        await save(slug, null, body());
+        checkForm(form, adding);
+        await save(slug, null, requestBody(form, editor));
         void fetchWorkspaceMemberInvitations(slug).catch(() => undefined);
         setToast({
           type: "success",
@@ -287,51 +266,15 @@ function AddMemberForm({
                 />
               )}
               {editor && (
-                <>
-                  <SelectField<string>
-                    label="Reports to"
-                    hint="Only roles on a higher level. Leave it to the role map unless this person is the exception."
-                    size="md"
-                    disabled={!role || adding === "role"}
-                    value={
-                      adding === "manager" ? NEW : above.some((r) => r.id === form.reportsTo) ? form.reportsTo : MAP
-                    }
-                    onValueChange={(value) => {
-                      if (value === NEW) return setAdding("manager");
-                      setAdding(null);
-                      set({ reportsTo: value ?? MAP });
-                    }}
-                    options={[
-                      {
-                        value: MAP,
-                        label: roleMapsTo ? `As the role map: ${roleMapsTo.name}` : "As the role map: no one",
-                      },
-                      ...above.map((r) => ({ value: r.id, label: `${r.name} · ${departmentName(r.department_id)}` })),
-                      { value: NEW, label: "+ New role to report to…" },
-                    ]}
-                  />
-                  {adding === "manager" && role && (
-                    <NewRole
-                      title="New role to report to"
-                      slug={slug}
-                      structure={structure}
-                      departmentId={null}
-                      aboveRank={rank(role.level_id)}
-                      onAdded={(id) => added({ reportsTo: id })}
-                      onCancel={() => setAdding(null)}
-                    />
-                  )}
-                  <InputField
-                    size="lg"
-                    orientation="vertical"
-                    name="start_date"
-                    type="date"
-                    label="Start date"
-                    description="The day they join the org chart. Left empty, today."
-                    value={form.startDate}
-                    onChange={(event) => set({ startDate: event.target.value })}
-                  />
-                </>
+                <ReportsToFields
+                  slug={slug}
+                  structure={structure}
+                  form={form}
+                  adding={adding}
+                  set={set}
+                  setAdding={setAdding}
+                  added={added}
+                />
               )}
               <div>
                 <TextButton
@@ -586,5 +529,97 @@ function NewRole({
         ]}
       />
     </Panel>
+  );
+}
+
+/** The request: the invitation, and their place in the chart (only the role, for a workspace admin). */
+function requestBody(form: TForm, editor: boolean) {
+  return {
+    email: form.email.trim(),
+    invite_role: Number(form.access),
+    full_name: form.name.trim(),
+    role_id: form.roleId,
+    reports_to_role_id: form.reportsTo === MAP || !editor ? null : form.reportsTo,
+    ...(form.startDate && editor ? { start_date: form.startDate } : {}),
+  };
+}
+
+/** Refuses a form that cannot be sent yet, with the reason. */
+function checkForm(form: TForm, adding: TAdding) {
+  if (adding) throw new Error("Add the new department or role first, or cancel it.");
+  if (!form.email.trim()) throw new Error("Type the email to send the invitation to.");
+  if (!form.name.trim()) throw new Error("Type their name, as the org chart shows it.");
+  if (!form.departmentId) throw new Error("Choose their department.");
+  if (!form.roleId) throw new Error("Choose their role.");
+}
+
+/** The instance admin's part of the place: who they report to, and their start date. */
+function ReportsToFields({
+  slug,
+  structure,
+  form,
+  adding,
+  set,
+  setAdding,
+  added,
+}: {
+  slug: string;
+  structure: TTeamosStructure;
+  form: TForm;
+  adding: TAdding;
+  set: (part: Partial<TForm>) => void;
+  setAdding: (adding: TAdding) => void;
+  added: (part: Partial<TForm>) => void;
+}) {
+  const rank = (levelId: string) => structure.levels.find((l) => l.id === levelId)?.rank ?? 0;
+  const departmentName = (id: string) => structure.departments.find((d) => d.id === id)?.name ?? "";
+  const role = structure.roles.find((r) => r.id === form.roleId);
+  const roleMapsTo = structure.roles.find((r) => r.id === role?.reports_to_role_id);
+  const above = role ? structure.roles.filter((r) => rank(r.level_id) < rank(role.level_id)) : [];
+  const reportsTo = above.some((r) => r.id === form.reportsTo) ? form.reportsTo : MAP;
+  return (
+    <>
+      <SelectField<string>
+        label="Reports to"
+        hint="Only roles on a higher level. Leave it to the role map unless this person is the exception."
+        size="md"
+        disabled={!role || adding === "role"}
+        value={adding === "manager" ? NEW : reportsTo}
+        onValueChange={(value) => {
+          if (value === NEW) return setAdding("manager");
+          setAdding(null);
+          set({ reportsTo: value ?? MAP });
+        }}
+        options={[
+          {
+            value: MAP,
+            label: roleMapsTo ? `As the role map: ${roleMapsTo.name}` : "As the role map: no one",
+          },
+          ...above.map((r) => ({ value: r.id, label: `${r.name} · ${departmentName(r.department_id)}` })),
+          { value: NEW, label: "+ New role to report to…" },
+        ]}
+      />
+      {adding === "manager" && role && (
+        <NewRole
+          title="New role to report to"
+          slug={slug}
+          structure={structure}
+          departmentId={null}
+          aboveRank={rank(role.level_id)}
+          onAdded={(id) => added({ reportsTo: id })}
+          onCancel={() => setAdding(null)}
+        />
+      )}
+      <InputField
+        size="lg"
+        orientation="vertical"
+        name="start_date"
+        type="date"
+        label="Start date"
+        description="The day they join the org chart. Left empty, today."
+        value={form.startDate}
+        onChange={(event) => set({ startDate: event.target.value })}
+      />
+    </>
   );
 }

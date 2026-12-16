@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { observer } from "mobx-react";
 import { Button } from "@makeplane/propel/components/button";
 import { CheckboxField } from "@makeplane/propel/components/checkbox-field";
@@ -31,6 +31,12 @@ export const StructureDepartments = observer(function StructureDepartments({
   const { change } = useTeamosStructure();
   const run = useStructureChange(workspaceSlug);
   const [dialog, setDialog] = useState<TDialog>(null);
+  // Each opening of the merge or split dialog starts it afresh: a new key, so its choices are cleared.
+  const [opening, setOpening] = useState(0);
+  const openFresh = (next: TDialog) => {
+    setDialog(next);
+    setOpening((n) => n + 1);
+  };
   const { departments, roles, can_edit: canEdit } = structure;
   const rolesOf = (department: TTeamosDepartment) => roles.filter((role) => role.department_id === department.id);
   const roleName = (id: string | null) => roles.find((role) => role.id === id)?.name ?? "No lead role";
@@ -113,7 +119,7 @@ export const StructureDepartments = observer(function StructureDepartments({
                     label="Merge into…"
                     aria-label={`Merge the department ${department.name} into another`}
                     disabled={departments.length < 2}
-                    onClick={() => setDialog({ kind: "merge", department })}
+                    onClick={() => openFresh({ kind: "merge", department })}
                   />
                   <Button
                     variant="secondary"
@@ -122,7 +128,7 @@ export const StructureDepartments = observer(function StructureDepartments({
                     label="Split…"
                     aria-label={`Split roles out of the department ${department.name}`}
                     disabled={department.role_count === 0}
-                    onClick={() => setDialog({ kind: "split", department })}
+                    onClick={() => openFresh({ kind: "split", department })}
                   />
                   <Button
                     variant="danger-outline"
@@ -167,12 +173,14 @@ export const StructureDepartments = observer(function StructureDepartments({
         }
       />
       <MergeDialog
+        key={`merge-${opening}`}
         workspaceSlug={workspaceSlug}
         structure={structure}
         department={dialog?.kind === "merge" ? dialog.department : null}
         onClose={() => setDialog(null)}
       />
       <SplitDialog
+        key={`split-${opening}`}
         workspaceSlug={workspaceSlug}
         structure={structure}
         department={dialog?.kind === "split" ? dialog.department : null}
@@ -194,9 +202,6 @@ function MergeDialog({ workspaceSlug, structure, department, onClose }: TDepartm
   const { change } = useTeamosStructure();
   const others = structure.departments.filter((d) => d.id !== department?.id);
   const [into, setInto] = useState<string | null>(null);
-  useEffect(() => {
-    if (department) setInto(null);
-  }, [department]);
   return (
     <StructureDialog
       open={department !== null}
@@ -233,13 +238,7 @@ function SplitDialog({ workspaceSlug, structure, department, onClose }: TDepartm
   const [name, setName] = useState("");
   const [moving, setMoving] = useState<string[]>([]);
   const [lead, setLead] = useState<string>(NO_LEAD);
-  useEffect(() => {
-    if (department) {
-      setName("");
-      setMoving([]);
-      setLead(NO_LEAD);
-    }
-  }, [department]);
+  const movingIds = new Set(moving);
   const levelName = (id: string) => structure.levels.find((level) => level.id === id)?.name ?? "";
   return (
     <StructureDialog
@@ -273,7 +272,7 @@ function SplitDialog({ workspaceSlug, structure, department, onClose }: TDepartm
             key={role.id}
             size="md"
             label={`${role.name} · ${levelName(role.level_id)}`}
-            checked={moving.includes(role.id)}
+            checked={movingIds.has(role.id)}
             onCheckedChange={(checked) => {
               setMoving((now) => (checked ? [...now, role.id] : now.filter((id) => id !== role.id)));
               if (!checked && lead === role.id) setLead(NO_LEAD);
@@ -289,7 +288,7 @@ function SplitDialog({ workspaceSlug, structure, department, onClose }: TDepartm
         onValueChange={(value) => setLead(value ?? NO_LEAD)}
         options={[
           { value: NO_LEAD, label: "No lead role" },
-          ...roles.filter((role) => moving.includes(role.id)).map((role) => ({ value: role.id, label: role.name })),
+          ...roles.filter((role) => movingIds.has(role.id)).map((role) => ({ value: role.id, label: role.name })),
         ]}
       />
     </StructureDialog>

@@ -115,6 +115,20 @@ function FiguresTable({ label, head, rows }: { label: string; head: string[]; ro
   );
 }
 
+/** How a change reads in words, and whether going up is good (null: neither). */
+function describeChange(measure: TData<"count">["measure"], change: number): { words: string; good: boolean | null } {
+  const up = change > 0;
+  const size = Math.abs(change);
+  if (measure === "average_time") return { words: `${duration(size)} ${up ? "slower" : "faster"}`, good: !up };
+  if (measure === "total_time") return { words: `${duration(size)} ${up ? "more" : "less"}`, good: null };
+  return { words: `${fmt(size)} ${up ? "more" : "fewer"}`, good: up };
+}
+
+function toneFor(good: boolean | null): string {
+  if (good == null) return "text-tertiary";
+  return good ? "text-success-primary" : "text-danger-primary";
+}
+
 /** The change from the period before: a shorter average time is better, more completed is better. */
 function Change({ data }: { data: TData<"count"> }) {
   const { value, before, measure } = data;
@@ -124,16 +138,12 @@ function Change({ data }: { data: TData<"count"> }) {
     );
   const change = value - before;
   if (change === 0) return <p className={small}>Same as the period before.</p>;
-  const up = change > 0;
-  const words =
-    measure === "average_time"
-      ? `${duration(Math.abs(change))} ${up ? "slower" : "faster"}`
-      : measure === "total_time"
-        ? `${duration(Math.abs(change))} ${up ? "more" : "less"}`
-        : `${fmt(Math.abs(change))} ${up ? "more" : "fewer"}`;
-  const good = measure === "average_time" ? !up : measure === "total_time" ? null : up;
-  const tone = good == null ? "text-tertiary" : good ? "text-success-primary" : "text-danger-primary";
-  return <p className={`text-body-xs-regular ${tone}`}>{`${up ? "▲" : "▼"} ${words} than the period before`}</p>;
+  const { words, good } = describeChange(measure, change);
+  return (
+    <p
+      className={`text-body-xs-regular ${toneFor(good)}`}
+    >{`${change > 0 ? "▲" : "▼"} ${words} than the period before`}</p>
+  );
 }
 
 export function CountView({ title, data }: { title: string; data: TData<"count"> }) {

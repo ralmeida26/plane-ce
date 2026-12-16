@@ -183,6 +183,61 @@ function inputOf(form: TForm, data: TTeamosHooks, isNew: boolean): TTeamosHookIn
   return input;
 }
 
+/** The fields of the hook's template, each filled from the delivery, with what is missing for its mode. */
+function TemplateFields({
+  template,
+  fields,
+  onChange,
+  mode,
+  mapping,
+}: {
+  template: ReturnType<typeof templateOf>;
+  fields: TForm["fields"];
+  onChange: (fields: TForm["fields"]) => void;
+  mode: TForm["mode"];
+  mapping: TForm["mapping"];
+}) {
+  return (
+    <fieldset className="flex flex-col gap-3">
+      <legend className="text-body-sm-medium text-primary">
+        {template ? `The fields of "${template.name}"` : "Fields"}
+      </legend>
+      {!template && (
+        <p className="text-body-xs-regular text-tertiary">
+          The project has no default template: the work item gets no fields.
+        </p>
+      )}
+      {template && template.fields.length === 0 && (
+        <p className="text-body-xs-regular text-tertiary">The template has no fields.</p>
+      )}
+      {template?.fields.map((field) => (
+        <InputField
+          key={field.key}
+          size="md"
+          orientation="vertical"
+          name={`field-${field.key}`}
+          label={`${field.label}${field.required ? " (required)" : ""}`}
+          placeholder={`{${field.key}}`}
+          value={fields[field.key] ?? ""}
+          onChange={(event) => onChange({ ...fields, [field.key]: event.target.value })}
+        />
+      ))}
+      {mode === "update" && !mapping.external_id?.trim() && (
+        <p className="text-body-xs-regular text-tertiary">
+          Map the external id: a hook that only updates finds its work item by it.
+        </p>
+      )}
+      {template && mode !== "update" && !mapping.name?.trim() && (
+        <p className="text-body-xs-regular text-tertiary">
+          {template.title
+            ? `With no name mapped, the template's title names the work item: ${template.title}`
+            : "Map the name: the template has no title to use instead."}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
 export function HookDialog({
   data,
   hook,
@@ -280,43 +335,13 @@ export function HookDialog({
           />
         ))}
       </fieldset>
-      <fieldset className="flex flex-col gap-3">
-        <legend className="text-body-sm-medium text-primary">
-          {template ? `The fields of "${template.name}"` : "Fields"}
-        </legend>
-        {!template && (
-          <p className="text-body-xs-regular text-tertiary">
-            The project has no default template: the work item gets no fields.
-          </p>
-        )}
-        {template && template.fields.length === 0 && (
-          <p className="text-body-xs-regular text-tertiary">The template has no fields.</p>
-        )}
-        {template?.fields.map((field) => (
-          <InputField
-            key={field.key}
-            size="md"
-            orientation="vertical"
-            name={`field-${field.key}`}
-            label={`${field.label}${field.required ? " (required)" : ""}`}
-            placeholder={`{${field.key}}`}
-            value={form.fields[field.key] ?? ""}
-            onChange={(event) => set({ fields: { ...form.fields, [field.key]: event.target.value } })}
-          />
-        ))}
-        {form.mode === "update" && !form.mapping.external_id?.trim() && (
-          <p className="text-body-xs-regular text-tertiary">
-            Map the external id: a hook that only updates finds its work item by it.
-          </p>
-        )}
-        {template && form.mode !== "update" && !form.mapping.name?.trim() && (
-          <p className="text-body-xs-regular text-tertiary">
-            {template.title
-              ? `With no name mapped, the template's title names the work item: ${template.title}`
-              : "Map the name: the template has no title to use instead."}
-          </p>
-        )}
-      </fieldset>
+      <TemplateFields
+        template={template}
+        fields={form.fields}
+        onChange={(fields) => set({ fields })}
+        mode={form.mode}
+        mapping={form.mapping}
+      />
       {!isNew && (
         <CheckboxField
           size="md"

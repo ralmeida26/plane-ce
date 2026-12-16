@@ -75,6 +75,54 @@ function WorkItemLink({ delivery }: { delivery: TTeamosDelivery }) {
   );
 }
 
+/** What is known of a delivery: when, its result, how it came, its work item, sender and size. */
+function DeliveryFacts({ delivery: last }: { delivery: TTeamosDelivery | null }) {
+  const rows: [string, ReactNode][] = last
+    ? [
+        ["When", when(last.at)],
+        ["Result", `${RESULT_LABELS[last.result]} (${last.status})`],
+        ["Came", last.channel === "pull" ? "Pulled by the hook" : "Delivered to the hook"],
+        ...(last.reason ? ([["Reason", last.reason]] as [string, string][]) : []),
+        ...(last.code ? ([["Code", last.code]] as [string, string][]) : []),
+        ["Work item", <WorkItemLink key="item" delivery={last} />],
+        ["External id", last.external_id ?? "—"],
+        ["From", last.sender ?? "—"],
+        ["Size", sizeOf(last.size)],
+      ]
+    : [];
+  return (
+    <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-body-sm-regular">
+      {rows.map(([label, value]) => (
+        <div key={label} className="contents">
+          <dt className="text-tertiary">{label}</dt>
+          <dd className="break-words text-primary">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** What was sent in a delivery, once read: as it was sent, or why it was not kept. */
+function SentBody({ data, error }: { data: TTeamosDeliveryDetail | undefined; error: Error | undefined }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-body-sm-medium text-primary">What was sent</p>
+      {error && (
+        <p role="alert" className="text-body-sm-regular text-danger-primary">
+          {toTeamosError(error).message}
+        </p>
+      )}
+      {!error && !data && <p className="text-body-sm-regular text-tertiary">Loading…</p>}
+      {data && data.body === null && <p className="text-body-sm-regular text-tertiary">{data.body_note}</p>}
+      {data && data.body !== null && (
+        <pre className="max-h-96 overflow-auto rounded-md bg-layer-1 p-3 text-body-xs-regular text-primary">
+          {laidOut(data.body)}
+        </pre>
+      )}
+    </div>
+  );
+}
+
 // ---- one delivery ---------------------------------------------------------------------------------------------
 function DeliveryDialog({
   workspaceSlug,
@@ -97,19 +145,6 @@ function DeliveryDialog({
     () => hooksService.delivery(workspaceSlug, projectId, hookId, last!.id),
     { revalidateOnFocus: false }
   );
-  const rows: [string, ReactNode][] = last
-    ? [
-        ["When", when(last.at)],
-        ["Result", `${RESULT_LABELS[last.result]} (${last.status})`],
-        ["Came", last.channel === "pull" ? "Pulled by the hook" : "Delivered to the hook"],
-        ...(last.reason ? ([["Reason", last.reason]] as [string, string][]) : []),
-        ...(last.code ? ([["Code", last.code]] as [string, string][]) : []),
-        ["Work item", <WorkItemLink key="item" delivery={last} />],
-        ["External id", last.external_id ?? "—"],
-        ["From", last.sender ?? "—"],
-        ["Size", sizeOf(last.size)],
-      ]
-    : [];
   return (
     <Dialog
       open={delivery !== null}
@@ -126,29 +161,8 @@ function DeliveryDialog({
           </DialogHeader>
           <DialogBody tabIndex={0}>
             <div className="flex flex-col gap-4">
-              <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-body-sm-regular">
-                {rows.map(([label, value]) => (
-                  <div key={label} className="contents">
-                    <dt className="text-tertiary">{label}</dt>
-                    <dd className="break-words text-primary">{value}</dd>
-                  </div>
-                ))}
-              </dl>
-              <div className="flex flex-col gap-1">
-                <p className="text-body-sm-medium text-primary">What was sent</p>
-                {error && (
-                  <p role="alert" className="text-body-sm-regular text-danger-primary">
-                    {toTeamosError(error).message}
-                  </p>
-                )}
-                {!error && !data && <p className="text-body-sm-regular text-tertiary">Loading…</p>}
-                {data && data.body === null && <p className="text-body-sm-regular text-tertiary">{data.body_note}</p>}
-                {data && data.body !== null && (
-                  <pre className="max-h-96 overflow-auto rounded-md bg-layer-1 p-3 text-body-xs-regular text-primary">
-                    {laidOut(data.body)}
-                  </pre>
-                )}
-              </div>
+              <DeliveryFacts delivery={last} />
+              <SentBody data={data} error={error} />
             </div>
           </DialogBody>
         </DialogMain>

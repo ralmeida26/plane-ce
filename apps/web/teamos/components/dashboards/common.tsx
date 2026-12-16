@@ -326,6 +326,8 @@ export function WidgetDialog({
     setForm((f) => ({ ...f, config: { ...f.config, ...change } }));
   const kind = choices.kinds.find((k) => k.kind === form.kind);
   const labels = (config.labels ?? {}) as Record<string, string>;
+  const chosenStates = new Set(config.state_groups);
+  const chosenPriorities = new Set(config.priorities);
   // The figures its settings show now: a table's columns by state, or its measures; a chart's lines.
   const shownFigures = (kind?.figures ?? []).filter(
     (f) =>
@@ -437,7 +439,7 @@ export function WidgetDialog({
                   key={g}
                   size="md"
                   label={GROUP_LABELS[g] ?? g}
-                  checked={config.state_groups.includes(g)}
+                  checked={chosenStates.has(g)}
                   onCheckedChange={(on) => setConfig({ state_groups: toggled(config.state_groups, g, on === true) })}
                 />
               ))}
@@ -452,7 +454,7 @@ export function WidgetDialog({
                   key={p}
                   size="md"
                   label={PRIORITY_LABELS[p] ?? p}
-                  checked={config.priorities.includes(p)}
+                  checked={chosenPriorities.has(p)}
                   onCheckedChange={(on) => setConfig({ priorities: toggled(config.priorities, p, on === true) })}
                 />
               ))}
