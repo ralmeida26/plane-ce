@@ -41,6 +41,10 @@ async function openStructure(page: Page, scenario: Scenario, tab = "Roles") {
   return page.getByRole("region", { name: tab });
 }
 
+/** A role's box in Structure's chart. */
+const box = (tree: ReturnType<Page["getByRole"]>, name: string) =>
+  tree.getByRole("treeitem", { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")},`) });
+
 /** The first column of a part's table, row by row. */
 const firstColumn = (part: ReturnType<Page["getByRole"]>) => part.locator("tbody tr > :first-child");
 
@@ -57,16 +61,18 @@ for (const key of KEYS) {
     const page = await signedIn(key);
 
     const roles = await openStructure(page, scenario);
-    const lines = roles.getByRole("list", { name: "Reporting lines" });
+    const lines = roles.getByRole("tree", { name: "Reporting lines" });
     const companyRoles = scenario.company.roles as (Named & { reports_to?: string })[];
     await Promise.all(companyRoles.map((role) => expect(lines).toContainText(role.name)));
-    // A role that reports to another sits in that role's branch, under its box.
+    // A role that reports to another sits under it; its side panel says so.
     const reporting = companyRoles.find((role) => role.reports_to);
     if (reporting) {
-      const branch = lines.locator("li").filter({ hasText: reporting.reports_to! }).first();
-      await expect(branch.locator(":scope > ul")).toContainText(reporting.name);
+      await box(lines, reporting.name).click();
+      const panel = roles.getByRole("complementary", { name: `The role ${reporting.name}` });
+      await expect(panel).toContainText(`Reports to${reporting.reports_to}`);
+      await expect(panel.getByRole("combobox", { name: "Move under" })).toHaveCount(mayEdit(person) ? 1 : 0);
     }
-    await expect(roles.getByText("Each box is a role, under the role it reports to.")).toBeVisible();
+    await expect(roles.getByText("Each box is a role, under the role it reports to.", { exact: false })).toBeVisible();
 
     if (!mayEdit(person)) {
       await expect(page.getByText(refusal)).toBeVisible();
@@ -145,14 +151,9 @@ test("Org structure, changed by an editor", async ({ scenario, signedIn }) => {
   const row = roles.getByRole("row", { name: new RegExp(role) });
   // The first role of a department leads it.
   await expect(row).toContainText("Lead role");
-  await expect(row).toContainText("Vacant");
-  // As reporting lines, a vacant role's box is dashed.
+  // In the chart it is a top: it reports to no role.
   await roles.getByRole("button", { name: "Reporting lines" }).click();
-  const box = roles
-    .getByRole("list", { name: "Reporting lines" })
-    .locator("div.border-dashed")
-    .filter({ hasText: role });
-  await expect(box).toContainText("Vacant");
+  await expect(box(roles.getByRole("tree", { name: "Reporting lines" }), role)).toHaveAttribute("aria-level", "1");
   await roles.getByRole("button", { name: "List" }).click();
 
   // A level that still has a role is not retired, and the page says why.
@@ -185,4 +186,139 @@ test("Org structure, changed by an editor", async ({ scenario, signedIn }) => {
   await page.getByRole("tab", { name: "Levels" }).click();
   await page.getByRole("button", { name: `Retire the level ${level}` }).click();
   await expect(firstColumn(levels)).not.toContainText([level]);
+});
+
+/**
+ * The chart holds a company of at least 50 roles: branches fold and unfold, it zooms, pans and fits the screen.
+ * The instance admin moves a role by dragging it onto another, and from its side panel; each move is confirmed
+ * first, and the chart redraws. The roles are added through the API, in a department of their own, and retired
+ * after.
+ */
+test("Org structure, a chart of 50 roles", async ({ scenario, signedIn }) => {
+  const editor = scenario.people.find((p) => mayEdit(p));
+  if (!editor) throw new Error(`${scenario.company.id} has no instance admin, who alone edits the org chart.`);
+  const page = await signedIn(editor.key);
+  const tag = Date.now().toString(36);
+  await page.goto(`/${scenario.slug}/teamos/`);
+  // A department of three levels under the company's own: one head, seven leads under it, six staff under each.
+  const made = await page.evaluate(
+    async ({ slug, run }) => {
+      const send = async (path: string, body: object) => {
+        const answer = await fetch(`/api/teamos/workspaces/${slug}/structure/${path}`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (!answer.ok) throw new Error(`${path}: ${answer.status} ${await answer.text()}`);
+        return (await answer.json()) as { id: string };
+      };
+      const department = (await send("departments/", { name: `Big ${run}` })).id;
+      const level = async (name: string) => (await send("levels/", { name })).id;
+      const [top, middle, bottom] = [await level(`B1 ${run}`), await level(`B2 ${run}`), await level(`B3 ${run}`)];
+      const role = async (name: string, level_id: string, reports_to_role_id: string | null) =>
+        (await send("roles/", { name, department_id: department, level_id, reports_to_role_id })).id;
+      const head = await role(`Head ${run}`, top, null);
+      const seven = [1, 2, 3, 4, 5, 6, 7];
+      const leads = await Promise.all(seven.map((i) => role(`Lead ${i} ${run}`, middle, head)));
+      await Promise.all(
+        seven.flatMap((i) => [1, 2, 3, 4, 5, 6].map((j) => role(`Staff ${i}.${j} ${run}`, bottom, leads[i - 1])))
+      );
+      return { department, levels: [top, middle, bottom] };
+    },
+    { slug: scenario.slug, run: tag }
+  );
+
+  const roles = await openStructure(page, scenario);
+  const tree = roles.getByRole("tree", { name: "Reporting lines" });
+  await expect(tree.getByRole("treeitem")).not.toHaveCount(0);
+  expect(await tree.getByRole("treeitem").count()).toBeGreaterThanOrEqual(50);
+
+  // Fit to screen: every box inside the chart's frame.
+  await roles.getByRole("button", { name: "Fit to screen" }).click();
+  const frame = (await tree.boundingBox())!;
+  const head = box(tree, `Head ${tag}`);
+  const corners = await Promise.all(
+    [`Head ${tag}`, `Staff 1.1 ${tag}`, `Staff 7.6 ${tag}`].map((name) => box(tree, name).boundingBox())
+  );
+  for (const at of corners) {
+    expect(at!.x).toBeGreaterThanOrEqual(frame.x - 1);
+    expect(at!.x + at!.width).toBeLessThanOrEqual(frame.x + frame.width + 1);
+  }
+
+  // Fold a branch, then everything, and unfold again.
+  await tree.getByRole("button", { name: `Collapse the branch under Lead 1 ${tag}` }).click();
+  await expect(box(tree, `Staff 1.1 ${tag}`)).toHaveCount(0);
+  await expect(tree.getByRole("button", { name: `Expand the branch under Lead 1 ${tag}` })).toHaveText("+ 6");
+  await roles.getByRole("button", { name: "Collapse all" }).click();
+  await expect(box(tree, `Lead 1 ${tag}`)).toHaveCount(0);
+  await expect(head).toHaveAttribute("aria-expanded", "false");
+  await roles.getByRole("button", { name: "Expand all" }).click();
+  await expect(box(tree, `Staff 7.6 ${tag}`)).toBeVisible();
+
+  // Zoom in and out, and pan by dragging the background.
+  const zoom = roles.getByRole("button", { name: /^Zoom: \d+%/ });
+  const before = await zoom.textContent();
+  await roles.getByRole("button", { name: "Zoom in" }).click();
+  await expect(zoom).not.toHaveText(before!);
+  await roles.getByRole("button", { name: "Zoom out" }).click();
+  await expect(zoom).toHaveText(before!);
+  const was = (await head.boundingBox())!;
+  await page.mouse.move(frame.x + 8, frame.y + frame.height - 8);
+  await page.mouse.down();
+  await page.mouse.move(frame.x + 128, frame.y + frame.height - 68, { steps: 5 });
+  await page.mouse.up();
+  const now = (await head.boundingBox())!;
+  expect(Math.round(now.x - was.x)).toBe(120);
+  await roles.getByRole("button", { name: "Fit to screen" }).click();
+
+  // Drag a staff role onto another lead: confirmed, then the chart redraws it there.
+  await box(tree, `Staff 1.1 ${tag}`).dragTo(box(tree, `Lead 2 ${tag}`));
+  const confirm = page.getByRole("dialog", { name: "Move this role?" });
+  await expect(confirm).toContainText(`"Staff 1.1 ${tag}" will report to "Lead 2 ${tag}" instead of "Lead 1 ${tag}".`);
+  await confirm.getByRole("button", { name: "Move" }).click();
+  await expect(confirm).toHaveCount(0);
+  const panel = roles.getByRole("complementary", { name: `The role Staff 1.1 ${tag}` });
+  await expect(panel).toContainText(`Reports toLead 2 ${tag}`);
+  await tree.getByRole("button", { name: `Collapse the branch under Lead 2 ${tag}` }).click();
+  await expect(box(tree, `Staff 1.1 ${tag}`)).toHaveCount(0);
+  await tree.getByRole("button", { name: `Expand the branch under Lead 2 ${tag}` }).click();
+
+  // From the side panel: a lead, with its six roles, under no one. Cancelled first, then confirmed.
+  await box(tree, `Lead 3 ${tag}`).click();
+  const side = roles.getByRole("complementary", { name: `The role Lead 3 ${tag}` });
+  await side.getByRole("combobox", { name: "Move under" }).click();
+  await page.getByRole("option", { name: "No one (a top of the chart)" }).click();
+  await side.getByRole("button", { name: "Move…" }).click();
+  await expect(confirm).toContainText("The 6 roles under it move with it.");
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(box(tree, `Lead 3 ${tag}`)).toHaveAttribute("aria-level", "2");
+  await side.getByRole("button", { name: "Move…" }).click();
+  await confirm.getByRole("button", { name: "Move" }).click();
+  await expect(box(tree, `Lead 3 ${tag}`)).toHaveAttribute("aria-level", "1");
+  await expect(box(tree, `Staff 3.1 ${tag}`)).toHaveAttribute("aria-level", "2");
+
+  // Retired again, bottom up, as the server allows.
+  const left = await page.evaluate(
+    async ({ slug, department, levels }) => {
+      const base = `/api/teamos/workspaces/${slug}/structure/`;
+      const all = (await (await fetch(base, { credentials: "include" })).json()) as {
+        roles: { id: string; department_id: string; level_id: string }[];
+      };
+      const mine = all.roles.filter((r) => r.department_id === department);
+      const remove = (path: string) => fetch(`${base}${path}`, { method: "DELETE", credentials: "include" });
+      // Bottom up: a role is retired once no role reports to it.
+      const [top, middle, bottom] = levels;
+      const on = (level: string) => mine.filter((r) => r.level_id === level);
+      await Promise.all(on(bottom).map((r) => remove(`roles/${r.id}/`)));
+      await Promise.all(on(middle).map((r) => remove(`roles/${r.id}/`)));
+      await Promise.all(on(top).map((r) => remove(`roles/${r.id}/`)));
+      await remove(`departments/${department}/`);
+      await Promise.all(levels.map((level) => remove(`levels/${level}/`)));
+      const after = (await (await fetch(base, { credentials: "include" })).json()) as typeof all;
+      return after.roles.filter((r) => r.department_id === department).length;
+    },
+    { slug: scenario.slug, ...made }
+  );
+  expect(left).toBe(0);
 });

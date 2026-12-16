@@ -36,6 +36,8 @@ export type Company = {
   levels: object[];
   departments: object[];
   roles: object[];
+  /** The workspace's own settings (teamos_setting), such as member_access. */
+  settings?: Record<string, unknown>;
   people: CompanyPerson[];
 };
 
@@ -98,7 +100,12 @@ export const test = base.extend<
       const { slug, sessions } = setUp({
         slug: `e2e-${company.id}-${run}`,
         name: `${company.name} (e2e ${run})`,
-        company: { levels: company.levels, departments: company.departments, roles: company.roles },
+        company: {
+          levels: company.levels,
+          departments: company.departments,
+          roles: company.roles,
+          settings: company.settings ?? {},
+        },
         people: people.map(({ expect: _expect, ...person }) => person),
       });
       sessionsByWorker.set(slug, sessions);

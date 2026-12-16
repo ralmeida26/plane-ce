@@ -66,8 +66,11 @@ export default function DashboardsPage() {
               figures of the projects they are in, and nothing else.
             </p>
           </div>
-          {data && (
+          {data?.can_add && (
             <Button variant="primary" size="md" stretch="auto" label="New dashboard" onClick={() => setAdding(true)} />
+          )}
+          {data && !data.can_add && (
+            <p className="text-body-sm-regular text-tertiary">Only an admin of the workspace adds dashboards.</p>
           )}
         </div>
         {error && (
@@ -80,7 +83,12 @@ export default function DashboardsPage() {
           <>
             <section aria-label="Your dashboards" className="flex flex-col gap-2">
               <h2 className="text-h5-semibold text-primary">Your dashboards</h2>
-              <StructureTable head={head} empty="You have no dashboard yet: make one with New dashboard.">
+              <StructureTable
+                head={head}
+                empty={
+                  data.can_add ? "You have no dashboard yet: make one with New dashboard." : "You have no dashboard."
+                }
+              >
                 {rows(mine)}
               </StructureTable>
             </section>

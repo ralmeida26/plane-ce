@@ -9,7 +9,7 @@ export type TTeamosPlaneRole = "admin" | "member" | "guest";
 export type TTeamosAssignScope = "own" | "named" | "any";
 export type TTeamosVisibilityScope = "self" | "own" | "below" | "all";
 /** Where a permission comes from: the person's role, their level, the rules for everyone, or Plane. */
-export type TTeamosPermissionSource = "role" | "level" | "auto" | "admin" | "not_in_chart";
+export type TTeamosPermissionSource = "role" | "level" | "auto" | "admin" | "not_in_chart" | "plane_role";
 
 export type TTeamosPermissions = {
   can_create_tickets: boolean;
@@ -40,6 +40,8 @@ export type TTeamosAccess = {
   } | null;
   permissions: TTeamosPermissions;
   sources: Record<keyof TTeamosPermissions, TTeamosPermissionSource>;
+  /** A member (or guest) who reads projects, cycles, work items and dashboards, and changes a status (ADR 0021). */
+  reads_only: boolean;
   /** null: every department. */
   visible_departments: string[] | null;
   /** null: any department. */
@@ -350,7 +352,14 @@ export type TTeamosResentInvitation = {
 };
 
 /** GET …/instance-admins/: the members who are instance admins, whose place in the workspace is locked. */
-export type TTeamosInstanceAdmins = { user_ids: string[]; is_super_user?: boolean };
+export type TTeamosInstanceAdmins = {
+  user_ids: string[];
+  is_super_user?: boolean;
+  /** The super admin, the service provider's instance admin (ADR 0023): shown as "Super admin". */
+  super_admin_ids?: string[];
+  /** The signed-in user is the super admin, who alone invites a super user. */
+  is_super_admin?: boolean;
+};
 
 /** GET /api/teamos/workspaces/<slug>/designations/: each member's role in the chart (apps/api/plane/teamos/designations.py). */
 export type TTeamosDesignations = {
@@ -928,10 +937,16 @@ export type TTeamosDashboardChoices = {
 export type TTeamosDashboards = TTeamosDashboardChoices & {
   dashboards: TTeamosDashboard[];
   templates: TTeamosDashboardTemplate[];
+  /** false for a member who only reads (ADR 0021): only an admin of the workspace adds dashboards. */
+  can_add: boolean;
 };
 
 /** GET …/dashboards/<id>/. */
-export type TTeamosDashboardDetail = TTeamosDashboardChoices & { dashboard: TTeamosDashboard };
+export type TTeamosDashboardDetail = TTeamosDashboardChoices & {
+  dashboard: TTeamosDashboard;
+  /** false for a member who only reads (ADR 0021): no "Make a copy". */
+  can_add: boolean;
+};
 
 /** POST or PATCH of a dashboard. */
 export type TTeamosDashboardInput = {
@@ -1033,3 +1048,24 @@ export type TTeamosWidgetData = {
       population: number;
     }
 );
+
+/** The page of the link in an invitation email, /invite/<token> (apps/api/plane/teamos/invite_links.py). */
+export type TTeamosInviteLink = {
+  email: string;
+  /** The name the admin typed when inviting, which the account takes; null for an invitation sent without one. */
+  name: { first_name: string; last_name: string } | null;
+  /** "Admin", "Member" or "Guest". */
+  access: string;
+  /** The invitation also makes them a super user (an instance admin): ADR 0023. */
+  instance_admin?: boolean;
+  workspace: { name: string; slug: string };
+  invited_by: string;
+  expires_at: string;
+  /** What its holder does next: set up an account, sign in to theirs, join, or switch from another account. */
+  next: "set_up" | "sign_in" | "join" | "switch";
+  signed_in_as: string | null;
+  /** God mode's Passwords are on: a new account chooses one. */
+  passwords: boolean;
+};
+
+export type TTeamosInviteJoined = { workspace: { name: string; slug: string }; redirect: string };

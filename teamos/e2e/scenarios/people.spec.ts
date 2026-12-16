@@ -234,7 +234,7 @@ test("People, someone invited added before they join", async ({ scenario, signed
         await fetch(`/api/workspaces/${slug}/invitations/`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ emails: [{ email: address, role: 15 }] }),
+          body: JSON.stringify({ emails: [{ email: address, role: 15, first_name: "Invited" }] }),
         })
       ).status,
     { slug: scenario.slug, address: email }

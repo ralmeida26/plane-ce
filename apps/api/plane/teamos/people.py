@@ -28,7 +28,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
 
-from . import audit, invitations, jobs
+from . import audit, invitations, jobs, names, super_admin
 from .errors import TeamosError
 from .logins import check_email, check_login, login_state, lower, members_of, name_of, waiting
 from .models import Person, PersonHistory, Role
@@ -426,6 +426,8 @@ ASSIGNING_FIELDS = {
     "invite_role",
     "reports_to_role_id",
     "reports_to_person_id",
+    # A super user (ADR 0023): only the super admin may tick it, and super_admin.check_ticked says so.
+    super_admin.FIELD,
 }
 # What a workspace admin may change on someone already in the chart: where they sit, today. Their name, email,
 # login, dates and planned moves stay the instance admin's.
@@ -525,6 +527,10 @@ class PeopleList(PeopleEndpoint):
                 "user_id",
                 "Choose who to add: a member of the workspace who is not in the chart yet, or someone invited to it.",
             )
+        # A super user is someone new, invited as Admin, by the super admin (ADR 0023).
+        super_user = super_admin.check_ticked(request.user, body)
+        if super_user and invite is None:
+            raise invalid(super_admin.FIELD, "Only someone new you invite can be made a super user.")
         if user is not None and not body.get("full_name"):
             name = name_of(user)
         else:
@@ -559,7 +565,7 @@ class PeopleList(PeopleEndpoint):
             )
 
         if invite:
-            invitations.send_new(workspace, request, *invite)
+            invitations.send_new(workspace, request, *invite, full_name=name, instance_admin=super_user)
 
         person = Person.objects.create(
             workspace=workspace,
@@ -596,7 +602,8 @@ class PeopleInvite(PeopleList):
     in the chart as inviting one person does (Members › Add member). Each row is allowed as PeopleList's
     add allows it: the instance admin places someone fully; an admin of the workspace gives a role and
     nothing else of the chart. Body:
-    {"people": [{email, invite_role, full_name, role_id, reports_to_role_id, start_date}, …]}. A row with a
+    {"people": [{email, invite_role, full_name, role_id, reports_to_role_id, start_date, instance_admin}, …]}
+    (instance_admin: a super user, from the super admin only, ADR 0023). A row with a
     role_id is invited and added to the chart (PeopleList's add, with invite_role); a row without one is only
     invited. All or none: a refusal names the row, and nothing is sent. ?review=1 checks every row and
     answers {"reviews": [the review, or null for a row only invited, …]}."""
@@ -629,9 +636,18 @@ class PeopleInvite(PeopleList):
                     email, access = invitations.check_new(
                         self.access.workspace, request.user, row.get("email"), row.get("invite_role")
                     )
+                    super_user = super_admin.check_ticked(request.user, row)
                     reviews.append(None)
                     if not review:
-                        invitations.send_new(self.access.workspace, request, email, access, origin="")
+                        invitations.send_new(
+                            self.access.workspace,
+                            request,
+                            email,
+                            access,
+                            origin="",
+                            full_name=row.get("full_name") or "",
+                            instance_admin=super_user,
+                        )
             except TeamosError as exc:
                 who = (row.get("email") or "").strip() or f"person {number}"
                 raise TeamosError(
@@ -818,6 +834,10 @@ class PersonDetail(PeopleEndpoint):
         changed = {key: value for key, value in fields.items() if person.get(key) != value}
         if changed:
             Person.objects.filter(id=person["id"]).update(**changed, updated_at=timezone.now())
+        if "full_name" in changed:  # their login's first and last name in Plane follow the chart (ADR 0024)
+            names.copy_to_login(
+                request, self.access.workspace, fields.get("user_id", person["user_id"]), changed["full_name"]
+            )
         if notes:
 
             def text(value):

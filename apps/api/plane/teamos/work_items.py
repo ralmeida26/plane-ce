@@ -174,7 +174,15 @@ def require_read(access, project):
 
 
 def require_edit(access, project, issue):
-    """As Plane: an admin or member of the project, the work item's creator, or an admin of the workspace."""
+    """As Plane: an admin or member of the project, the work item's creator, or an admin of the workspace; but a
+    member who only reads (ADR 0021) changes no field."""
+    if access.reads_only:
+        raise TeamosError(
+            f"You may not change the fields of {name_of(issue, project)}: only an admin of the workspace does. You "
+            "may change its status.",
+            code="not_allowed",
+            status=403,
+        )
     role = project_role(project, access.user)
     if access.is_admin or (role is not None and (role >= ROLE.MEMBER.value or issue.created_by_id == access.user.id)):
         return

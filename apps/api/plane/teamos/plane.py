@@ -9,9 +9,14 @@ ours that uses it. Users are referred to with settings.AUTH_USER_MODEL, as Plane
 
 from plane.app.permissions import ROLE
 from plane.authentication.utils.host import base_host as auth_base_host
+from plane.authentication.adapter.credential import CredentialAdapter
 from plane.authentication.adapter.error import AUTHENTICATION_ERROR_CODES, AuthenticationException
+from plane.authentication.utils.login import user_login
+from plane.authentication.utils.password import is_password_strong
+from plane.authentication.utils.user_auth_workflow import post_user_auth_workflow
 from plane.bgtasks.workspace_invitation_task import workspace_invitation
 from plane.db.models import (
+    APIToken,
     Issue,
     IssueActivity,
     IssueAssignee,
@@ -41,6 +46,7 @@ from plane.utils.url_security import pinned_fetch
 __all__ = [
     "AUTHENTICATION_ERROR_CODES",
     "AuthenticationException",
+    "CredentialAdapter",
     "ROLE",
     "Issue",
     "Instance",
@@ -72,7 +78,10 @@ __all__ = [
     "update_work_item",
     "get_configuration_value",
     "invalidate_cache_directly",
+    "is_password_strong",
     "log_exception",
+    "post_user_auth_workflow",
+    "user_login",
     "validate_html_content",
     "workspace_invitation",
     "get_email_configuration",

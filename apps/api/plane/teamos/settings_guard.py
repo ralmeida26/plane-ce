@@ -14,6 +14,9 @@ trail (settings_log).
 The company's industry and working week, on the General page, are the super user's too
 (workspace_settings.COMPANY_SUPER_USER_ONLY).
 
+A member (or guest) of the workspace changes no project, cycle or work item but for a work item's status
+(member_guard.py), asked here first.
+
 Invitations are the admins'. Plane lets a member (not a guest) invite, and change or cancel an invitation; only an
 admin of the workspace may (`workspace-invitations`): anyone else is refused, but for reading the list, which
 Plane's Members page reads for every reader before the members, and which answers a non-admin with none.
@@ -21,7 +24,7 @@ Plane's Members page reads for every reader before the members, and which answer
 
 from django.http import JsonResponse
 
-from . import settings_log
+from . import invite_links, member_guard, names, settings_log
 from .members import SUPER_USER_ONLY, is_instance_admin
 from .plane import ROLE, WorkspaceMember
 
@@ -89,6 +92,16 @@ class SettingsGuard:
         match = getattr(request, "resolver_match", None)
         if match is None:
             return None
+        # A member of the workspace reads projects, cycles and work items, and changes a work item's status.
+        refused = member_guard.answer(request, match.url_name, view_kwargs)
+        if refused is not None:
+            return refused
+        # One's first and last name are the org chart's: only the instance admin changes their own (ADR 0024).
+        if match.url_name == "users" and (refused := names.refusal(request)) is not None:
+            return refused
+        # Plane's link of an invitation, by its id, is switched off: TeamOS mails a token-only link (ADR 0022).
+        if match.url_name == "workspace-join":
+            return JsonResponse({"error": invite_links.OLD_LINK, "error_code": "OLD_INVITATION_LINK"}, status=410)
         if match.url_name == "workspace-invitations":
             answer = invitations_answer(request.user, view_kwargs.get("slug"), request.method, "pk" in view_kwargs)
         else:

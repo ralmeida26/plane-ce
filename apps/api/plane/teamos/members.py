@@ -94,9 +94,14 @@ def _role(value, default=ROLE.GUEST.value):
         return default
 
 
+# Only the super user (the instance admin) invites admins, changes roles and removes admins. Plane's own tests turn
+# this off (plane_tests.py), since they are written for Plane's rule, where any workspace admin may.
+SUPER_USER_ONLY_ROLES = True
+
+
 def _super_user_only(user, message):
-    """None for the instance admin; else 403 with the reason."""
-    if is_instance_admin(user.id):
+    """None for the instance admin, or for anyone when SUPER_USER_ONLY_ROLES is off; else 403 with the reason."""
+    if not SUPER_USER_ONLY_ROLES or is_instance_admin(user.id):
         return None
     return Response({"error": message, "error_code": SUPER_USER_ONLY}, status=status.HTTP_403_FORBIDDEN)
 

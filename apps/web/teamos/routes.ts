@@ -25,6 +25,8 @@ const PLANE_ONE_PROJECT_SETTINGS = "./(all)/[workspaceSlug]/(settings)/settings/
 const OURS = "../teamos/app";
 
 export const teamosRoutes: RouteConfigEntry[] = [
+  // The link in an invitation email, outside every workspace: whoever opens it may not have an account yet.
+  layout(`${OURS}/invite/layout.tsx`, [route("invite/:token", `${OURS}/invite/page.tsx`)]),
   layout(PLANE_APP, [
     layout(PLANE_WORKSPACE, [
       layout(PLANE_WORKSPACE_PAGES, [

@@ -44,7 +44,7 @@ async function openChart(page: Page, scenario: Scenario) {
   await expect(page).toHaveURL(new RegExp(`/${scenario.slug}/teamos/chart/?$`));
   await expect(item).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { level: 1, name: "My chart" })).toBeVisible();
-  return page.getByRole("list", { name: "Org chart" });
+  return page.getByRole("tree", { name: "Org chart" });
 }
 
 /** The card the chart is centred on. */
@@ -132,4 +132,81 @@ test("My chart, up, down and centred on someone", async ({ scenario, signedIn })
   await expect(centred(page)).toContainText(fullName(person));
   await centred(page).getByRole("link", { name: "Profile" }).click();
   await expect(page.getByRole("heading", { level: 1, name: fullName(person) })).toBeVisible();
+});
+
+/** A person's box on My chart. */
+const box = (tree: ReturnType<Page["getByRole"]>, name: string) =>
+  tree.getByRole("treeitem", { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")},`) });
+
+/**
+ * The instance admin moves someone on My chart: a person two managers deep is dragged onto their manager's
+ * manager, which is confirmed after the server's check and redrawn there; then, from their side panel, their
+ * manager follows the role map again. Branches fold and unfold, and the chart fits the screen.
+ */
+test("My chart, moving a person", async ({ scenario, signedIn }) => {
+  const editor = scenario.people.find((p) => p.instance_admin);
+  const person = scenario.people.find((p) => p.role && managersAbove(scenario, p) >= 2);
+  test.skip(!editor || !person, `${scenario.company.id} has no instance admin, or no chart two managers deep`);
+  const manager = managerOf(scenario, person!)!;
+  const top = managerOf(scenario, manager)!;
+  const page = await signedIn(editor!.key);
+  await openChart(page, scenario);
+  const topId = await page.evaluate(
+    async ({ slug, name }) => {
+      const answer = await fetch(`/api/teamos/workspaces/${slug}/chart/`, { credentials: "include" });
+      const chart = (await answer.json()) as { people: { id: string; full_name: string }[] };
+      return chart.people.find((p) => p.full_name === name)?.id;
+    },
+    { slug: scenario.slug, name: fullName(top) }
+  );
+  expect(topId).toBeTruthy();
+  await page.goto(`/${scenario.slug}/teamos/chart/?focus=${topId}&up=0&down=2`);
+  const tree = page.getByRole("tree", { name: "Org chart" });
+  // A department's own box over those where it starts is a level of the tree too, so levels are compared.
+  const level = async (name: string) => Number(await box(tree, name).getAttribute("aria-level"));
+  await expect(box(tree, fullName(person!))).toBeVisible();
+  const was = await level(fullName(person!));
+  expect(was).toBeGreaterThan(await level(fullName(manager)));
+
+  await page.getByRole("button", { name: "Collapse all" }).click();
+  await expect(box(tree, fullName(person!))).toHaveCount(0);
+  await page.getByRole("button", { name: "Expand all" }).click();
+  await page.getByRole("button", { name: "Fit to screen" }).click();
+  await expect(box(tree, fullName(person!))).toBeVisible();
+
+  // Dragged onto their manager's manager: the server's answer, then the chart redraws them there.
+  await box(tree, fullName(person!)).dragTo(box(tree, fullName(top)));
+  const confirm = page.getByRole("dialog", { name: "Change their manager?" });
+  await expect(confirm).toContainText(
+    `${fullName(person!)} will report to ${fullName(top)} instead of ${fullName(manager)}.`
+  );
+  await confirm.getByRole("button", { name: "Move" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect.poll(() => level(fullName(person!))).toBeLessThan(was);
+  const panel = page.getByRole("complementary", { name: `The person ${fullName(person!)}` });
+  await expect(panel).toContainText(`Manager${fullName(top)}`);
+
+  // From the side panel: back to whoever the role map says.
+  await panel.getByRole("combobox", { name: "Move under" }).click();
+  await page.getByRole("option", { name: "Whoever the role map says" }).click();
+  await panel.getByRole("button", { name: "Move…" }).click();
+  await expect(confirm).toContainText(
+    `${fullName(person!)} will report to ${fullName(manager)} instead of ${fullName(top)}, as the role map says.`
+  );
+  await confirm.getByRole("button", { name: "Move" }).click();
+  await expect.poll(() => level(fullName(person!))).toBe(was);
+
+  // Dropped under someone of another department, they would take a role there: the dialog offers one. Cancelled.
+  const elsewhere = scenario.people.find((p) => {
+    const role = roles(scenario).find((r) => r.name === p.role);
+    const mine = roles(scenario).find((r) => r.name === person!.role);
+    return role && mine && role.department !== mine.department && managerOf(scenario, p)?.key === top.key;
+  });
+  if (elsewhere && (await box(tree, fullName(elsewhere)).count())) {
+    await box(tree, fullName(person!)).dragTo(box(tree, fullName(elsewhere)));
+    if (await confirm.isVisible()) {
+      await expect(confirm).toContainText(`so ${fullName(person!)} moves to`);
+      await confirm.getByRole("button", { name: "Cancel" }).click();
+    }
+  }
 });

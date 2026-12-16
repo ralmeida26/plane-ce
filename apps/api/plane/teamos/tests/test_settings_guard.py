@@ -77,7 +77,7 @@ INVITATIONS = "/api/workspaces/harbour/invitations/"
 class TestInvitations:
     def test_a_member_cannot_invite_and_reads_none(self, company):
         handler = signed_in(company["handler"])
-        answer = handler.post(INVITATIONS, {"emails": [{"email": "nina@example.com", "role": 15}]}, format="json")
+        answer = handler.post(INVITATIONS, {"emails": [{"email": "nina@example.com", "role": 15, "first_name": "Nina"}]}, format="json")
         assert answer.status_code == 403
         assert answer.json() == {"error": settings_guard.INVITATIONS, "error_code": settings_guard.ADMIN_ONLY}
         assert not WorkspaceMemberInvite.objects.exists()
@@ -92,7 +92,7 @@ class TestInvitations:
 
     def test_an_admin_invites_lists_and_cancels(self, company):
         admin = signed_in(company["admin"])
-        sent = admin.post(INVITATIONS, {"emails": [{"email": "nina@example.com", "role": 15}]}, format="json")
+        sent = admin.post(INVITATIONS, {"emails": [{"email": "nina@example.com", "role": 15, "first_name": "Nina"}]}, format="json")
         assert sent.status_code == 200
         listed = admin.get(INVITATIONS).json()
         assert [row["email"] for row in listed] == ["nina@example.com"]

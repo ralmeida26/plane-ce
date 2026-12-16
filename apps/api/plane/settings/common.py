@@ -324,7 +324,10 @@ TIME_ZONE = "UTC"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # Email settings
-EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+# TEAMOS: begin (sends with SMTP or Microsoft Graph, as God mode › Email chooses)
+# EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+EMAIL_BACKEND = "plane.teamos.mail.EmailBackend"
+# TEAMOS: end
 
 # Storage Settings
 # Use Minio settings
