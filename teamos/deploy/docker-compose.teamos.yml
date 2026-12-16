@@ -44,6 +44,12 @@ services:
       EMAIL_USE_TLS: ${EMAIL_USE_TLS:-1}
       EMAIL_USE_SSL: ${EMAIL_USE_SSL:-0}
       EMAIL_FROM: ${EMAIL_FROM:-}
+      # Or Microsoft 365 through Microsoft Graph (plane/teamos/mail.py), loaded into God mode › Email the same way.
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-smtp}
+      GRAPH_TENANT_ID: ${GRAPH_TENANT_ID:-}
+      GRAPH_CLIENT_ID: ${GRAPH_CLIENT_ID:-}
+      GRAPH_CLIENT_SECRET: ${GRAPH_CLIENT_SECRET:-}
+      GRAPH_SECRET_EXPIRES_ON: ${GRAPH_SECRET_EXPIRES_ON:-}
       # How many workspaces the installation may hold, 0 for no limit (plane/teamos/workspaces.py). After a change,
       # recreate the api and run the migrator, which drops Plane's cached instance answer.
       TEAMOS_MAX_WORKSPACES: ${TEAMOS_MAX_WORKSPACES:-1}

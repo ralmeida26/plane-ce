@@ -27,6 +27,7 @@ Each file here records one decision about TeamOS: what we knew, what we chose, a
 | [0021](0021-members-read-and-change-a-status.md)            | Members read projects, cycles and work items, and change a work item's status                           | Accepted                  |
 | [0022](0022-invitation-link-is-a-token.md)                  | The invitation link is a token, and sets up the account without a code or name                          | Accepted                  |
 | [0024](0024-names-come-from-the-org-chart.md)               | A person's name comes from the org chart                                                                | Accepted                  |
+| [0025](0025-email-through-microsoft-graph.md)               | Email can go through Microsoft 365 with Microsoft Graph, beside SMTP                                    | Accepted                  |
 
 ## Adding one
 

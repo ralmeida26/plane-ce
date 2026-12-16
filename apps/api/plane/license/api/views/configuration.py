@@ -27,6 +27,7 @@ from plane.license.api.serializers import InstanceConfigurationSerializer
 from plane.license.utils.encryption import encrypt_data
 from plane.utils.cache import cache_response, invalidate_cache
 from plane.license.utils.instance_value import get_email_configuration
+from plane.teamos.mail import GRAPH_KEYS_CLEARED_ON_DISABLE, GraphMailError  # TEAMOS: Microsoft Graph email
 
 
 class InstanceConfigurationEndpoint(BaseAPIView):
@@ -74,6 +75,7 @@ class DisableEmailFeatureEndpoint(BaseAPIView):
                         "ENABLE_SMTP",
                         "EMAIL_PORT",
                         "EMAIL_FROM",
+                        *GRAPH_KEYS_CLEARED_ON_DISABLE,  # TEAMOS: turning email off forgets the Graph app too
                     ]
                 )
             ).update(value=Case(When(key="ENABLE_SMTP", then=Value("0")), default=Value("")))
@@ -127,6 +129,10 @@ class EmailCredentialCheckEndpoint(BaseAPIView):
             )
             msg.send(fail_silently=False)
             return Response({"message": "Email successfully sent."}, status=status.HTTP_200_OK)
+        # TEAMOS: begin (a Graph send that failed says why, in words the admin can act on)
+        except GraphMailError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        # TEAMOS: end
         except BadHeaderError:
             return Response({"error": "Invalid email header."}, status=status.HTTP_400_BAD_REQUEST)
         except SMTPAuthenticationError:
