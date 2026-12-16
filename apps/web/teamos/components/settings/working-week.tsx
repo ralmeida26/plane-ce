@@ -37,11 +37,12 @@ export function WorkingWeekField({
   disabled: boolean;
   onChange: (week: TTeamosWorkingWeek) => void;
 }) {
+  const chosen = new Set(value.days);
   const toggle = (day: TTeamosWeekDay) =>
     onChange({
       ...value,
       // Kept Monday first, as the server stores them, so an unchanged week compares equal.
-      days: WEEK_DAYS.map(([d]) => d).filter((d) => (d === day) !== value.days.includes(d)),
+      days: WEEK_DAYS.map(([d]) => d).filter((d) => (d === day) !== chosen.has(d)),
     });
   const problem = weekProblem(value);
   return (
@@ -52,7 +53,7 @@ export function WorkingWeekField({
       </legend>
       <div className="flex gap-1.5" role="group" aria-label="Working days">
         {WEEK_DAYS.map(([day, letter, name]) => {
-          const on = value.days.includes(day);
+          const on = chosen.has(day);
           return (
             <button
               key={day}

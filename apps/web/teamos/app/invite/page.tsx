@@ -101,6 +101,8 @@ function SetUp({ token, invitation }: { token: string; invitation: TTeamosInvite
   const [form, setForm] = useState({ first_name: "", last_name: "", password: "", again: "" });
   const [problem, setProblem] = useState<{ message: string; fields?: Record<string, string> } | null>(null);
   const [saving, setSaving] = useState(false);
+  // Joined, the page goes on to the workspace: the button stays busy until it has gone.
+  const [joined, setJoined] = useState(false);
   const set = (change: Partial<typeof form>) => setForm((now) => ({ ...now, ...change }));
 
   const submit = async (event: FormEvent) => {
@@ -115,15 +117,17 @@ function SetUp({ token, invitation }: { token: string; invitation: TTeamosInvite
     setSaving(true);
     setProblem(null);
     try {
-      const joined = await service.setUp(token, {
+      const answer = await service.setUp(token, {
         // The name the admin typed when inviting is the account's: it is sent only for an invitation without one.
         ...(invitation.name ? {} : { first_name: form.first_name, last_name: form.last_name }),
         ...(invitation.passwords ? { password: form.password } : {}),
       });
-      window.location.assign(joined.redirect);
+      setJoined(true);
+      window.location.assign(answer.redirect);
     } catch (refused) {
       const failure = toTeamosError(refused);
       setProblem({ message: failure.message, fields: failure.fields });
+    } finally {
       setSaving(false);
     }
   };
@@ -216,8 +220,8 @@ function SetUp({ token, invitation }: { token: string; invitation: TTeamosInvite
         variant="primary"
         size="lg"
         stretch="full"
-        label={saving ? "Setting up…" : `Set up account and join ${invitation.workspace.name}`}
-        disabled={saving}
+        label={saving || joined ? "Setting up…" : `Set up account and join ${invitation.workspace.name}`}
+        disabled={saving || joined}
       />
     </form>
   );

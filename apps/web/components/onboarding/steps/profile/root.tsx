@@ -46,6 +46,9 @@ export type TProfileSetupFormValues = {
 };
 
 const authService = new AuthService();
+// TEAMOS: begin (the name row is hidden when the account is named by its invitation: ADR 0022)
+const teamosNameRowClass = (named: boolean) => (named ? "[&>*:first-child]:hidden" : "");
+// TEAMOS: end
 
 const defaultValues: Partial<TProfileSetupFormValues> = {
   first_name: "",
@@ -199,7 +202,7 @@ export const ProfileSetupStep = observer(function ProfileSetupStep({ handleStepC
         </div>
         {/* TEAMOS: begin (no name field when the account has one, taken from its invitation: ADR 0022) */}
         {/* <div className="flex w-full flex-col gap-6"> */}
-        <div className={`flex w-full flex-col gap-6 ${teamosNamed ? "[&>*:first-child]:hidden" : ""}`}>
+        <div className={`flex w-full flex-col gap-6 ${teamosNameRowClass(teamosNamed)}`}>
           {/* TEAMOS: end */}
           {/* Name Input */}
           <Controller

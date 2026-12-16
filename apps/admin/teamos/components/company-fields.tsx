@@ -92,10 +92,10 @@ export function useTeamosCompanyFields() {
 export function TeamosCompanyFields({ company }: { company: ReturnType<typeof useTeamosCompanyFields> }) {
   const { choices, error, timezone, setTimezone, industry, setIndustry, week, setWeek, problem } = company;
   const toggle = (day: TDay) =>
-    setWeek((now: TWeek) => ({
-      ...now,
-      days: DAYS.map(([d]) => d).filter((d) => (d === day) !== now.days.includes(d)),
-    }));
+    setWeek((now: TWeek) => {
+      const chosen = new Set(now.days);
+      return { ...now, days: DAYS.map(([d]) => d).filter((d) => (d === day) !== chosen.has(d)) };
+    });
 
   return (
     <div className="grid w-full max-w-4xl grid-cols-1 items-start gap-x-10 gap-y-6 lg:grid-cols-2">

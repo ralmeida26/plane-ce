@@ -82,7 +82,7 @@ export function ChartTree({
   onCentre,
   toolbar,
 }: TChartTreeProps) {
-  const { review, save, fetchChart, fetchPeople, getPeople } = useTeamosPeople();
+  const { save, fetchChart, fetchPeople, getPeople } = useTeamosPeople();
   // The roles a move into another department may give, which the people listing has for an editor.
   const roles = getPeople(workspaceSlug)?.roles;
   useEffect(() => {
@@ -154,11 +154,7 @@ export function ChartTree({
 
   const [selected, setSelected] = useState<string | null>(null);
   const [move, setMove] = useState<TMove | null>(null);
-  const [plan, setPlan] = useState<TPlan | null>(null);
-  const startMove = (next: TMove) => {
-    setPlan(null);
-    setMove(next);
-  };
+  const startMove = (next: TMove) => setMove(next);
   const selectedPerson = selected ? model.byId.get(selected) : undefined;
 
   /** May `person` report to `manager`: someone on a higher level, and not one of those under them. */
@@ -167,7 +163,7 @@ export function ChartTree({
     rankOf(manager) < rankOf(person) &&
     !model.reportsUnder(person.id).some((p) => p.id === manager.id);
 
-  const confirm = async () => {
+  const confirm = async (plan: TPlan | null) => {
     if (!move) return;
     if (!plan) throw new Error("The move has not been checked yet, or it cannot be made: see above.");
     await save(workspaceSlug, move.person.id, plan.body);
@@ -261,50 +257,36 @@ export function ChartTree({
         {canEdit && " Drag a person onto someone else to change their manager, or click them and use the side panel."}
       </p>
       {move && (
-        <StructureDialog
-          open
-          title="Change their manager?"
-          submitLabel="Move"
+        <MoveDialog
+          workspaceSlug={workspaceSlug}
+          move={move}
+          from={move.person.manager_id ? (model.byId.get(move.person.manager_id) ?? null) : null}
+          reports={model.reportsUnder(move.person.id).length}
+          roles={roles}
           onClose={() => setMove(null)}
-          onSubmit={confirm}
-        >
-          <MoveSummary
-            workspaceSlug={workspaceSlug}
-            move={move}
-            from={move.person.manager_id ? (model.byId.get(move.person.manager_id) ?? null) : null}
-            reports={model.reportsUnder(move.person.id).length}
-            roles={roles}
-            review={review}
-            onPlan={setPlan}
-          />
-        </StructureDialog>
+          onConfirm={confirm}
+        />
       )}
     </div>
   );
 }
 
+type TMoveAnswer = { review?: TTeamosPersonReview; error?: string; plan?: TPlan };
+
 /**
- * What a move changes, as the server answers it before anything is saved (`?review=1`): who their manager will be
- * (for "follow the role map", the role map's choice), or the reason it is refused. A department comes with a role,
- * so a move under someone in another department gives them a role there too, chosen here, the likeliest first.
+ * The server's answer to a move before anything is saved (`?review=1`), and the role it gives in another department:
+ * the body to save with it, or the reason it is refused.
  */
-function MoveSummary({
+function useMoveReview({
   workspaceSlug,
   move,
-  from,
-  reports,
   roles,
-  review,
-  onPlan,
 }: {
   workspaceSlug: string;
   move: TMove;
-  from: TTeamosChartCard | null;
-  reports: number;
   roles: TTeamosPeopleRole[] | undefined;
-  review: (workspaceSlug: string, personId: string | null, data: object) => Promise<TTeamosPersonReview>;
-  onPlan: (plan: TPlan | null) => void;
 }) {
+  const { review } = useTeamosPeople();
   const { person, to } = move;
   const changesDepartment = !!to && to.department?.id !== person.department?.id;
   const choices = useMemo(
@@ -313,12 +295,11 @@ function MoveSummary({
   );
   const [roleId, setRoleId] = useState<string | null>(null);
   const role = choices.find((r) => r.id === roleId) ?? choices[0];
-  const [answer, setAnswer] = useState<{ review?: TTeamosPersonReview; error?: string } | null>(null);
+  const [answer, setAnswer] = useState<TMoveAnswer | null>(null);
 
   useEffect(() => {
     let live = true;
     setAnswer(null);
-    onPlan(null);
     const check = async () => {
       if (!changesDepartment) {
         const body = { reports_to_person_id: to?.id ?? null };
@@ -335,43 +316,81 @@ function MoveSummary({
     check()
       .then((result) => {
         if (!live || !result) return null;
-        setAnswer({ review: result.review });
-        onPlan({ body: result.body, department: changesDepartment ? (to?.department?.name ?? null) : null });
+        setAnswer({
+          review: result.review,
+          plan: { body: result.body, department: changesDepartment ? (to?.department?.name ?? null) : null },
+        });
         return result;
       })
       .catch((error: unknown) => live && setAnswer({ error: toTeamosError(error).message }));
     return () => {
       live = false;
     };
-  }, [review, onPlan, workspaceSlug, person.id, to, changesDepartment, role]);
+  }, [review, workspaceSlug, person.id, to, changesDepartment, role]);
 
+  return { changesDepartment, choices, role, setRoleId, answer };
+}
+
+/** The confirmation of a move: what it changes, as the server answers it, and Move to save it. */
+function MoveDialog({
+  workspaceSlug,
+  move,
+  from,
+  reports,
+  roles,
+  onClose,
+  onConfirm,
+}: {
+  workspaceSlug: string;
+  move: TMove;
+  from: TTeamosChartCard | null;
+  reports: number;
+  roles: TTeamosPeopleRole[] | undefined;
+  onClose: () => void;
+  onConfirm: (plan: TPlan | null) => Promise<void>;
+}) {
+  const checked = useMoveReview({ workspaceSlug, move, roles });
+  return (
+    <StructureDialog
+      open
+      title="Change their manager?"
+      submitLabel="Move"
+      onClose={onClose}
+      onSubmit={() => onConfirm(checked.answer?.plan ?? null)}
+    >
+      <MoveSummary move={move} from={from} reports={reports} roles={roles} {...checked} />
+    </StructureDialog>
+  );
+}
+
+/**
+ * What a move changes, as the server answers it before anything is saved (`?review=1`): who their manager will be
+ * (for "follow the role map", the role map's choice), or the reason it is refused. A department comes with a role,
+ * so a move under someone in another department gives them a role there too, chosen here, the likeliest first.
+ */
+function MoveSummary({
+  move,
+  from,
+  reports,
+  roles,
+  changesDepartment,
+  choices,
+  role,
+  setRoleId,
+  answer,
+}: {
+  move: TMove;
+  from: TTeamosChartCard | null;
+  reports: number;
+  roles: TTeamosPeopleRole[] | undefined;
+} & ReturnType<typeof useMoveReview>) {
+  const { person, to } = move;
   const was = from ? from.full_name : "no one";
   const manager = answer?.review?.manager;
-  const department = to?.department?.name ?? "";
   return (
     <div className="flex flex-col gap-3 text-body-sm-regular text-primary">
       {changesDepartment && (
-        <div className="flex flex-col gap-2">
-          <p>
-            {to?.full_name} is in {department}, so {person.full_name} moves to {department} too, with a role there
-            instead of &quot;{person.role?.name ?? "—"}&quot;.
-          </p>
-          {!roles && <p className="text-secondary">Reading the roles…</p>}
-          {roles && !choices.length && (
-            <p role="alert" className="text-danger-primary">
-              {department} has no active role below {to?.full_name}&apos;s level. Add one on the Structure page first.
-            </p>
-          )}
-          {choices.length > 0 && (
-            <SelectField<string>
-              label={`Role in ${department}`}
-              size="md"
-              value={role?.id ?? ""}
-              onValueChange={(value) => setRoleId(value ?? null)}
-              options={choices.map((r) => ({ value: r.id, label: `${r.name} · ${r.level.name}` }))}
-            />
-          )}
-        </div>
+        <MoveRoleChoice move={move} roles={roles} choices={choices} role={role} setRoleId={setRoleId} />
       )}
       {(!changesDepartment || role) && !answer && <p className="text-secondary">Checking the move…</p>}
       {answer?.error && (
@@ -385,20 +404,73 @@ function MoveSummary({
           {to ? "." : ", as the role map says."}
         </p>
       )}
-      {reports > 0 &&
-        (changesDepartment ? (
-          <p>
-            The people under them stay with the role &quot;{person.role?.name ?? "—"}&quot;, under whoever the role map
-            says, unless their manager was chosen by hand.
-          </p>
-        ) : (
-          <p>{reports === 1 ? "The person under them moves" : `The ${reports} people under them move`} with them.</p>
-        ))}
+      {reports > 0 && <MoveReportsNote person={person} reports={reports} changesDepartment={changesDepartment} />}
       <p className="text-secondary">
         {changesDepartment ? "Their role and department change today." : "Their role stays the same."} It is logged, and
         shows on their profile.
       </p>
     </div>
+  );
+}
+
+/** A move into another department: the role they take there. */
+function MoveRoleChoice({
+  move,
+  roles,
+  choices,
+  role,
+  setRoleId,
+}: {
+  move: TMove;
+  roles: TTeamosPeopleRole[] | undefined;
+  choices: TTeamosPeopleRole[];
+  role: TTeamosPeopleRole | undefined;
+  setRoleId: (roleId: string | null) => void;
+}) {
+  const { person, to } = move;
+  const department = to?.department?.name ?? "";
+  return (
+    <div className="flex flex-col gap-2">
+      <p>
+        {to?.full_name} is in {department}, so {person.full_name} moves to {department} too, with a role there instead
+        of &quot;{person.role?.name ?? "—"}&quot;.
+      </p>
+      {!roles && <p className="text-secondary">Reading the roles…</p>}
+      {roles && !choices.length && (
+        <p role="alert" className="text-danger-primary">
+          {department} has no active role below {to?.full_name}&apos;s level. Add one on the Structure page first.
+        </p>
+      )}
+      {choices.length > 0 && (
+        <SelectField<string>
+          label={`Role in ${department}`}
+          size="md"
+          value={role?.id ?? ""}
+          onValueChange={(value) => setRoleId(value ?? null)}
+          options={choices.map((r) => ({ value: r.id, label: `${r.name} · ${r.level.name}` }))}
+        />
+      )}
+    </div>
+  );
+}
+
+/** What happens to the people under someone who moves. */
+function MoveReportsNote({
+  person,
+  reports,
+  changesDepartment,
+}: {
+  person: TTeamosChartCard;
+  reports: number;
+  changesDepartment: boolean;
+}) {
+  return changesDepartment ? (
+    <p>
+      The people under them stay with the role &quot;{person.role?.name ?? "—"}&quot;, under whoever the role map says,
+      unless their manager was chosen by hand.
+    </p>
+  ) : (
+    <p>{reports === 1 ? "The person under them moves" : `The ${reports} people under them move`} with them.</p>
   );
 }
 
