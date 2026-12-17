@@ -275,20 +275,8 @@ function AddMemberForm({
   );
 }
 
-/** One person to invite: who, what they may do in Plane, and their place in the chart. */
-function PersonFields({
-  slug,
-  structure,
-  editor,
-  superAdmin,
-  form,
-  number,
-  adding,
-  onAdding,
-  onChange,
-  onAdded,
-  onRemove,
-}: {
+/** One person's card: what each part of it is given, and how it reports back. */
+type TPersonFieldsProps = {
   slug: string;
   structure: TTeamosStructure;
   editor: boolean;
@@ -302,15 +290,10 @@ function PersonFields({
   onChange: (part: Partial<TForm>) => void;
   onAdded: (part: Partial<TForm>) => void;
   onRemove: (() => void) | null;
-}) {
-  const rank = (levelId: string) => structure.levels.find((l) => l.id === levelId)?.rank ?? 0;
-  const departmentName = (id: string) => structure.departments.find((d) => d.id === id)?.name ?? "";
-  const roles = structure.roles.filter((r) => r.department_id === form.departmentId && r.is_active);
-  const role = structure.roles.find((r) => r.id === form.roleId);
-  const roleMapsTo = structure.roles.find((r) => r.id === role?.reports_to_role_id);
-  // Nobody new reports to a deactivated role.
-  const above = role ? structure.roles.filter((r) => rank(r.level_id) < rank(role.level_id) && r.is_active) : [];
+};
 
+/** One person to invite: who, what they may do in Plane, and their place in the chart. */
+function PersonFields({ number, onRemove, ...props }: TPersonFieldsProps) {
   return (
     <fieldset className={number ? "flex flex-col gap-4 rounded-md border border-subtle p-4" : "flex flex-col gap-4"}>
       {number && (
@@ -319,29 +302,47 @@ function PersonFields({
           {onRemove && <TextButton variant="secondary" size="md" onClick={onRemove} label="Remove" />}
         </legend>
       )}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <InputField
-          size="lg"
-          orientation="vertical"
-          name="email"
-          type="email"
-          label="Email"
-          description="The invitation goes to this address. They join with it."
-          required
-          value={form.email}
-          onChange={(event) => onChange({ email: event.target.value })}
-        />
-        <InputField
-          size="lg"
-          orientation="vertical"
-          name="full_name"
-          label="Name"
-          description="As the org chart shows it."
-          required
-          value={form.name}
-          onChange={(event) => onChange({ name: event.target.value })}
-        />
-      </div>
+      <WhoFields form={props.form} onChange={props.onChange} />
+      <AccessFields superAdmin={props.superAdmin} form={props.form} onChange={props.onChange} />
+      <PlaceFields {...props} />
+      <ReportsToFields {...props} />
+    </fieldset>
+  );
+}
+
+/** Their email and their name. */
+function WhoFields({ form, onChange }: Pick<TPersonFieldsProps, "form" | "onChange">) {
+  return (
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <InputField
+        size="lg"
+        orientation="vertical"
+        name="email"
+        type="email"
+        label="Email"
+        description="The invitation goes to this address. They join with it."
+        required
+        value={form.email}
+        onChange={(event) => onChange({ email: event.target.value })}
+      />
+      <InputField
+        size="lg"
+        orientation="vertical"
+        name="full_name"
+        label="Name"
+        description="As the org chart shows it."
+        required
+        value={form.name}
+        onChange={(event) => onChange({ name: event.target.value })}
+      />
+    </div>
+  );
+}
+
+/** What they may do in Plane, and (for the super admin to choose) whether they are a super user. */
+function AccessFields({ superAdmin, form, onChange }: Pick<TPersonFieldsProps, "superAdmin" | "form" | "onChange">) {
+  return (
+    <>
       <SelectField<string>
         label="Workspace access"
         hint="What they may do in Plane."
@@ -364,6 +365,25 @@ function PersonFields({
           />
         </div>
       )}
+    </>
+  );
+}
+
+/** Their department and role, each with a creator for one that is not there yet. */
+function PlaceFields({
+  slug,
+  structure,
+  editor,
+  form,
+  adding,
+  onAdding,
+  onChange,
+  onAdded,
+}: Omit<TPersonFieldsProps, "superAdmin" | "number" | "onRemove">) {
+  const roles = structure.roles.filter((r) => r.department_id === form.departmentId && r.is_active);
+  const levelName = (levelId: string) => structure.levels.find((l) => l.id === levelId)?.name ?? "";
+  return (
+    <>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <SelectField<string>
           label="Department"
@@ -392,10 +412,7 @@ function PersonFields({
             onChange({ roleId: value, reportsTo: MAP });
           }}
           options={[
-            ...roles.map((r) => ({
-              value: r.id,
-              label: `${r.name} · ${structure.levels.find((l) => l.id === r.level_id)?.name ?? ""}`,
-            })),
+            ...roles.map((r) => ({ value: r.id, label: `${r.name} · ${levelName(r.level_id)}` })),
             ...(editor ? [{ value: NEW, label: "+ New role in this department…" }] : []),
           ]}
         />
@@ -418,54 +435,76 @@ function PersonFields({
           onCancel={() => onAdding(null)}
         />
       )}
-      <>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <SelectField<string>
-            label="Reports to"
-            hint="Only roles on a higher level. Leave it to the role map unless this person is the exception."
-            size="md"
-            disabled={!role || adding === "role"}
-            value={adding === "manager" ? NEW : above.some((r) => r.id === form.reportsTo) ? form.reportsTo : MAP}
-            onValueChange={(value) => {
-              if (value === NEW) return onAdding("manager");
-              onAdding(null);
-              onChange({ reportsTo: value ?? MAP });
-            }}
-            options={[
-              {
-                value: MAP,
-                label: roleMapsTo ? `As the role map: ${roleMapsTo.name}` : "As the role map: no one",
-              },
-              ...above.map((r) => ({ value: r.id, label: `${r.name} · ${departmentName(r.department_id)}` })),
-              ...(editor ? [{ value: NEW, label: "+ New role to report to…" }] : []),
-            ]}
-          />
-          {editor && (
-            <InputField
-              size="lg"
-              orientation="vertical"
-              name="start_date"
-              type="date"
-              label="Start date"
-              description="The day they join the org chart. Left empty, today."
-              value={form.startDate}
-              onChange={(event) => onChange({ startDate: event.target.value })}
-            />
-          )}
-        </div>
-        {adding === "manager" && role && (
-          <NewRole
-            title="New role to report to"
-            slug={slug}
-            structure={structure}
-            departmentId={null}
-            aboveRank={rank(role.level_id)}
-            onAdded={(id) => onAdded({ reportsTo: id })}
-            onCancel={() => onAdding(null)}
+    </>
+  );
+}
+
+/** Whom they report to (with a creator for a role that is not there yet), and the instance admin's start date. */
+function ReportsToFields({
+  slug,
+  structure,
+  editor,
+  form,
+  adding,
+  onAdding,
+  onChange,
+  onAdded,
+}: Omit<TPersonFieldsProps, "superAdmin" | "number" | "onRemove">) {
+  const rank = (levelId: string) => structure.levels.find((l) => l.id === levelId)?.rank ?? 0;
+  const departmentName = (id: string) => structure.departments.find((d) => d.id === id)?.name ?? "";
+  const role = structure.roles.find((r) => r.id === form.roleId);
+  const roleMapsTo = structure.roles.find((r) => r.id === role?.reports_to_role_id);
+  // Nobody new reports to a deactivated role.
+  const above = role ? structure.roles.filter((r) => rank(r.level_id) < rank(role.level_id) && r.is_active) : [];
+  const reportsTo = above.some((r) => r.id === form.reportsTo) ? form.reportsTo : MAP;
+  return (
+    <>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <SelectField<string>
+          label="Reports to"
+          hint="Only roles on a higher level. Leave it to the role map unless this person is the exception."
+          size="md"
+          disabled={!role || adding === "role"}
+          value={adding === "manager" ? NEW : reportsTo}
+          onValueChange={(value) => {
+            if (value === NEW) return onAdding("manager");
+            onAdding(null);
+            onChange({ reportsTo: value ?? MAP });
+          }}
+          options={[
+            {
+              value: MAP,
+              label: roleMapsTo ? `As the role map: ${roleMapsTo.name}` : "As the role map: no one",
+            },
+            ...above.map((r) => ({ value: r.id, label: `${r.name} · ${departmentName(r.department_id)}` })),
+            ...(editor ? [{ value: NEW, label: "+ New role to report to…" }] : []),
+          ]}
+        />
+        {editor && (
+          <InputField
+            size="lg"
+            orientation="vertical"
+            name="start_date"
+            type="date"
+            label="Start date"
+            description="The day they join the org chart. Left empty, today."
+            value={form.startDate}
+            onChange={(event) => onChange({ startDate: event.target.value })}
           />
         )}
-      </>
-    </fieldset>
+      </div>
+      {adding === "manager" && role && (
+        <NewRole
+          title="New role to report to"
+          slug={slug}
+          structure={structure}
+          departmentId={null}
+          aboveRank={rank(role.level_id)}
+          onAdded={(id) => onAdded({ reportsTo: id })}
+          onCancel={() => onAdding(null)}
+        />
+      )}
+    </>
   );
 }
 
