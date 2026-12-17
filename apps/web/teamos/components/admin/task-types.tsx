@@ -144,6 +144,302 @@ function inputOf(form: TForm, current: TTeamosTaskType | null): TTeamosTaskTypeI
   };
 }
 
+/** What follows a task of the type: the types of the tasks made when it is done or cancelled. */
+function TransitionsEditor({
+  rows,
+  onChange,
+  data,
+  current,
+  answers,
+}: {
+  rows: TTransitionRow[];
+  onChange: (rows: TTransitionRow[]) => void;
+  data: TTeamosTaskTypes;
+  current: TTeamosTaskType | null;
+  answers: { value: string; label: string }[];
+}) {
+  const setTransition = (index: number, change: Partial<TTransitionRow>) =>
+    onChange(rows.map((row, i) => (i === index ? { ...row, ...change } : row)));
+  const others = data.types.filter((t) => t.id !== current?.id);
+  return (
+    <fieldset className="flex flex-col gap-3">
+      <legend className="text-body-sm-medium text-primary">What follows</legend>
+      {rows.length === 0 && (
+        <p className="text-body-sm-regular text-tertiary">Nothing: the chain ends with this type.</p>
+      )}
+      {rows.map((row, index) => (
+        <div key={row.uid} className="flex flex-wrap items-end gap-2">
+          <div className="w-28">
+            <SelectField<string>
+              label="When it"
+              width="fit"
+              size="md"
+              value={row.trigger}
+              onValueChange={(value) => setTransition(index, { trigger: value ?? "completed" })}
+              options={data.options.triggers.map((t) => ({ value: t, label: TRIGGERS[t] ?? t }))}
+            />
+          </div>
+          <div className="min-w-44 flex-1">
+            <SelectField<string>
+              label="Make a task of"
+              size="md"
+              placeholder="Choose a task type"
+              value={row.toTypeId || null}
+              onValueChange={(value) => setTransition(index, { toTypeId: value ?? "" })}
+              options={[
+                ...(current ? [{ value: THIS, label: `${current.name} (this type, again)` }] : []),
+                ...others.map((t) => ({ value: t.id, label: t.name })),
+              ]}
+            />
+          </div>
+          <div className="min-w-44 flex-1">
+            <SelectField<string>
+              label="Only for the answer"
+              size="md"
+              value={row.whenOptionId}
+              onValueChange={(value) => setTransition(index, { whenOptionId: value ?? NONE })}
+              options={[{ value: NONE, label: "Any answer" }, ...answers]}
+            />
+          </div>
+          <RowActions>
+            <Button
+              variant="ghost"
+              size="sm"
+              stretch="auto"
+              label="Remove"
+              aria-label={`Remove what follows ${index + 1}`}
+              onClick={() => onChange(rows.filter((_, i) => i !== index))}
+            />
+          </RowActions>
+        </div>
+      ))}
+      <div>
+        <Button
+          variant="secondary"
+          size="sm"
+          stretch="auto"
+          label="Add what follows"
+          onClick={() => onChange([...rows, { uid: rowId(), toTypeId: "", trigger: "completed", whenOptionId: NONE }])}
+        />
+      </div>
+      <p className="text-body-xs-regular text-tertiary">
+        When a task of this type is done (or cancelled), a task of each type that follows is made, in that type&apos;s
+        default department. An answer of a choice field picks the branch; a new field&apos;s answers can be chosen once
+        the type is saved.
+      </p>
+    </fieldset>
+  );
+}
+
+/** One schedule of the type: how often it repeats, from and to when, and the tasks it makes. */
+function ScheduleEditor({
+  row,
+  index,
+  typeName,
+  data,
+  change,
+  onRemove,
+}: {
+  row: TScheduleRow;
+  index: number;
+  typeName: string;
+  data: TTeamosTaskTypes;
+  change: (change: Partial<TScheduleRow>) => void;
+  onRemove: () => void;
+}) {
+  const { departments } = data.options;
+  const [, unit, units] = FREQUENCIES[row.frequency] ?? FREQUENCIES.daily;
+  return (
+    <div
+      aria-label={`Schedule ${index + 1}`}
+      role="group"
+      className="flex flex-col gap-2 rounded-md border border-subtle p-3"
+    >
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="w-32">
+          <SelectField<string>
+            label="Repeats"
+            width="fit"
+            size="md"
+            value={row.frequency}
+            onValueChange={(value) => change({ frequency: value ?? "daily" })}
+            options={data.options.frequencies.map((f) => ({ value: f, label: FREQUENCIES[f]?.[0] ?? f }))}
+          />
+        </div>
+        <div className="w-28">
+          <InputField
+            size="md"
+            orientation="vertical"
+            name={`interval-${index}`}
+            type="number"
+            label={`Every … ${row.interval === "1" ? unit : units}`}
+            value={row.interval}
+            onChange={(event) => change({ interval: event.target.value })}
+          />
+        </div>
+        {row.frequency === "monthly" && (
+          <div className="w-36">
+            <InputField
+              size="md"
+              orientation="vertical"
+              name={`month-day-${index}`}
+              type="number"
+              label="Day of the month"
+              placeholder="-1: the last"
+              value={row.monthDay}
+              onChange={(event) => change({ monthDay: event.target.value })}
+            />
+          </div>
+        )}
+        <div className="w-40">
+          <InputField
+            size="md"
+            orientation="vertical"
+            name={`starts-${index}`}
+            type="date"
+            label="Starts on"
+            value={row.startsOn}
+            onChange={(event) => change({ startsOn: event.target.value })}
+          />
+        </div>
+        <div className="w-40">
+          <InputField
+            size="md"
+            orientation="vertical"
+            name={`ends-${index}`}
+            type="date"
+            label="Ends on"
+            value={row.endsOn}
+            onChange={(event) => change({ endsOn: event.target.value })}
+          />
+        </div>
+      </div>
+      {row.frequency === "weekly" && (
+        <div role="group" aria-label="On" className="flex flex-wrap gap-3">
+          {WEEKDAYS.map((name, d) => (
+            <CheckboxField
+              key={name}
+              size="md"
+              label={name}
+              checked={row.weekdays.includes(d)}
+              onCheckedChange={(checked) =>
+                change({
+                  weekdays: checked ? [...row.weekdays, d] : row.weekdays.filter((x) => x !== d),
+                })
+              }
+            />
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="min-w-48 flex-1">
+          <InputField
+            size="md"
+            orientation="vertical"
+            name={`title-${index}`}
+            label="Title of its tasks"
+            placeholder={`${typeName || "The type's name"} for the day`}
+            value={row.title}
+            onChange={(event) => change({ title: event.target.value })}
+          />
+        </div>
+        <div className="w-52">
+          <SelectField<string>
+            label="Department"
+            width="fit"
+            size="md"
+            value={row.departmentId}
+            onValueChange={(value) => change({ departmentId: value ?? NONE })}
+            options={[
+              { value: NONE, label: "The type's default" },
+              ...departments.map((d) => ({ value: d.id, label: d.name })),
+            ]}
+          />
+        </div>
+        <CheckboxField
+          size="md"
+          label="Paused"
+          checked={row.paused}
+          onCheckedChange={(checked) => change({ paused: checked })}
+        />
+        <RowActions>
+          <Button
+            variant="ghost"
+            size="sm"
+            stretch="auto"
+            label="Remove"
+            aria-label={`Remove schedule ${index + 1}`}
+            onClick={onRemove}
+          />
+        </RowActions>
+      </div>
+    </div>
+  );
+}
+
+/** The type's schedules: the days on which the rules make a task of it. */
+function SchedulesEditor({
+  rows,
+  onChange,
+  data,
+  typeName,
+}: {
+  rows: TScheduleRow[];
+  onChange: (rows: TScheduleRow[]) => void;
+  data: TTeamosTaskTypes;
+  typeName: string;
+}) {
+  return (
+    <fieldset className="flex flex-col gap-3">
+      <legend className="text-body-sm-medium text-primary">Schedules</legend>
+      {rows.length === 0 && (
+        <p className="text-body-sm-regular text-tertiary">None: tasks of this type are made by people.</p>
+      )}
+      {rows.map((row, index) => (
+        <ScheduleEditor
+          key={row.uid}
+          row={row}
+          index={index}
+          typeName={typeName}
+          data={data}
+          change={(change) => onChange(rows.map((r, i) => (i === index ? { ...r, ...change } : r)))}
+          onRemove={() => onChange(rows.filter((_, i) => i !== index))}
+        />
+      ))}
+      <div>
+        <Button
+          variant="secondary"
+          size="sm"
+          stretch="auto"
+          label="Add a schedule"
+          onClick={() =>
+            onChange([
+              ...rows,
+              {
+                uid: rowId(),
+                id: null,
+                frequency: "weekly",
+                interval: "1",
+                weekdays: [0],
+                monthDay: "1",
+                title: "",
+                departmentId: NONE,
+                startsOn: today(),
+                endsOn: "",
+                paused: false,
+              },
+            ])
+          }
+        />
+      </div>
+      <p className="text-body-xs-regular text-tertiary">
+        On each day a schedule falls on, the rules make one task of this type in its department&apos;s queue. A day of
+        the month a month does not have is that month&apos;s last day.
+      </p>
+    </fieldset>
+  );
+}
+
 function TaskTypeDialog({
   data,
   type,
@@ -163,16 +459,11 @@ function TaskTypeDialog({
   }
   const current = type && type !== "new" ? type : null;
   const set = (change: Partial<TForm>) => setForm((now) => ({ ...now, ...change }));
-  const setTransition = (index: number, change: Partial<TTransitionRow>) =>
-    set({ transitions: form.transitions.map((row, i) => (i === index ? { ...row, ...change } : row)) });
-  const setSchedule = (index: number, change: Partial<TScheduleRow>) =>
-    set({ schedules: form.schedules.map((row, i) => (i === index ? { ...row, ...change } : row)) });
   const { departments } = data.options;
   const departmentOptions = [
     { value: NONE, label: "No default department" },
     ...departments.map((d) => ({ value: d.id, label: d.name })),
   ];
-  const others = data.types.filter((t) => t.id !== current?.id);
   // The answers a follow-up may wait for: the options of this type's saved choice fields.
   const answers = form.fields
     .filter((row) => row.fieldId && row.type === "choice")
@@ -249,248 +540,20 @@ function TaskTypeDialog({
         fieldTypes={data.options.field_types}
       />
 
-      <fieldset className="flex flex-col gap-3">
-        <legend className="text-body-sm-medium text-primary">What follows</legend>
-        {form.transitions.length === 0 && (
-          <p className="text-body-sm-regular text-tertiary">Nothing: the chain ends with this type.</p>
-        )}
-        {form.transitions.map((row, index) => (
-          <div key={row.uid} className="flex flex-wrap items-end gap-2">
-            <div className="w-28">
-              <SelectField<string>
-                label="When it"
-                width="fit"
-                size="md"
-                value={row.trigger}
-                onValueChange={(value) => setTransition(index, { trigger: value ?? "completed" })}
-                options={data.options.triggers.map((t) => ({ value: t, label: TRIGGERS[t] ?? t }))}
-              />
-            </div>
-            <div className="min-w-44 flex-1">
-              <SelectField<string>
-                label="Make a task of"
-                size="md"
-                placeholder="Choose a task type"
-                value={row.toTypeId || null}
-                onValueChange={(value) => setTransition(index, { toTypeId: value ?? "" })}
-                options={[
-                  ...(current ? [{ value: THIS, label: `${current.name} (this type, again)` }] : []),
-                  ...others.map((t) => ({ value: t.id, label: t.name })),
-                ]}
-              />
-            </div>
-            <div className="min-w-44 flex-1">
-              <SelectField<string>
-                label="Only for the answer"
-                size="md"
-                value={row.whenOptionId}
-                onValueChange={(value) => setTransition(index, { whenOptionId: value ?? NONE })}
-                options={[{ value: NONE, label: "Any answer" }, ...answers]}
-              />
-            </div>
-            <RowActions>
-              <Button
-                variant="ghost"
-                size="sm"
-                stretch="auto"
-                label="Remove"
-                aria-label={`Remove what follows ${index + 1}`}
-                onClick={() => set({ transitions: form.transitions.filter((_, i) => i !== index) })}
-              />
-            </RowActions>
-          </div>
-        ))}
-        <div>
-          <Button
-            variant="secondary"
-            size="sm"
-            stretch="auto"
-            label="Add what follows"
-            onClick={() =>
-              set({
-                transitions: [
-                  ...form.transitions,
-                  { uid: rowId(), toTypeId: "", trigger: "completed", whenOptionId: NONE },
-                ],
-              })
-            }
-          />
-        </div>
-        <p className="text-body-xs-regular text-tertiary">
-          When a task of this type is done (or cancelled), a task of each type that follows is made, in that type&apos;s
-          default department. An answer of a choice field picks the branch; a new field&apos;s answers can be chosen
-          once the type is saved.
-        </p>
-      </fieldset>
+      <TransitionsEditor
+        rows={form.transitions}
+        onChange={(transitions) => set({ transitions })}
+        data={data}
+        current={current}
+        answers={answers}
+      />
 
-      <fieldset className="flex flex-col gap-3">
-        <legend className="text-body-sm-medium text-primary">Schedules</legend>
-        {form.schedules.length === 0 && (
-          <p className="text-body-sm-regular text-tertiary">None: tasks of this type are made by people.</p>
-        )}
-        {form.schedules.map((row, index) => {
-          const [, unit, units] = FREQUENCIES[row.frequency] ?? FREQUENCIES.daily;
-          return (
-            <div
-              key={row.uid}
-              aria-label={`Schedule ${index + 1}`}
-              role="group"
-              className="flex flex-col gap-2 rounded-md border border-subtle p-3"
-            >
-              <div className="flex flex-wrap items-end gap-2">
-                <div className="w-32">
-                  <SelectField<string>
-                    label="Repeats"
-                    width="fit"
-                    size="md"
-                    value={row.frequency}
-                    onValueChange={(value) => setSchedule(index, { frequency: value ?? "daily" })}
-                    options={data.options.frequencies.map((f) => ({ value: f, label: FREQUENCIES[f]?.[0] ?? f }))}
-                  />
-                </div>
-                <div className="w-28">
-                  <InputField
-                    size="md"
-                    orientation="vertical"
-                    name={`interval-${index}`}
-                    type="number"
-                    label={`Every … ${row.interval === "1" ? unit : units}`}
-                    value={row.interval}
-                    onChange={(event) => setSchedule(index, { interval: event.target.value })}
-                  />
-                </div>
-                {row.frequency === "monthly" && (
-                  <div className="w-36">
-                    <InputField
-                      size="md"
-                      orientation="vertical"
-                      name={`month-day-${index}`}
-                      type="number"
-                      label="Day of the month"
-                      placeholder="-1: the last"
-                      value={row.monthDay}
-                      onChange={(event) => setSchedule(index, { monthDay: event.target.value })}
-                    />
-                  </div>
-                )}
-                <div className="w-40">
-                  <InputField
-                    size="md"
-                    orientation="vertical"
-                    name={`starts-${index}`}
-                    type="date"
-                    label="Starts on"
-                    value={row.startsOn}
-                    onChange={(event) => setSchedule(index, { startsOn: event.target.value })}
-                  />
-                </div>
-                <div className="w-40">
-                  <InputField
-                    size="md"
-                    orientation="vertical"
-                    name={`ends-${index}`}
-                    type="date"
-                    label="Ends on"
-                    value={row.endsOn}
-                    onChange={(event) => setSchedule(index, { endsOn: event.target.value })}
-                  />
-                </div>
-              </div>
-              {row.frequency === "weekly" && (
-                <div role="group" aria-label="On" className="flex flex-wrap gap-3">
-                  {WEEKDAYS.map((name, d) => (
-                    <CheckboxField
-                      key={name}
-                      size="md"
-                      label={name}
-                      checked={row.weekdays.includes(d)}
-                      onCheckedChange={(checked) =>
-                        setSchedule(index, {
-                          weekdays: checked ? [...row.weekdays, d] : row.weekdays.filter((x) => x !== d),
-                        })
-                      }
-                    />
-                  ))}
-                </div>
-              )}
-              <div className="flex flex-wrap items-end gap-2">
-                <div className="min-w-48 flex-1">
-                  <InputField
-                    size="md"
-                    orientation="vertical"
-                    name={`title-${index}`}
-                    label="Title of its tasks"
-                    placeholder={`${form.name || "The type's name"} for the day`}
-                    value={row.title}
-                    onChange={(event) => setSchedule(index, { title: event.target.value })}
-                  />
-                </div>
-                <div className="w-52">
-                  <SelectField<string>
-                    label="Department"
-                    width="fit"
-                    size="md"
-                    value={row.departmentId}
-                    onValueChange={(value) => setSchedule(index, { departmentId: value ?? NONE })}
-                    options={[
-                      { value: NONE, label: "The type's default" },
-                      ...departments.map((d) => ({ value: d.id, label: d.name })),
-                    ]}
-                  />
-                </div>
-                <CheckboxField
-                  size="md"
-                  label="Paused"
-                  checked={row.paused}
-                  onCheckedChange={(checked) => setSchedule(index, { paused: checked })}
-                />
-                <RowActions>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    stretch="auto"
-                    label="Remove"
-                    aria-label={`Remove schedule ${index + 1}`}
-                    onClick={() => set({ schedules: form.schedules.filter((_, i) => i !== index) })}
-                  />
-                </RowActions>
-              </div>
-            </div>
-          );
-        })}
-        <div>
-          <Button
-            variant="secondary"
-            size="sm"
-            stretch="auto"
-            label="Add a schedule"
-            onClick={() =>
-              set({
-                schedules: [
-                  ...form.schedules,
-                  {
-                    uid: rowId(),
-                    id: null,
-                    frequency: "weekly",
-                    interval: "1",
-                    weekdays: [0],
-                    monthDay: "1",
-                    title: "",
-                    departmentId: NONE,
-                    startsOn: today(),
-                    endsOn: "",
-                    paused: false,
-                  },
-                ],
-              })
-            }
-          />
-        </div>
-        <p className="text-body-xs-regular text-tertiary">
-          On each day a schedule falls on, the rules make one task of this type in its department&apos;s queue. A day of
-          the month a month does not have is that month&apos;s last day.
-        </p>
-      </fieldset>
+      <SchedulesEditor
+        rows={form.schedules}
+        onChange={(schedules) => set({ schedules })}
+        data={data}
+        typeName={form.name}
+      />
     </StructureDialog>
   );
 }

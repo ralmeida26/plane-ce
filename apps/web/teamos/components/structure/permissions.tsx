@@ -196,6 +196,7 @@ function NamedDepartmentsDialog({
   useEffect(() => {
     if (item) setChosen([...item.row.settings.assign_departments]);
   }, [item]);
+  const chosenIds = new Set(chosen);
   return (
     <StructureDialog
       open={item !== null}
@@ -216,7 +217,7 @@ function NamedDepartmentsDialog({
             key={department.id}
             size="md"
             label={department.name}
-            checked={chosen.includes(department.id)}
+            checked={chosenIds.has(department.id)}
             onCheckedChange={(checked) =>
               setChosen((now) => (checked ? [...now, department.id] : now.filter((id) => id !== department.id)))
             }

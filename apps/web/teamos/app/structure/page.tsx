@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+import type { ReactNode } from "react";
 import { observer } from "mobx-react";
 import { useParams, useSearchParams } from "next/navigation";
 import { useRouter } from "next/navigation";
@@ -17,6 +18,7 @@ import { StructurePermissions } from "@/teamos/components/structure/permissions"
 import { StructureRoles } from "@/teamos/components/structure/roles";
 import type { TRolesView } from "@/teamos/components/structure/roles";
 import { useTeamosStructure } from "@/teamos/hooks/use-teamos";
+import type { TTeamosStructure } from "@/teamos/types";
 
 /** The parts of the structure, for the instance admin, who alone edits the org chart; everyone else has the Roles part alone. */
 const PARTS = [
@@ -28,6 +30,72 @@ const PARTS = [
 ] as const;
 type TPart = (typeof PARTS)[number][0];
 const isPart = (value: string | null): value is TPart => PARTS.some(([part]) => part === value);
+
+/** The tab to show: the one asked for, if an editor; an editor with an empty structure starts at the levels. */
+function pickPart(structure: TTeamosStructure | undefined, asked: string | null): TPart {
+  if (!structure?.can_edit) return "roles";
+  if (isPart(asked)) return asked;
+  const empty = !structure.levels.length && !structure.roles.length;
+  return empty ? "levels" : "roles";
+}
+
+/** The page's address for a part and a view; the defaults (Roles, as lines) are left out. */
+function structureHref(slug: string, part: TPart, view: TRolesView): string {
+  const query = new URLSearchParams();
+  if (part !== "roles") query.set("part", part);
+  if (view === "list") query.set("view", "list");
+  const text = query.toString();
+  return `/${slug}/teamos/structure/${text ? `?${text}` : ""}`;
+}
+
+type TEditorTabsProps = {
+  slug: string;
+  structure: TTeamosStructure;
+  part: TPart;
+  roles: ReactNode;
+  onPart: (part: TPart) => void;
+};
+
+/** The instance admin's tabs: roles, levels, departments, permissions and the log. */
+function EditorTabs({ slug, structure, part, roles, onPart }: TEditorTabsProps) {
+  const words = levelWords(structure.terms);
+  return (
+    <Tabs
+      variant="underline"
+      value={part}
+      onValueChange={(value) => {
+        if (typeof value === "string" && isPart(value)) onPart(value);
+      }}
+    >
+      <TabsList>
+        {PARTS.map(([value, label]) => (
+          <Tab key={value} value={value} label={value === "levels" ? words.Levels : label} />
+        ))}
+      </TabsList>
+      <TabsPanel value="roles">
+        <div className="pt-4">{roles}</div>
+      </TabsPanel>
+      <TabsPanel value="levels">
+        <div className="pt-4">
+          <StructureLevels workspaceSlug={slug} structure={structure} />
+        </div>
+      </TabsPanel>
+      <TabsPanel value="departments">
+        <div className="pt-4">
+          <StructureDepartments workspaceSlug={slug} structure={structure} />
+        </div>
+      </TabsPanel>
+      <TabsPanel value="permissions">
+        <div className="pt-4">
+          <StructurePermissions workspaceSlug={slug} structure={structure} />
+        </div>
+      </TabsPanel>
+      <TabsPanel value="logs">
+        <div className="pt-4">{part === "logs" && <StructureLogs workspaceSlug={slug} />}</div>
+      </TabsPanel>
+    </Tabs>
+  );
+}
 
 /**
  * /:workspaceSlug/teamos/structure: the company's roles, as reporting lines or a list. The instance admin, who
@@ -48,18 +116,10 @@ function StructurePage() {
     revalidateOnFocus: false,
   });
   const structure = getStructure(slug);
-  const words = levelWords(structure?.terms);
   const error = getError(slug);
-  // An editor with an empty structure starts where it starts: the levels.
-  const empty = structure && !structure.levels.length && !structure.roles.length;
-  const part: TPart = structure?.can_edit && isPart(asked) ? asked : structure?.can_edit && empty ? "levels" : "roles";
-  const open = (next: { part?: TPart; view?: TRolesView }) => {
-    const query = new URLSearchParams();
-    if ((next.part ?? part) !== "roles") query.set("part", next.part ?? part);
-    if ((next.view ?? view) === "list") query.set("view", "list");
-    const text = query.toString();
-    router.push(`/${slug}/teamos/structure/${text ? `?${text}` : ""}`);
-  };
+  const part = pickPart(structure, asked);
+  const open = (next: { part?: TPart; view?: TRolesView }) =>
+    router.push(structureHref(slug, next.part ?? part, next.view ?? view));
   const roles = structure && (
     <StructureRoles workspaceSlug={slug} structure={structure} view={view} onView={(next) => open({ view: next })} />
   );
@@ -90,40 +150,13 @@ function StructurePage() {
             )}
             {!structure.can_edit && <div className="flex flex-col gap-3">{roles}</div>}
             {structure.can_edit && (
-              <Tabs
-                variant="underline"
-                value={part}
-                onValueChange={(value) => {
-                  if (typeof value === "string" && isPart(value)) open({ part: value });
-                }}
-              >
-                <TabsList>
-                  {PARTS.map(([value, label]) => (
-                    <Tab key={value} value={value} label={value === "levels" ? words.Levels : label} />
-                  ))}
-                </TabsList>
-                <TabsPanel value="roles">
-                  <div className="pt-4">{roles}</div>
-                </TabsPanel>
-                <TabsPanel value="levels">
-                  <div className="pt-4">
-                    <StructureLevels workspaceSlug={slug} structure={structure} />
-                  </div>
-                </TabsPanel>
-                <TabsPanel value="departments">
-                  <div className="pt-4">
-                    <StructureDepartments workspaceSlug={slug} structure={structure} />
-                  </div>
-                </TabsPanel>
-                <TabsPanel value="permissions">
-                  <div className="pt-4">
-                    <StructurePermissions workspaceSlug={slug} structure={structure} />
-                  </div>
-                </TabsPanel>
-                <TabsPanel value="logs">
-                  <div className="pt-4">{part === "logs" && <StructureLogs workspaceSlug={slug} />}</div>
-                </TabsPanel>
-              </Tabs>
+              <EditorTabs
+                slug={slug}
+                structure={structure}
+                part={part}
+                roles={roles}
+                onPart={(next) => open({ part: next })}
+              />
             )}
           </>
         )}

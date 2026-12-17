@@ -46,6 +46,27 @@ const blank = (today: string | null): TForm => ({
 /** What is being added to the workspace's structure from the form, if anything. */
 type TAdding = "department" | "role" | "manager" | null;
 
+/** What the invitation sends: the form as the server reads it. */
+const inviteBody = (slug: string, form: TForm): TInvitePerson => ({
+  workspace: slug,
+  email: form.email.trim(),
+  invite_role: Number(form.access),
+  full_name: form.name.trim(),
+  role_id: form.roleId,
+  reports_to_role_id: form.reportsTo === MAP ? null : form.reportsTo,
+  start_date: form.startDate,
+});
+
+/** Throws the first thing the form still needs before it can be sent. */
+const checkForm = (form: TForm, adding: TAdding) => {
+  if (!form.email.trim()) throw new Error("Type the email to send the invitation to.");
+  if (!form.name.trim()) throw new Error("Type their name, as the org chart shows it.");
+  if (adding) throw new Error("Add the new department or role first, or cancel it.");
+  if (!form.departmentId) throw new Error("Choose their department.");
+  if (!form.roleId) throw new Error("Choose their role.");
+  if (!form.startDate) throw new Error("Choose their start date.");
+};
+
 /**
  * God mode's People page: invite someone new to a workspace and place them in its org chart in one save: "Send
  * invitation" sends Plane's invitation and places them. A department, level or role that is not there yet is added from the form. A refusal
@@ -89,7 +110,7 @@ export function InvitePerson() {
 
 function InviteForm({ people, refresh }: { people: TInstancePeople; refresh: () => Promise<unknown> }) {
   const slug = people.workspace ?? "";
-  const [form, setForm] = useState<TForm>(blank(people.today));
+  const [form, setForm] = useState<TForm>(() => blank(people.today));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState<TAdding>(null);
@@ -103,30 +124,7 @@ function InviteForm({ people, refresh }: { people: TInstancePeople; refresh: () 
   };
 
   const structure = `${WEB_BASE_URL}/${slug}/teamos/structure/`;
-  const roles = people.roles.filter((r) => r.department.id === form.departmentId);
   const role = people.roles.find((r) => r.id === form.roleId);
-  const roleMapsTo = people.roles.find((r) => r.id === role?.reports_to_role_id);
-  // Nobody new reports to a deactivated role.
-  const above = role ? people.roles.filter((r) => r.level.rank < role.level.rank && r.is_active) : [];
-
-  const body = (): TInvitePerson => ({
-    workspace: slug,
-    email: form.email.trim(),
-    invite_role: Number(form.access),
-    full_name: form.name.trim(),
-    role_id: form.roleId,
-    reports_to_role_id: form.reportsTo === MAP ? null : form.reportsTo,
-    start_date: form.startDate,
-  });
-
-  const check = () => {
-    if (!form.email.trim()) throw new Error("Type the email to send the invitation to.");
-    if (!form.name.trim()) throw new Error("Type their name, as the org chart shows it.");
-    if (adding) throw new Error("Add the new department or role first, or cancel it.");
-    if (!form.departmentId) throw new Error("Choose their department.");
-    if (!form.roleId) throw new Error("Choose their role.");
-    if (!form.startDate) throw new Error("Choose their start date.");
-  };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -134,8 +132,8 @@ function InviteForm({ people, refresh }: { people: TInstancePeople; refresh: () 
     setError(null);
     void (async () => {
       try {
-        check();
-        await invitePerson(body());
+        checkForm(form, adding);
+        await invitePerson(inviteBody(slug, form));
         setToast({
           type: "success",
           title: `Invited ${form.email.trim()}`,
@@ -214,6 +212,63 @@ function InviteForm({ people, refresh }: { people: TInstancePeople; refresh: () 
           onCancel={() => setAdding(null)}
         />
       )}
+      <RoleFields
+        people={people}
+        refresh={refresh}
+        form={form}
+        adding={adding}
+        setAdding={setAdding}
+        set={set}
+        added={added}
+      />
+      <InputField
+        size="lg"
+        orientation="vertical"
+        name="start_date"
+        type="date"
+        label="Start date"
+        description="The day they join the org chart. Until then they are listed as starting later."
+        required
+        value={form.startDate}
+        onChange={(event) => set({ startDate: event.target.value })}
+      />
+      {error && (
+        <p role="alert" className="text-body-sm-regular text-danger-primary">
+          {error}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <Button variant="primary" size="md" stretch="auto" type="submit" loading={busy} label="Send invitation" />
+      </div>
+    </form>
+  );
+}
+
+/** The role and whom it reports to, each with a creator for one that is not there yet. */
+function RoleFields({
+  people,
+  refresh,
+  form,
+  adding,
+  setAdding,
+  set,
+  added,
+}: {
+  people: TInstancePeople;
+  refresh: () => Promise<unknown>;
+  form: TForm;
+  adding: TAdding;
+  setAdding: (adding: TAdding) => void;
+  set: (part: Partial<TForm>) => void;
+  added: (part: Partial<TForm>) => void;
+}) {
+  const roles = people.roles.filter((r) => r.department.id === form.departmentId);
+  const role = people.roles.find((r) => r.id === form.roleId);
+  const roleMapsTo = people.roles.find((r) => r.id === role?.reports_to_role_id);
+  // Nobody new reports to a deactivated role.
+  const above = role ? people.roles.filter((r) => r.level.rank < role.level.rank && r.is_active) : [];
+  return (
+    <>
       <SelectField<string>
         label="Role"
         size="md"
@@ -269,25 +324,6 @@ function InviteForm({ people, refresh }: { people: TInstancePeople; refresh: () 
           onCancel={() => setAdding(null)}
         />
       )}
-      <InputField
-        size="lg"
-        orientation="vertical"
-        name="start_date"
-        type="date"
-        label="Start date"
-        description="The day they join the org chart. Until then they are listed as starting later."
-        required
-        value={form.startDate}
-        onChange={(event) => set({ startDate: event.target.value })}
-      />
-      {error && (
-        <p role="alert" className="text-body-sm-regular text-danger-primary">
-          {error}
-        </p>
-      )}
-      <div className="flex gap-2">
-        <Button variant="primary" size="md" stretch="auto" type="submit" loading={busy} label="Send invitation" />
-      </div>
-    </form>
+    </>
   );
 }

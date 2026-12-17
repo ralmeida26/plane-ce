@@ -148,6 +148,291 @@ function SetOrNot({ set, what }: { set: boolean; what: string }) {
   );
 }
 
+type TPartProps = {
+  form: TForm;
+  set: (change: Partial<TForm>) => void;
+  hook: TTeamosHook;
+  notion: boolean;
+};
+
+/** How a sender proves itself: the hook's secret, a signature of the body, or Notion's signature. */
+function ProofFields({ form, set, hook, notion }: TPartProps) {
+  return (
+    <fieldset className="flex flex-col gap-3">
+      <legend className="text-body-sm-medium text-primary">How a sender proves itself</legend>
+      {notion ? (
+        <p className="text-body-xs-regular text-tertiary">
+          Notion signs what it sends (X-Notion-Signature) with the token it sends when the subscription is made: the
+          hook keeps that token as its signing key, and shows it once on this page for you to paste into Notion.
+        </p>
+      ) : (
+        <CheckboxField
+          size="md"
+          label="It signs the body"
+          description="Instead of sending the hook's secret, the sender signs the body with HMAC-SHA256 (GitHub, Shopify and the like)."
+          checked={form.signed}
+          onCheckedChange={(checked) => set({ signed: checked })}
+        />
+      )}
+      {!notion && form.signed && (
+        <>
+          <InputField
+            size="md"
+            orientation="vertical"
+            name="sig_header"
+            label="Signature header"
+            placeholder="X-Hub-Signature-256"
+            value={form.sigHeader}
+            onChange={(event) => set({ sigHeader: event.target.value })}
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <InputField
+              size="md"
+              orientation="vertical"
+              name="sig_prefix"
+              label="Before the signature"
+              placeholder="sha256="
+              value={form.sigPrefix}
+              onChange={(event) => set({ sigPrefix: event.target.value })}
+            />
+            <SelectField<string>
+              label="Written as"
+              size="md"
+              value={form.sigEncoding}
+              onValueChange={(value) => set({ sigEncoding: value === "base64" ? "base64" : "hex" })}
+              options={[
+                { value: "hex", label: "Hex" },
+                { value: "base64", label: "Base64" },
+              ]}
+            />
+          </div>
+          <InputField
+            size="md"
+            orientation="vertical"
+            type="password"
+            autoComplete="off"
+            name="signing_key"
+            label="Signing key"
+            placeholder={hook.has_signing_key ? "Set: type a new one to replace it" : "The key the sender signs with"}
+            hint="Kept encrypted and never shown again."
+            value={form.signingKey}
+            disabled={form.removeSigningKey}
+            onChange={(event) => set({ signingKey: event.target.value })}
+          />
+        </>
+      )}
+      {hook.has_signing_key && (
+        <CheckboxField
+          size="md"
+          label="Remove the signing key"
+          description={
+            notion
+              ? "Do this to subscribe Notion again: the hook then takes Notion's next verification request."
+              : "Signed deliveries are refused until a new key is set."
+          }
+          checked={form.removeSigningKey}
+          onCheckedChange={(checked) => set({ removeSigningKey: checked })}
+        />
+      )}
+    </fieldset>
+  );
+}
+
+/** The credentials the hook fetches with: Notion's token, or a header for a JSON source. */
+function CredentialFields({ form, set, hook, notion }: TPartProps) {
+  return (
+    <fieldset className="flex flex-col gap-3">
+      <legend className="text-body-sm-medium text-primary">What the hook fetches with</legend>
+      <p className="text-body-xs-regular text-tertiary">
+        {notion
+          ? "The Notion integration's token. Needed to pull, and for Notion's events, which name a page but do not carry it. Share the database with the integration in Notion."
+          : "Needed only to pull: the header the source's API wants."}{" "}
+        Kept encrypted and never shown again.
+      </p>
+      {notion ? (
+        <InputField
+          size="md"
+          orientation="vertical"
+          type="password"
+          autoComplete="off"
+          name="token"
+          label="Integration token"
+          placeholder={hook.has_credentials ? "Set: type a new one to replace it" : "ntn_…"}
+          value={form.token}
+          disabled={form.removeCredentials}
+          onChange={(event) => set({ token: event.target.value })}
+        />
+      ) : (
+        <div className="grid grid-cols-[1fr_2fr] gap-3">
+          <InputField
+            size="md"
+            orientation="vertical"
+            name="cred_header"
+            label="Header"
+            placeholder="Authorization"
+            value={form.credHeader}
+            disabled={form.removeCredentials}
+            onChange={(event) => set({ credHeader: event.target.value })}
+          />
+          <InputField
+            size="md"
+            orientation="vertical"
+            type="password"
+            autoComplete="off"
+            name="cred_value"
+            label="Value"
+            placeholder={hook.has_credentials ? "Set: type a new one to replace it" : "Bearer …"}
+            value={form.credValue}
+            disabled={form.removeCredentials}
+            onChange={(event) => set({ credValue: event.target.value })}
+          />
+        </div>
+      )}
+      {hook.has_credentials && (
+        <CheckboxField
+          size="md"
+          label="Remove the credentials"
+          checked={form.removeCredentials}
+          onCheckedChange={(checked) => set({ removeCredentials: checked })}
+        />
+      )}
+    </fieldset>
+  );
+}
+
+/** Where a JSON source is fetched from: its address, method and body, and how its answer is paged. */
+function JsonPullFields({ form, set }: Pick<TPartProps, "form" | "set">) {
+  return (
+    <>
+      <div className="grid grid-cols-[1fr_3fr] gap-3">
+        <SelectField<string>
+          label="Method"
+          size="md"
+          value={form.method}
+          onValueChange={(value) => set({ method: value === "POST" ? "POST" : "GET" })}
+          options={[
+            { value: "GET", label: "GET" },
+            { value: "POST", label: "POST" },
+          ]}
+        />
+        <InputField
+          size="md"
+          orientation="vertical"
+          name="url"
+          label="Address"
+          placeholder="https://api.example.com/shifts?updated_after={$since}"
+          value={form.url}
+          onChange={(event) => set({ url: event.target.value })}
+        />
+      </div>
+      {form.method === "POST" && (
+        <TextAreaField
+          size="lg"
+          name="body"
+          label="Body (JSON)"
+          rows={4}
+          placeholder='{"filter": {"since": "{$since}"}}'
+          value={form.body}
+          onChange={(event) => set({ body: event.target.value })}
+        />
+      )}
+      <p className="text-body-xs-regular text-tertiary">
+        {"{$since}"} in the address or body is when the last pull that read the whole list began, for an API that
+        filters by time.
+      </p>
+      <InputField
+        size="md"
+        orientation="vertical"
+        name="pull_records_path"
+        label="Records in the answer"
+        placeholder="data"
+        hint="The path to the list in what the source answers. Empty: the answer is one record."
+        value={form.pullRecordsPath}
+        onChange={(event) => set({ pullRecordsPath: event.target.value })}
+      />
+      <div className="grid grid-cols-2 gap-3">
+        <InputField
+          size="md"
+          orientation="vertical"
+          name="cursor_path"
+          label="Next page's cursor in the answer"
+          placeholder="next_cursor"
+          value={form.cursorPath}
+          onChange={(event) => set({ cursorPath: event.target.value })}
+        />
+        <InputField
+          size="md"
+          orientation="vertical"
+          name="cursor_param"
+          label="Sent back as"
+          placeholder="cursor"
+          value={form.cursorParam}
+          onChange={(event) => set({ cursorParam: event.target.value })}
+        />
+      </div>
+    </>
+  );
+}
+
+/** What the hook pulls on a schedule, and how often. */
+function PullFields({
+  form,
+  set,
+  notion,
+  least,
+  most,
+}: Pick<TPartProps, "form" | "set" | "notion"> & { least: number; most: number }) {
+  return (
+    <fieldset className="flex flex-col gap-3">
+      <legend className="text-body-sm-medium text-primary">Pulling</legend>
+      <CheckboxField
+        size="md"
+        label="The hook fetches records itself"
+        description="On a schedule, through the same mapping and checks as a delivery; each record is in the log."
+        checked={form.pulls}
+        onCheckedChange={(checked) => set({ pulls: checked })}
+      />
+      {form.pulls && (
+        <>
+          {notion ? (
+            <InputField
+              size="md"
+              orientation="vertical"
+              name="database_id"
+              label="Notion database"
+              placeholder="https://www.notion.so/…"
+              hint="Its id, or a link to it. Each pull reads the pages edited since the last one. Notion's events from other databases are ignored."
+              value={form.databaseId}
+              onChange={(event) => set({ databaseId: event.target.value })}
+            />
+          ) : (
+            <JsonPullFields form={form} set={set} />
+          )}
+          <InputField
+            size="md"
+            orientation="vertical"
+            type="number"
+            name="every_minutes"
+            label="Every (minutes)"
+            min={least}
+            max={most}
+            hint={`From ${least} to ${most}. The scheduled jobs run every 5 minutes.`}
+            value={form.every}
+            onChange={(event) => set({ every: event.target.value })}
+          />
+          <CheckboxField
+            size="md"
+            label="On"
+            description="Off keeps the settings without pulling; Pull now still works."
+            checked={form.pullEnabled}
+            onCheckedChange={(checked) => set({ pullEnabled: checked })}
+          />
+        </>
+      )}
+    </fieldset>
+  );
+}
+
 export function SourceDialog({
   data,
   hook,
@@ -205,255 +490,11 @@ export function SourceDialog({
         />
       )}
 
-      <fieldset className="flex flex-col gap-3">
-        <legend className="text-body-sm-medium text-primary">How a sender proves itself</legend>
-        {notion ? (
-          <p className="text-body-xs-regular text-tertiary">
-            Notion signs what it sends (X-Notion-Signature) with the token it sends when the subscription is made: the
-            hook keeps that token as its signing key, and shows it once on this page for you to paste into Notion.
-          </p>
-        ) : (
-          <CheckboxField
-            size="md"
-            label="It signs the body"
-            description="Instead of sending the hook's secret, the sender signs the body with HMAC-SHA256 (GitHub, Shopify and the like)."
-            checked={form.signed}
-            onCheckedChange={(checked) => set({ signed: checked })}
-          />
-        )}
-        {!notion && form.signed && (
-          <>
-            <InputField
-              size="md"
-              orientation="vertical"
-              name="sig_header"
-              label="Signature header"
-              placeholder="X-Hub-Signature-256"
-              value={form.sigHeader}
-              onChange={(event) => set({ sigHeader: event.target.value })}
-            />
-            <div className="grid grid-cols-2 gap-3">
-              <InputField
-                size="md"
-                orientation="vertical"
-                name="sig_prefix"
-                label="Before the signature"
-                placeholder="sha256="
-                value={form.sigPrefix}
-                onChange={(event) => set({ sigPrefix: event.target.value })}
-              />
-              <SelectField<string>
-                label="Written as"
-                size="md"
-                value={form.sigEncoding}
-                onValueChange={(value) => set({ sigEncoding: value === "base64" ? "base64" : "hex" })}
-                options={[
-                  { value: "hex", label: "Hex" },
-                  { value: "base64", label: "Base64" },
-                ]}
-              />
-            </div>
-            <InputField
-              size="md"
-              orientation="vertical"
-              type="password"
-              autoComplete="off"
-              name="signing_key"
-              label="Signing key"
-              placeholder={hook.has_signing_key ? "Set: type a new one to replace it" : "The key the sender signs with"}
-              hint="Kept encrypted and never shown again."
-              value={form.signingKey}
-              disabled={form.removeSigningKey}
-              onChange={(event) => set({ signingKey: event.target.value })}
-            />
-          </>
-        )}
-        {hook.has_signing_key && (
-          <CheckboxField
-            size="md"
-            label="Remove the signing key"
-            description={
-              notion
-                ? "Do this to subscribe Notion again: the hook then takes Notion's next verification request."
-                : "Signed deliveries are refused until a new key is set."
-            }
-            checked={form.removeSigningKey}
-            onCheckedChange={(checked) => set({ removeSigningKey: checked })}
-          />
-        )}
-      </fieldset>
+      <ProofFields form={form} set={set} hook={hook} notion={notion} />
 
-      <fieldset className="flex flex-col gap-3">
-        <legend className="text-body-sm-medium text-primary">What the hook fetches with</legend>
-        <p className="text-body-xs-regular text-tertiary">
-          {notion
-            ? "The Notion integration's token. Needed to pull, and for Notion's events, which name a page but do not carry it. Share the database with the integration in Notion."
-            : "Needed only to pull: the header the source's API wants."}{" "}
-          Kept encrypted and never shown again.
-        </p>
-        {notion ? (
-          <InputField
-            size="md"
-            orientation="vertical"
-            type="password"
-            autoComplete="off"
-            name="token"
-            label="Integration token"
-            placeholder={hook.has_credentials ? "Set: type a new one to replace it" : "ntn_…"}
-            value={form.token}
-            disabled={form.removeCredentials}
-            onChange={(event) => set({ token: event.target.value })}
-          />
-        ) : (
-          <div className="grid grid-cols-[1fr_2fr] gap-3">
-            <InputField
-              size="md"
-              orientation="vertical"
-              name="cred_header"
-              label="Header"
-              placeholder="Authorization"
-              value={form.credHeader}
-              disabled={form.removeCredentials}
-              onChange={(event) => set({ credHeader: event.target.value })}
-            />
-            <InputField
-              size="md"
-              orientation="vertical"
-              type="password"
-              autoComplete="off"
-              name="cred_value"
-              label="Value"
-              placeholder={hook.has_credentials ? "Set: type a new one to replace it" : "Bearer …"}
-              value={form.credValue}
-              disabled={form.removeCredentials}
-              onChange={(event) => set({ credValue: event.target.value })}
-            />
-          </div>
-        )}
-        {hook.has_credentials && (
-          <CheckboxField
-            size="md"
-            label="Remove the credentials"
-            checked={form.removeCredentials}
-            onCheckedChange={(checked) => set({ removeCredentials: checked })}
-          />
-        )}
-      </fieldset>
+      <CredentialFields form={form} set={set} hook={hook} notion={notion} />
 
-      <fieldset className="flex flex-col gap-3">
-        <legend className="text-body-sm-medium text-primary">Pulling</legend>
-        <CheckboxField
-          size="md"
-          label="The hook fetches records itself"
-          description="On a schedule, through the same mapping and checks as a delivery; each record is in the log."
-          checked={form.pulls}
-          onCheckedChange={(checked) => set({ pulls: checked })}
-        />
-        {form.pulls && (
-          <>
-            {notion ? (
-              <InputField
-                size="md"
-                orientation="vertical"
-                name="database_id"
-                label="Notion database"
-                placeholder="https://www.notion.so/…"
-                hint="Its id, or a link to it. Each pull reads the pages edited since the last one. Notion's events from other databases are ignored."
-                value={form.databaseId}
-                onChange={(event) => set({ databaseId: event.target.value })}
-              />
-            ) : (
-              <>
-                <div className="grid grid-cols-[1fr_3fr] gap-3">
-                  <SelectField<string>
-                    label="Method"
-                    size="md"
-                    value={form.method}
-                    onValueChange={(value) => set({ method: value === "POST" ? "POST" : "GET" })}
-                    options={[
-                      { value: "GET", label: "GET" },
-                      { value: "POST", label: "POST" },
-                    ]}
-                  />
-                  <InputField
-                    size="md"
-                    orientation="vertical"
-                    name="url"
-                    label="Address"
-                    placeholder="https://api.example.com/shifts?updated_after={$since}"
-                    value={form.url}
-                    onChange={(event) => set({ url: event.target.value })}
-                  />
-                </div>
-                {form.method === "POST" && (
-                  <TextAreaField
-                    size="lg"
-                    name="body"
-                    label="Body (JSON)"
-                    rows={4}
-                    placeholder='{"filter": {"since": "{$since}"}}'
-                    value={form.body}
-                    onChange={(event) => set({ body: event.target.value })}
-                  />
-                )}
-                <p className="text-body-xs-regular text-tertiary">
-                  {"{$since}"} in the address or body is when the last pull that read the whole list began, for an API
-                  that filters by time.
-                </p>
-                <InputField
-                  size="md"
-                  orientation="vertical"
-                  name="pull_records_path"
-                  label="Records in the answer"
-                  placeholder="data"
-                  hint="The path to the list in what the source answers. Empty: the answer is one record."
-                  value={form.pullRecordsPath}
-                  onChange={(event) => set({ pullRecordsPath: event.target.value })}
-                />
-                <div className="grid grid-cols-2 gap-3">
-                  <InputField
-                    size="md"
-                    orientation="vertical"
-                    name="cursor_path"
-                    label="Next page's cursor in the answer"
-                    placeholder="next_cursor"
-                    value={form.cursorPath}
-                    onChange={(event) => set({ cursorPath: event.target.value })}
-                  />
-                  <InputField
-                    size="md"
-                    orientation="vertical"
-                    name="cursor_param"
-                    label="Sent back as"
-                    placeholder="cursor"
-                    value={form.cursorParam}
-                    onChange={(event) => set({ cursorParam: event.target.value })}
-                  />
-                </div>
-              </>
-            )}
-            <InputField
-              size="md"
-              orientation="vertical"
-              type="number"
-              name="every_minutes"
-              label="Every (minutes)"
-              min={least}
-              max={most}
-              hint={`From ${least} to ${most}. The scheduled jobs run every 5 minutes.`}
-              value={form.every}
-              onChange={(event) => set({ every: event.target.value })}
-            />
-            <CheckboxField
-              size="md"
-              label="On"
-              description="Off keeps the settings without pulling; Pull now still works."
-              checked={form.pullEnabled}
-              onCheckedChange={(checked) => set({ pullEnabled: checked })}
-            />
-          </>
-        )}
-      </fieldset>
+      <PullFields form={form} set={set} notion={notion} least={least} most={most} />
     </StructureDialog>
   );
 }

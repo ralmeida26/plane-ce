@@ -18,6 +18,196 @@ import { PersonDialog, invited, member } from "@/teamos/components/people/person
 import { StructureTable, cell } from "@/teamos/components/structure/common";
 import { useTeamosPeople } from "@/teamos/hooks/use-teamos";
 import { toTeamosError } from "@/teamos/services/api.service";
+import type { TTeamosPeople } from "@/teamos/types";
+
+type TProfileHref = (id: string) => string;
+
+/** A person in the chart, as the People table shows them. */
+function PersonRow({ person, profile }: { person: TTeamosPeople["people"][number]; profile: TProfileHref }) {
+  return (
+    <tr>
+      <td className={cell}>
+        <span className="flex items-center gap-2">
+          <PersonAvatar person={person} size="sm" />
+          <Link href={profile(person.id)} className="font-medium hover:underline">
+            {person.full_name}
+          </Link>
+          <StatusBadge person={person} />
+        </span>
+      </td>
+      <td className={cell}>{person.role?.name ?? "—"}</td>
+      <td className={cell}>{person.department?.name ?? "—"}</td>
+      <td className={cell}>
+        {person.manager ? (
+          <Link href={profile(person.manager.id)} className="hover:underline">
+            {person.manager.full_name}
+          </Link>
+        ) : (
+          <span className="text-tertiary">No one</span>
+        )}
+      </td>
+      <td className={cell}>{renderFormattedDate(person.start_date) ?? person.start_date}</td>
+    </tr>
+  );
+}
+
+/** The role changes waiting for their day, each of which can be cancelled. */
+function PlannedMoves({
+  moves,
+  profile,
+  onCancel,
+}: {
+  moves: NonNullable<TTeamosPeople["planned_moves"]>;
+  profile: TProfileHref;
+  onCancel: (personId: string) => Promise<unknown>;
+}) {
+  return (
+    <section aria-labelledby="people-planned" className="flex flex-col gap-3">
+      <h2 id="people-planned" className="text-body-md-medium text-primary">
+        Planned changes
+      </h2>
+      <StructureTable head={["Person", "Moves to", "On", ""]} empty="No role changes are waiting for their day.">
+        {moves.map((move) => (
+          <tr key={move.id}>
+            <td className={cell}>
+              <Link href={profile(move.person_id)} className="hover:underline">
+                {move.full_name}
+              </Link>
+            </td>
+            <td className={cell}>{[move.role_name, move.department_name].filter(Boolean).join(" in ")}</td>
+            <td className={cell}>{renderFormattedDate(move.effective_date) ?? move.effective_date}</td>
+            <td className={cell}>
+              <div className="flex justify-end">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  stretch="auto"
+                  label="Cancel"
+                  aria-label={`Cancel the planned role change of ${move.full_name}`}
+                  onClick={() =>
+                    void onCancel(move.person_id).then(
+                      () =>
+                        setToast({
+                          type: "success",
+                          title: `Cancelled the planned role change of ${move.full_name}.`,
+                        }),
+                      (failure) =>
+                        setToast({
+                          type: "error",
+                          title: "Not cancelled",
+                          message: toTeamosError(failure).message,
+                        })
+                    )
+                  }
+                />
+              </div>
+            </td>
+          </tr>
+        ))}
+      </StructureTable>
+    </section>
+  );
+}
+
+/** Before the people are read, or when the reader is not among them. */
+function PeopleStatus({
+  people,
+  error,
+}: {
+  people: TTeamosPeople | undefined;
+  error: { message: string } | undefined;
+}) {
+  if (!people)
+    return error ? (
+      <p role="alert" className="text-body-sm-regular text-danger-primary">
+        The people could not be read: {error.message}
+      </p>
+    ) : (
+      <p className="text-body-sm-regular text-tertiary">Reading the people…</p>
+    );
+  if (people.me_id) return null;
+  return (
+    <p role="status" className="max-w-2xl text-body-sm-regular text-secondary">
+      You are not in the org chart: you have no role, manager or team here. Whoever keeps the chart can add you.
+    </p>
+  );
+}
+
+/** Who could be added to the chart: parked logins and invitations not joined yet. */
+function JoinQueues({ slug, people, onAdd }: { slug: string; people: TTeamosPeople; onAdd: (preset: string) => void }) {
+  const day = (date: string) => renderFormattedDate(date) ?? date;
+  const membersSettings = (
+    <Link href={`/${slug}/settings/members`} className="text-accent-primary hover:underline">
+      Plane&apos;s workspace settings (Members)
+    </Link>
+  );
+  return (
+    <>
+      <section aria-labelledby="people-parked" className="flex flex-col gap-3">
+        <div className="flex flex-col gap-1">
+          <h2 id="people-parked" className="text-body-md-medium text-primary">
+            Parked logins
+          </h2>
+          <p className="max-w-2xl text-body-sm-regular text-secondary">
+            Members of the workspace who are not in the chart: they can sign in to Plane, but have no place here. A
+            login whose email is on someone&apos;s record is linked by itself, so these are the ones no record names.
+          </p>
+        </div>
+        <StructureTable head={["Member", "Email", ""]} empty="None: every member is in the chart.">
+          {(people.can_be_added ?? []).map((login) => (
+            <tr key={login.user_id}>
+              <td className={cell}>{login.name}</td>
+              <td className={cell}>{login.email}</td>
+              <td className={cell}>
+                <div className="flex justify-end">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    stretch="auto"
+                    label="Add to the chart"
+                    aria-label={`Add ${login.name} to the chart`}
+                    onClick={() => onAdd(member(login.user_id))}
+                  />
+                </div>
+              </td>
+            </tr>
+          ))}
+        </StructureTable>
+      </section>
+      <section aria-labelledby="people-invited" className="flex flex-col gap-3">
+        <div className="flex flex-col gap-1">
+          <h2 id="people-invited" className="text-body-md-medium text-primary">
+            Invited, not joined yet
+          </h2>
+          <p className="max-w-2xl text-body-sm-regular text-secondary">
+            People invited to the workspace who are not in the chart. Add them now, and their login is linked when they
+            join. Invite someone in {membersSettings}.
+          </p>
+        </div>
+        <StructureTable head={["Email", "Invited on", ""]} empty="Nobody is waiting to join.">
+          {(people.invited ?? []).map((invitation) => (
+            <tr key={invitation.email}>
+              <td className={cell}>{invitation.email}</td>
+              <td className={cell}>{day(invitation.sent_at)}</td>
+              <td className={cell}>
+                <div className="flex justify-end">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    stretch="auto"
+                    label="Add to the chart"
+                    aria-label={`Add ${invitation.email} to the chart`}
+                    onClick={() => onAdd(invited(invitation.email))}
+                  />
+                </div>
+              </td>
+            </tr>
+          ))}
+        </StructureTable>
+      </section>
+    </>
+  );
+}
 
 /**
  * /:workspaceSlug/teamos/people: everyone in the company's org chart, with their role, department and
@@ -42,12 +232,6 @@ function PeoplePage() {
     (p) => !words || [p.full_name, p.role?.name, p.department?.name].some((text) => text?.toLowerCase().includes(words))
   );
   const profile = (id: string) => `/${slug}/teamos/people/${id}/`;
-  const day = (date: string) => renderFormattedDate(date) ?? date;
-  const membersSettings = (
-    <Link href={`/${slug}/settings/members`} className="text-accent-primary hover:underline">
-      Plane&apos;s workspace settings (Members)
-    </Link>
-  );
 
   return (
     <>
@@ -70,17 +254,7 @@ function PeoplePage() {
             />
           )}
         </div>
-        {!people && error && (
-          <p role="alert" className="text-body-sm-regular text-danger-primary">
-            The people could not be read: {error.message}
-          </p>
-        )}
-        {!people && !error && <p className="text-body-sm-regular text-tertiary">Reading the people…</p>}
-        {people && !people.me_id && (
-          <p role="status" className="max-w-2xl text-body-sm-regular text-secondary">
-            You are not in the org chart: you have no role, manager or team here. Whoever keeps the chart can add you.
-          </p>
-        )}
+        <PeopleStatus people={people} error={error} />
         {people && (
           <section aria-label="People in the chart" className="flex flex-col gap-3">
             <div className="max-w-xs">
@@ -99,146 +273,19 @@ function PeoplePage() {
               empty={words ? "Nobody matches." : "Nobody is in the chart yet."}
             >
               {shown.map((person) => (
-                <tr key={person.id}>
-                  <td className={cell}>
-                    <span className="flex items-center gap-2">
-                      <PersonAvatar person={person} size="sm" />
-                      <Link href={profile(person.id)} className="font-medium hover:underline">
-                        {person.full_name}
-                      </Link>
-                      <StatusBadge person={person} />
-                    </span>
-                  </td>
-                  <td className={cell}>{person.role?.name ?? "—"}</td>
-                  <td className={cell}>{person.department?.name ?? "—"}</td>
-                  <td className={cell}>
-                    {person.manager ? (
-                      <Link href={profile(person.manager.id)} className="hover:underline">
-                        {person.manager.full_name}
-                      </Link>
-                    ) : (
-                      <span className="text-tertiary">No one</span>
-                    )}
-                  </td>
-                  <td className={cell}>{renderFormattedDate(person.start_date) ?? person.start_date}</td>
-                </tr>
+                <PersonRow key={person.id} person={person} profile={profile} />
               ))}
             </StructureTable>
           </section>
         )}
         {people?.can_edit && (
-          <section aria-labelledby="people-planned" className="flex flex-col gap-3">
-            <h2 id="people-planned" className="text-body-md-medium text-primary">
-              Planned changes
-            </h2>
-            <StructureTable head={["Person", "Moves to", "On", ""]} empty="No role changes are waiting for their day.">
-              {(people.planned_moves ?? []).map((move) => (
-                <tr key={move.id}>
-                  <td className={cell}>
-                    <Link href={profile(move.person_id)} className="hover:underline">
-                      {move.full_name}
-                    </Link>
-                  </td>
-                  <td className={cell}>{[move.role_name, move.department_name].filter(Boolean).join(" in ")}</td>
-                  <td className={cell}>{renderFormattedDate(move.effective_date) ?? move.effective_date}</td>
-                  <td className={cell}>
-                    <div className="flex justify-end">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        stretch="auto"
-                        label="Cancel"
-                        aria-label={`Cancel the planned role change of ${move.full_name}`}
-                        onClick={() =>
-                          void cancelPlannedMove(slug, move.person_id).then(
-                            () =>
-                              setToast({
-                                type: "success",
-                                title: `Cancelled the planned role change of ${move.full_name}.`,
-                              }),
-                            (failure) =>
-                              setToast({
-                                type: "error",
-                                title: "Not cancelled",
-                                message: toTeamosError(failure).message,
-                              })
-                          )
-                        }
-                      />
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </StructureTable>
-          </section>
+          <PlannedMoves
+            moves={people.planned_moves ?? []}
+            profile={profile}
+            onCancel={(personId) => cancelPlannedMove(slug, personId)}
+          />
         )}
-        {people?.can_edit && (
-          <section aria-labelledby="people-parked" className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1">
-              <h2 id="people-parked" className="text-body-md-medium text-primary">
-                Parked logins
-              </h2>
-              <p className="max-w-2xl text-body-sm-regular text-secondary">
-                Members of the workspace who are not in the chart: they can sign in to Plane, but have no place here. A
-                login whose email is on someone&apos;s record is linked by itself, so these are the ones no record
-                names.
-              </p>
-            </div>
-            <StructureTable head={["Member", "Email", ""]} empty="None: every member is in the chart.">
-              {(people.can_be_added ?? []).map((login) => (
-                <tr key={login.user_id}>
-                  <td className={cell}>{login.name}</td>
-                  <td className={cell}>{login.email}</td>
-                  <td className={cell}>
-                    <div className="flex justify-end">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        stretch="auto"
-                        label="Add to the chart"
-                        aria-label={`Add ${login.name} to the chart`}
-                        onClick={() => setAdding({ preset: member(login.user_id) })}
-                      />
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </StructureTable>
-          </section>
-        )}
-        {people?.can_edit && (
-          <section aria-labelledby="people-invited" className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1">
-              <h2 id="people-invited" className="text-body-md-medium text-primary">
-                Invited, not joined yet
-              </h2>
-              <p className="max-w-2xl text-body-sm-regular text-secondary">
-                People invited to the workspace who are not in the chart. Add them now, and their login is linked when
-                they join. Invite someone in {membersSettings}.
-              </p>
-            </div>
-            <StructureTable head={["Email", "Invited on", ""]} empty="Nobody is waiting to join.">
-              {(people.invited ?? []).map((invitation) => (
-                <tr key={invitation.email}>
-                  <td className={cell}>{invitation.email}</td>
-                  <td className={cell}>{day(invitation.sent_at)}</td>
-                  <td className={cell}>
-                    <div className="flex justify-end">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        stretch="auto"
-                        label="Add to the chart"
-                        aria-label={`Add ${invitation.email} to the chart`}
-                        onClick={() => setAdding({ preset: invited(invitation.email) })}
-                      />
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </StructureTable>
-          </section>
-        )}
+        {people?.can_edit && <JoinQueues slug={slug} people={people} onAdd={(preset) => setAdding({ preset })} />}
         {people?.can_edit && (
           <PersonDialog
             workspaceSlug={slug}

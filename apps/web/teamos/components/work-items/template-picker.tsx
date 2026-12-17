@@ -23,6 +23,7 @@ import { useEffect, useRef } from "react";
 import type { MutableRefObject } from "react";
 import { useParams } from "next/navigation";
 import { useFormContext } from "react-hook-form";
+import type { UseFormSetValue } from "react-hook-form";
 import useSWR from "swr";
 import { InputField } from "@makeplane/propel/components/input-field";
 import { SelectField } from "@makeplane/propel/components/select-field";
@@ -67,6 +68,45 @@ export function rulesOf(template: TTeamosTemplate): string {
 
 const emptyHtml = (html: string | undefined) => !html || html.replaceAll(/<[^>]*>/g, "").trim() === "";
 
+/**
+ * Sets what the template sets in Plane's form. Picked by the person, it replaces what is there; picked
+ * automatically, it leaves alone what the person already set.
+ */
+function fillFromTemplate(
+  next: TTeamosTemplate,
+  picked: boolean,
+  current: TForm,
+  setValue: UseFormSetValue<TForm>,
+  editorRef: MutableRefObject<EditorRefApi | null>,
+  autoTitle: MutableRefObject<string>
+) {
+  const how = { shouldDirty: picked };
+  if (next.title && (picked || !current.name || current.name === autoTitle.current)) {
+    autoTitle.current = titleFor(next, {}).slice(0, 255);
+    setValue("name", autoTitle.current, how);
+  }
+  if (next.description_html && (picked || emptyHtml(current.description_html))) {
+    setValue("description_html", next.description_html, how);
+    editorRef.current?.setEditorValue(next.description_html);
+  }
+  if (next.state_id && (picked || !current.state_id)) setValue("state_id", next.state_id, how);
+  if (next.priority && (picked || !current.priority || current.priority === "none"))
+    setValue("priority", next.priority as TIssue["priority"], how);
+  if (next.label_ids.length && (picked || !current.label_ids?.length)) setValue("label_ids", next.label_ids, how);
+  const assignees = next.assignee_role_ids.length ? (next.assignee_allowed ?? []) : next.assignee_ids;
+  if (assignees.length && (picked || !current.assignee_ids?.length)) setValue("assignee_ids", assignees, how);
+}
+
+/** The project's templates, read when the form has a project. */
+function useProjectTemplates(projectId: string | null | undefined) {
+  const { workspaceSlug } = useParams();
+  const slug = workspaceSlug?.toString() ?? "";
+  const { data } = useSWR(slug && projectId ? `TEAMOS_TEMPLATES_${slug}_${projectId}` : null, () =>
+    service.list(slug, projectId ?? "")
+  );
+  return { data, templates: data?.templates ?? [] };
+}
+
 export function TeamosTemplatePicker({
   projectId,
   editorRef,
@@ -74,13 +114,8 @@ export function TeamosTemplatePicker({
   projectId: string | null | undefined;
   editorRef: MutableRefObject<EditorRefApi | null>;
 }) {
-  const { workspaceSlug } = useParams();
-  const slug = workspaceSlug?.toString() ?? "";
   const { watch, setValue, getValues } = useFormContext<TForm>();
-  const { data } = useSWR(slug && projectId ? `TEAMOS_TEMPLATES_${slug}_${projectId}` : null, () =>
-    service.list(slug, projectId ?? "")
-  );
-  const templates = data?.templates ?? [];
+  const { data, templates } = useProjectTemplates(projectId);
   const chosen = watch("teamos");
   const template = templates.find((t) => t.id === chosen?.template_id) ?? null;
   const lastPick = useRef<string | null>(null);
@@ -91,21 +126,7 @@ export function TeamosTemplatePicker({
     const how = { shouldDirty: picked };
     setValue("teamos", { template_id: next?.id ?? null, values: {} }, how);
     lastPick.current = next?.id ?? null;
-    if (!next) return;
-    if (next.title && (picked || !current.name || current.name === autoTitle.current)) {
-      autoTitle.current = titleFor(next, {}).slice(0, 255);
-      setValue("name", autoTitle.current, how);
-    }
-    if (next.description_html && (picked || emptyHtml(current.description_html))) {
-      setValue("description_html", next.description_html, how);
-      editorRef.current?.setEditorValue(next.description_html);
-    }
-    if (next.state_id && (picked || !current.state_id)) setValue("state_id", next.state_id, how);
-    if (next.priority && (picked || !current.priority || current.priority === "none"))
-      setValue("priority", next.priority as TIssue["priority"], how);
-    if (next.label_ids.length && (picked || !current.label_ids?.length)) setValue("label_ids", next.label_ids, how);
-    const assignees = next.assignee_role_ids.length ? (next.assignee_allowed ?? []) : next.assignee_ids;
-    if (assignees.length && (picked || !current.assignee_ids?.length)) setValue("assignee_ids", assignees, how);
+    if (next) fillFromTemplate(next, picked, current, setValue, editorRef, autoTitle);
   };
 
   // When the templates arrive, and whenever Plane's form drops our values (after "Create more", or when the
@@ -147,38 +168,52 @@ export function TeamosTemplatePicker({
         />
       </div>
       {rules && <p className="text-caption-md-regular text-tertiary">{rules}</p>}
-      {template && template.fields.length > 0 && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {template.fields.map((field) => {
-            const label = field.required ? `${field.label} *` : field.label;
-            const value = values[field.key] ?? "";
-            if (field.type === "choice")
-              return (
-                <SelectField<string>
-                  key={field.field_id}
-                  label={label}
-                  size="md"
-                  placeholder="Choose"
-                  value={value || null}
-                  onValueChange={(choice) => setField(field.key, choice ?? "")}
-                  options={field.options.map((option) => ({ value: option.id, label: option.label }))}
-                />
-              );
-            return (
-              <InputField
-                key={field.field_id}
-                size="md"
-                orientation="vertical"
-                name={`teamos-${field.key}`}
-                label={label}
-                type={inputType(field.type)}
-                value={value}
-                onChange={(event) => setField(field.key, event.target.value)}
-              />
-            );
-          })}
-        </div>
-      )}
+      {template && <TemplateFields template={template} values={values} setField={setField} />}
+    </div>
+  );
+}
+
+/** The picked template's fields, each with its input. */
+function TemplateFields({
+  template,
+  values,
+  setField,
+}: {
+  template: TTeamosTemplate;
+  values: Record<string, string>;
+  setField: (key: string, value: string) => void;
+}) {
+  if (template.fields.length === 0) return null;
+  return (
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      {template.fields.map((field) => {
+        const label = field.required ? `${field.label} *` : field.label;
+        const value = values[field.key] ?? "";
+        if (field.type === "choice")
+          return (
+            <SelectField<string>
+              key={field.field_id}
+              label={label}
+              size="md"
+              placeholder="Choose"
+              value={value || null}
+              onValueChange={(choice) => setField(field.key, choice ?? "")}
+              options={field.options.map((option) => ({ value: option.id, label: option.label }))}
+            />
+          );
+        return (
+          <InputField
+            key={field.field_id}
+            size="md"
+            orientation="vertical"
+            name={`teamos-${field.key}`}
+            label={label}
+            type={inputType(field.type)}
+            value={value}
+            onChange={(event) => setField(field.key, event.target.value)}
+          />
+        );
+      })}
     </div>
   );
 }

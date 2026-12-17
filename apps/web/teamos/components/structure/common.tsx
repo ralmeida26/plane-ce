@@ -104,21 +104,32 @@ type TStructureDialogProps = {
 };
 
 /** A dialog of the Structure page: Plane's dialog, with the reason of a refusal shown above its buttons. */
-export function StructureDialog({
-  open,
+export function StructureDialog({ open, onClose, ...form }: TStructureDialogProps) {
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(isOpen) => {
+        if (!isOpen) onClose();
+      }}
+    >
+      <DialogContent size="md">
+        {/* The popup unmounts once closed, so each opening starts with no refusal shown. */}
+        <StructureDialogForm onClose={onClose} {...form} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function StructureDialogForm({
   title,
   submitLabel,
   danger,
   onClose,
   onSubmit,
   children,
-}: TStructureDialogProps) {
+}: Omit<TStructureDialogProps, "open">) {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (open) setError(null);
-  }, [open]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -135,45 +146,36 @@ export function StructureDialog({
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(isOpen) => {
-        if (!isOpen) onClose();
-      }}
-    >
-      <DialogContent size="md">
-        <form onSubmit={(event) => void submit(event)} className="flex min-h-0 flex-1 flex-col">
-          <DialogMain>
-            <DialogHeader>
-              <DialogHeading>
-                <DialogTitle>{title}</DialogTitle>
-              </DialogHeading>
-            </DialogHeader>
-            <DialogBody tabIndex={0}>
-              <div className="flex flex-col gap-4">
-                {children}
-                {error && (
-                  <p role="alert" className="text-body-sm-regular text-danger-primary">
-                    {error}
-                  </p>
-                )}
-              </div>
-            </DialogBody>
-          </DialogMain>
-          <DialogActions>
-            <Button variant="secondary" size="md" stretch="auto" onClick={onClose} label="Cancel" />
-            <Button
-              variant={danger ? "danger" : "primary"}
-              size="md"
-              stretch="auto"
-              type="submit"
-              loading={saving}
-              label={submitLabel}
-            />
-          </DialogActions>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <form onSubmit={(event) => void submit(event)} className="flex min-h-0 flex-1 flex-col">
+      <DialogMain>
+        <DialogHeader>
+          <DialogHeading>
+            <DialogTitle>{title}</DialogTitle>
+          </DialogHeading>
+        </DialogHeader>
+        <DialogBody tabIndex={0}>
+          <div className="flex flex-col gap-4">
+            {children}
+            {error && (
+              <p role="alert" className="text-body-sm-regular text-danger-primary">
+                {error}
+              </p>
+            )}
+          </div>
+        </DialogBody>
+      </DialogMain>
+      <DialogActions>
+        <Button variant="secondary" size="md" stretch="auto" onClick={onClose} label="Cancel" />
+        <Button
+          variant={danger ? "danger" : "primary"}
+          size="md"
+          stretch="auto"
+          type="submit"
+          loading={saving}
+          label={submitLabel}
+        />
+      </DialogActions>
+    </form>
   );
 }
 

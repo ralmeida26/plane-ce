@@ -171,14 +171,14 @@ function TemplateDialog({
   }
   const set = (change: Partial<TForm>) => setForm((current) => ({ ...current, ...change }));
   const { options, field_types: fieldTypes } = data;
-  const role = options.roles.find((r) => r.id === form.roleId);
   const keys = form.fields.map((row) => options.fields.find((f) => f.id === row.fieldId)?.key).filter(Boolean);
+  const editing = template && template !== "new" ? template : null;
 
   return (
     <StructureDialog
       open={template !== null}
-      title={template && template !== "new" ? `Edit "${template.name}"` : "New template"}
-      submitLabel={template && template !== "new" ? "Save changes" : "Add the template"}
+      title={editing ? `Edit "${editing.name}"` : "New template"}
+      submitLabel={editing ? "Save changes" : "Add the template"}
       onClose={onClose}
       onSubmit={() => save(inputOf(form))}
     >
@@ -224,11 +224,7 @@ function TemplateDialog({
         name="title"
         label="Title"
         placeholder="Survey at {workshop_name}"
-        description={
-          keys.length
-            ? `Name a field in braces to put its value in the title: ${keys.map((key) => `{${key}}`).join(", ")}. A new field's name works too, such as {Workshop name}.`
-            : "Name a field in braces, such as {Workshop name}, to put its value in the title."
-        }
+        description={titleHint(keys)}
         value={form.title}
         onChange={(event) => set({ title: event.target.value })}
       />
@@ -261,20 +257,77 @@ function TemplateDialog({
           ...PRIORITIES.map(([value, label]) => ({ value, label })),
         ]}
       />
-      {options.labels.length > 0 && (
-        <fieldset className="flex flex-col gap-2">
-          <legend className="text-body-sm-medium text-primary">Labels</legend>
-          {options.labels.map((label) => (
-            <CheckboxField
-              key={label.id}
-              size="md"
-              label={label.name}
-              checked={form.labelIds.includes(label.id)}
-              onCheckedChange={(checked) => set({ labelIds: toggle(form.labelIds, label.id, checked) })}
-            />
-          ))}
-        </fieldset>
-      )}
+      <LabelsFieldset labels={options.labels} labelIds={form.labelIds} set={set} />
+      <AssigneeFields options={options} form={form} set={set} />
+      <CheckboxField
+        size="md"
+        label="An assignee is required"
+        checked={form.assigneeRequired}
+        onCheckedChange={(checked) => set({ assigneeRequired: checked })}
+      />
+    </StructureDialog>
+  );
+}
+
+/** The title field's hint: the fields that can be named in it. */
+function titleHint(keys: (string | undefined)[]) {
+  return keys.length
+    ? `Name a field in braces to put its value in the title: ${keys.map((key) => `{${key}}`).join(", ")}. A new field's name works too, such as {Workshop name}.`
+    : "Name a field in braces, such as {Workshop name}, to put its value in the title.";
+}
+
+type TOptions = TTeamosTemplates["options"];
+
+/** The labels the template gives, if the project has any. */
+function LabelsFieldset({
+  labels,
+  labelIds,
+  set,
+}: {
+  labels: TOptions["labels"];
+  labelIds: string[];
+  set: (change: Partial<TForm>) => void;
+}) {
+  if (!labels.length) return null;
+  const chosen = new Set(labelIds);
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="text-body-sm-medium text-primary">Labels</legend>
+      {labels.map((label) => (
+        <CheckboxField
+          key={label.id}
+          size="md"
+          label={label.name}
+          checked={chosen.has(label.id)}
+          onCheckedChange={(checked) => set({ labelIds: toggle(labelIds, label.id, checked) })}
+        />
+      ))}
+    </fieldset>
+  );
+}
+
+/** The role field's hint: who holds the chosen role today. */
+function roleHint(role: TOptions["roles"][number] | undefined) {
+  if (!role) return undefined;
+  return role.holders.length
+    ? `The create form assigns ${role.holders.map((h) => h.name).join(", ")}, who holds the role today. When the role changes hands on the org chart, the new holder is assigned.`
+    : "Nobody holds this role today.";
+}
+
+/** Who the template assigns: nobody, these people, or whoever holds a role. */
+function AssigneeFields({
+  options,
+  form,
+  set,
+}: {
+  options: TOptions;
+  form: TForm;
+  set: (change: Partial<TForm>) => void;
+}) {
+  const role = options.roles.find((r) => r.id === form.roleId);
+  const chosen = new Set(form.assigneeIds);
+  return (
+    <>
       <SelectField<string>
         label="Assignee"
         size="md"
@@ -295,7 +348,7 @@ function TemplateDialog({
                 key={person.id}
                 size="md"
                 label={person.name}
-                checked={form.assigneeIds.includes(person.id)}
+                checked={chosen.has(person.id)}
                 onCheckedChange={(checked) => set({ assigneeIds: toggle(form.assigneeIds, person.id, checked) })}
               />
             ))}
@@ -308,13 +361,7 @@ function TemplateDialog({
           label="Role"
           size="md"
           placeholder="Choose a role"
-          hint={
-            role
-              ? role.holders.length
-                ? `The create form assigns ${role.holders.map((h) => h.name).join(", ")}, who holds the role today. When the role changes hands on the org chart, the new holder is assigned.`
-                : "Nobody holds this role today."
-              : undefined
-          }
+          hint={roleHint(role)}
           value={form.roleId === NONE ? null : form.roleId}
           onValueChange={(value) => set({ roleId: value ?? NONE })}
           options={options.roles.map((r) => ({
@@ -323,13 +370,7 @@ function TemplateDialog({
           }))}
         />
       )}
-      <CheckboxField
-        size="md"
-        label="An assignee is required"
-        checked={form.assigneeRequired}
-        onCheckedChange={(checked) => set({ assigneeRequired: checked })}
-      />
-    </StructureDialog>
+    </>
   );
 }
 
@@ -339,9 +380,11 @@ function summary(data: TTeamosTemplates, template: TTeamosTemplate): string {
   const state = data.options.states.find((s) => s.id === template.state_id);
   if (state) parts.push(`State ${state.name}`);
   if (template.priority) parts.push(`Priority ${PRIORITIES.find(([key]) => key === template.priority)?.[1]}`);
-  const labels = data.options.labels.filter((label) => template.label_ids.includes(label.id));
+  const labelIds = new Set(template.label_ids);
+  const labels = data.options.labels.filter((label) => labelIds.has(label.id));
   if (labels.length) parts.push(`Labels ${labels.map((label) => label.name).join(", ")}`);
-  const people = data.options.people.filter((person) => template.assignee_ids.includes(person.id));
+  const assigneeIds = new Set(template.assignee_ids);
+  const people = data.options.people.filter((person) => assigneeIds.has(person.id));
   if (people.length) parts.push(`Assignees ${people.map((person) => person.name).join(", ")}`);
   if (template.assignee_roles.length) parts.push(`Assignee: the ${template.assignee_roles[0].name}`);
   if (template.assignee_required) parts.push("Assignee required");

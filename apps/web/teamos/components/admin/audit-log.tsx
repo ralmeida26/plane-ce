@@ -41,6 +41,151 @@ function Summary({ workspaceSlug, entry }: { workspaceSlug: string; entry: TTeam
   );
 }
 
+type TAuditFiltersProps = {
+  area: string;
+  words: string;
+  from: string;
+  to: string;
+  filtered: boolean;
+  setArea: (value: string) => void;
+  setWords: (value: string) => void;
+  setFrom: (value: string) => void;
+  setTo: (value: string) => void;
+  setAsked: (value: string) => void;
+};
+
+/** The log's filters: area, words (applied on Search), and from and to dates. */
+function AuditFilters(props: TAuditFiltersProps) {
+  const { area, words, from, to, filtered, setArea, setWords, setFrom, setTo, setAsked } = props;
+  return (
+    <form
+      aria-label="Filters"
+      className="flex flex-wrap items-end gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        setAsked(words.trim());
+      }}
+    >
+      <div className="w-48">
+        <SelectField<string>
+          label="Area"
+          width="fit"
+          size="md"
+          value={area}
+          onValueChange={(value) => setArea(value ?? ALL)}
+          options={[
+            { value: ALL, label: "All areas" },
+            ...Object.entries(AREAS).map(([value, label]) => ({ value, label })),
+          ]}
+        />
+      </div>
+      <div className="min-w-64 flex-1">
+        <InputField
+          size="md"
+          orientation="vertical"
+          name="q"
+          label="Find"
+          placeholder="Words, a person, or a task's key"
+          value={words}
+          onChange={(event) => setWords(event.target.value)}
+        />
+      </div>
+      <div className="w-40">
+        <InputField
+          size="md"
+          orientation="vertical"
+          name="from"
+          type="date"
+          label="From"
+          value={from}
+          onChange={(event) => setFrom(event.target.value)}
+        />
+      </div>
+      <div className="w-40">
+        <InputField
+          size="md"
+          orientation="vertical"
+          name="to"
+          type="date"
+          label="To"
+          value={to}
+          onChange={(event) => setTo(event.target.value)}
+        />
+      </div>
+      <Button type="submit" variant="secondary" size="md" stretch="auto" label="Search" />
+      {filtered && (
+        <Button
+          variant="ghost"
+          size="md"
+          stretch="auto"
+          label="Clear the filters"
+          onClick={() => {
+            setArea(ALL);
+            setWords("");
+            setAsked("");
+            setFrom("");
+            setTo("");
+          }}
+        />
+      )}
+    </form>
+  );
+}
+
+type TAuditEntriesProps = {
+  workspaceSlug: string;
+  entries: TTeamosAuditEntry[];
+  filtered: boolean;
+  moreError: string | null;
+  next: string | null;
+  reading: boolean;
+  onOlder: () => void;
+};
+
+/** The changes read so far, and a button for older ones. */
+function AuditEntries({ workspaceSlug, entries, filtered, moreError, next, reading, onOlder }: TAuditEntriesProps) {
+  return (
+    <>
+      <StructureTable
+        head={["When", "Who", "Area", "Change"]}
+        empty={filtered ? "No change matches the filters." : "No changes yet."}
+      >
+        {entries.map((entry) => (
+          <tr key={`${entry.source}-${entry.id}`}>
+            <td className={`${cell} whitespace-nowrap`}>
+              {renderFormattedDate(entry.at)} {renderFormattedTime(entry.at)}
+            </td>
+            <td className={cell}>{entry.actor.name}</td>
+            <td className={`${cell} whitespace-nowrap`}>
+              <Badge variant="neutral" size="sm" label={AREAS[entry.area] ?? entry.area} />
+            </td>
+            <td className={cell}>
+              <Summary workspaceSlug={workspaceSlug} entry={entry} />
+            </td>
+          </tr>
+        ))}
+      </StructureTable>
+      {moreError && (
+        <p role="alert" className="text-body-sm-regular text-danger-primary">
+          The older changes could not be read: {moreError}
+        </p>
+      )}
+      {next && (
+        <div>
+          <Button
+            variant="secondary"
+            size="sm"
+            stretch="auto"
+            label={`Show ${PAGE} older changes`}
+            loading={reading}
+            onClick={onOlder}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
 /**
  * Admin › Audit log: who changed what, newest first (audit.trail): TeamOS's own changes, and Plane's history of
  * the Tasks project's work items. Filters by area, words, and from and to dates; a page of 100, then older ones.
@@ -92,77 +237,18 @@ export function AdminAuditLog({ workspaceSlug }: { workspaceSlug: string }) {
           the Tasks project&apos;s work items. &quot;System&quot; is TeamOS itself, when a scheduled rule acted.
         </p>
       </div>
-      <form
-        aria-label="Filters"
-        className="flex flex-wrap items-end gap-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          setAsked(words.trim());
-        }}
-      >
-        <div className="w-48">
-          <SelectField<string>
-            label="Area"
-            width="fit"
-            size="md"
-            value={area}
-            onValueChange={(value) => setArea(value ?? ALL)}
-            options={[
-              { value: ALL, label: "All areas" },
-              ...Object.entries(AREAS).map(([value, label]) => ({ value, label })),
-            ]}
-          />
-        </div>
-        <div className="min-w-64 flex-1">
-          <InputField
-            size="md"
-            orientation="vertical"
-            name="q"
-            label="Find"
-            placeholder="Words, a person, or a task's key"
-            value={words}
-            onChange={(event) => setWords(event.target.value)}
-          />
-        </div>
-        <div className="w-40">
-          <InputField
-            size="md"
-            orientation="vertical"
-            name="from"
-            type="date"
-            label="From"
-            value={from}
-            onChange={(event) => setFrom(event.target.value)}
-          />
-        </div>
-        <div className="w-40">
-          <InputField
-            size="md"
-            orientation="vertical"
-            name="to"
-            type="date"
-            label="To"
-            value={to}
-            onChange={(event) => setTo(event.target.value)}
-          />
-        </div>
-        <Button type="submit" variant="secondary" size="md" stretch="auto" label="Search" />
-        {filtered && (
-          <Button
-            variant="ghost"
-            size="md"
-            stretch="auto"
-            label="Clear the filters"
-            onClick={() => {
-              setArea(ALL);
-              setWords("");
-              setAsked("");
-              setFrom("");
-              setTo("");
-            }}
-          />
-        )}
-      </form>
+      <AuditFilters
+        area={area}
+        words={words}
+        from={from}
+        to={to}
+        filtered={Boolean(filtered)}
+        setArea={setArea}
+        setWords={setWords}
+        setFrom={setFrom}
+        setTo={setTo}
+        setAsked={setAsked}
+      />
       {first.error && (
         <p role="alert" className="text-body-sm-regular text-danger-primary">
           The audit log could not be read: {toTeamosError(first.error).message}
@@ -170,44 +256,15 @@ export function AdminAuditLog({ workspaceSlug }: { workspaceSlug: string }) {
       )}
       {!first.data && !first.error && <p className="text-body-sm-regular text-tertiary">Reading the audit log…</p>}
       {first.data && (
-        <>
-          <StructureTable
-            head={["When", "Who", "Area", "Change"]}
-            empty={filtered ? "No change matches the filters." : "No changes yet."}
-          >
-            {entries.map((entry) => (
-              <tr key={`${entry.source}-${entry.id}`}>
-                <td className={`${cell} whitespace-nowrap`}>
-                  {renderFormattedDate(entry.at)} {renderFormattedTime(entry.at)}
-                </td>
-                <td className={cell}>{entry.actor.name}</td>
-                <td className={`${cell} whitespace-nowrap`}>
-                  <Badge variant="neutral" size="sm" label={AREAS[entry.area] ?? entry.area} />
-                </td>
-                <td className={cell}>
-                  <Summary workspaceSlug={workspaceSlug} entry={entry} />
-                </td>
-              </tr>
-            ))}
-          </StructureTable>
-          {moreError && (
-            <p role="alert" className="text-body-sm-regular text-danger-primary">
-              The older changes could not be read: {moreError}
-            </p>
-          )}
-          {next && (
-            <div>
-              <Button
-                variant="secondary"
-                size="sm"
-                stretch="auto"
-                label={`Show ${PAGE} older changes`}
-                loading={reading}
-                onClick={() => void readOlder()}
-              />
-            </div>
-          )}
-        </>
+        <AuditEntries
+          workspaceSlug={workspaceSlug}
+          entries={entries}
+          filtered={Boolean(filtered)}
+          moreError={moreError}
+          next={next}
+          reading={reading}
+          onOlder={() => void readOlder()}
+        />
       )}
     </section>
   );

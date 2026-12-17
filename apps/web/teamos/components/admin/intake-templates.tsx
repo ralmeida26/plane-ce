@@ -65,6 +65,7 @@ function IntakeDialog({
   }
   const current = template && template !== "new" ? template : null;
   const set = (change: Partial<TForm>) => setForm((now) => ({ ...now, ...change }));
+  const firstTypes = new Set(form.firstTypeIds);
   const keys = form.fields
     .map((row) => data.options.fields.find((f) => f.id === row.fieldId)?.key ?? keyOf(row.label))
     .filter(Boolean);
@@ -128,8 +129,8 @@ function IntakeDialog({
             size="md"
             label={type.name}
             description={type.has_department ? undefined : "No default department: give it one to start an intake."}
-            disabled={!type.has_department && !form.firstTypeIds.includes(type.id)}
-            checked={form.firstTypeIds.includes(type.id)}
+            disabled={!type.has_department && !firstTypes.has(type.id)}
+            checked={firstTypes.has(type.id)}
             onCheckedChange={(checked) =>
               set({
                 firstTypeIds: checked
