@@ -90,7 +90,7 @@ def check_email(workspace, rolemap, email, person_id=None, members=None, invitin
     """Invite first: a person's email is that of a member of the workspace or of an invitation, and no
     other person who has not left has it. Returns (the email as given, trimmed; the member with it, or None).
     inviting: the address is invited in the same save (invitations.check_new), so it need not be yet."""
-    email = (email or "").strip()
+    email = str(email or "").strip()
     if not email:
         raise invalid(
             "email", "Type the person's email: that of a member of the workspace, or of someone invited to it."

@@ -322,6 +322,33 @@ class TestChanging:
         assert Person.objects.get(full_name="Hugo").role_id == company["handler_role"].id
         assert not Audit.objects.exists()
 
+    def test_a_manager_for_someone_whose_role_was_retired_says_why(self, company):
+        Role.objects.filter(id=company["handler_role"].id).update(retired_at=timezone.now())
+        lena = Person.objects.get(full_name="Lena")
+        answer = self.change(company, "Hugo", reports_to_person_id=str(lena.id))
+        assert answer.status_code in (400, 409), answer.content
+        assert answer.json()["error"] == (
+            "Their role has been retired: give them a role first, then choose their manager."
+        )
+
+    @pytest.mark.parametrize("email", [123, ["hugo@example.com"]])
+    def test_an_email_that_is_not_text_is_refused(self, company, email):
+        answer = self.change(company, "Hugo", email=email)
+        assert answer.status_code == 400, answer.content
+        assert Person.objects.get(full_name="Hugo").email == "handler@example.com"
+        invited = client_for(company["admin"]).post(
+            "/api/teamos/workspaces/harbour/people/invite/",
+            {"people": [{"email": email, "invite_role": 15, "full_name": "Nia"}]},
+            format="json",
+        )
+        assert invited.status_code == 400, invited.content
+        placed = client_for(company["hr"]).post(
+            "/api/teamos/workspaces/harbour/people/invite/",
+            {"people": [{"email": email, "full_name": "Nia", "role_id": str(company["handler_role"].id)}]},
+            format="json",
+        )
+        assert placed.status_code in (400, 403) and placed.json()["error"], placed.content  # a reason, not a 500
+
 
 # ---- planned moves, end dates and history ------------------------------------------------------
 def today_of(company):

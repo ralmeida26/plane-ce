@@ -649,7 +649,7 @@ class PeopleInvite(PeopleList):
                             instance_admin=super_user,
                         )
             except TeamosError as exc:
-                who = (row.get("email") or "").strip() or f"person {number}"
+                who = str(row.get("email") or "").strip() or f"person {number}"
                 raise TeamosError(
                     f"{who}: {exc.detail}", code=exc.get_codes(), status=exc.status_code, row=number
                 ) from None
@@ -689,7 +689,7 @@ class PersonDetail(PeopleEndpoint):
             fields["start_date"] = start
         members = members_of(workspace)
         if "email" in body:
-            given = (body.get("email") or "").strip()
+            given = str(body.get("email") or "").strip()
             if lower(given) != lower(person["email"]):
                 given, _ = check_email(workspace, rolemap, given, person["id"], members)
                 # A new address is a new question: the login that joins with it is linked again.

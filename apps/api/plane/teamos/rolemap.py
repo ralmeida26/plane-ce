@@ -549,7 +549,9 @@ class RoleMap:
             raise RuleError("Their manager must be someone in the org chart today.")
         if manager_id == person_id:
             raise RuleError("A person cannot be their own manager.")
-        role = self.roles[role_id]
+        role = self.roles.get(role_id)
+        if role is None:
+            raise RuleError("Their role has been retired: give them a role first, then choose their manager.")
         if self.rank(manager["role_id"]) >= self.rank(role_id):
             raise RuleError(
                 f'{manager["full_name"]} is on "{self.level_name(self.roles[manager["role_id"]]["level_id"])}", '

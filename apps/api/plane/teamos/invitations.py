@@ -446,7 +446,7 @@ def check_new(workspace, user, email, access):
         raise TeamosError(message, code="invalid", status=400, fields={"invite_role": message})
     if access >= ROLE.ADMIN.value and not is_instance_admin(user.id):
         raise TeamosError(INVITE_ADMIN, code="not_allowed", status=403, fields={"invite_role": INVITE_ADMIN})
-    email = (email or "").strip().lower()
+    email = str(email or "").strip().lower()
     try:
         validate_email(email)
     except ValidationError:
