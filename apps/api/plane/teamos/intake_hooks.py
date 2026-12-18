@@ -246,11 +246,20 @@ def as_html(text):
     return "".join(f"<p>{html.escape(block).replace(chr(10), '<br>')}</p>" for block in blocks)
 
 
+def a_moment(text):
+    """A date and time, or None for text that is not one, an impossible one (February 30th) included, on which
+    Django's parse_datetime raises."""
+    try:
+        return parse_datetime(text)
+    except ValueError:
+        return None
+
+
 def a_day(what, text, workspace):
     """The day of a date, or of a date and time in the workspace's time zone (a clock-in at 23:30 UTC is the next
     day in Dubai)."""
     if len(text) > 10:
-        moment = parse_datetime(text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text.replace(" ", "T", 1))
+        moment = a_moment(text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text.replace(" ", "T", 1))
         if moment is not None:
             if moment.tzinfo is not None:
                 moment = moment.astimezone(zone_of(workspace))
@@ -1189,7 +1198,7 @@ def list_deliveries(access, project_id, hook_id, query):
         rows = rows.filter(result=result)
     before = (query.get("before") or "").strip()
     if before:
-        moment = parse_datetime(before)
+        moment = a_moment(before)
         if moment is None:
             raise invalid("before", f'Before: "{before}" is not a time; send a delivery\'s "at" as it came.')
         rows = rows.filter(created_at__lt=moment)

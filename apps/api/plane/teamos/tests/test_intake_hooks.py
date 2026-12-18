@@ -267,6 +267,10 @@ class TestDeliveries:
             (again(ALERT, severity="P1"), 'Priority: "p1" is not one of Plane\'s: urgent, high, medium, low, none.'),
             (again(ALERT, due="soon"), 'Due date: "soon" is not a date; send it as YYYY-MM-DD, or a date and time.'),
             (
+                again(ALERT, due="2026-02-30T10:00:00Z"),
+                'Due date: "2026-02-30T10:00:00Z" is not a date; send it as YYYY-MM-DD, or a date and time.',
+            ),
+            (
                 again(ALERT, owner="nobody@example.com"),
                 "Assignees: nobody who can be assigned in the Claims project has the address nobody@example.com.",
             ),
@@ -406,6 +410,11 @@ class TestDeliveryLog:
         )
         assert log(claims, hook, before="yesterday").json()["error"] == (
             'Before: "yesterday" is not a time; send a delivery\'s "at" as it came.'
+        )
+        impossible = log(claims, hook, before="2026-02-30T10:00:00Z")
+        assert impossible.status_code == 400
+        assert impossible.json()["error"] == (
+            'Before: "2026-02-30T10:00:00Z" is not a time; send a delivery\'s "at" as it came.'
         )
 
     def test_only_admins_read_it_and_it_goes_with_the_hook(self, claims):
