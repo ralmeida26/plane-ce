@@ -234,7 +234,13 @@ function WidgetTile({
       {layout ? (
         <PlaceControls widget={w} index={index} layout={layout} setLayout={setLayout} choices={choices} />
       ) : (
-        <WidgetBody workspaceSlug={workspaceSlug} dashboardId={dashboardId} widget={w} choices={choices} />
+        <WidgetBody
+          workspaceSlug={workspaceSlug}
+          dashboardId={dashboardId}
+          widget={w}
+          choices={choices}
+          project={choices.dashboard.project}
+        />
       )}
     </li>
   );

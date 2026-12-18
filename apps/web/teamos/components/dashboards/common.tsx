@@ -92,14 +92,17 @@ export function WidgetBody({
   dashboardId,
   widget,
   choices,
+  project,
 }: {
   workspaceSlug: string;
   dashboardId: string;
   widget: TTeamosWidget;
   choices: TTeamosDashboardChoices;
+  /** The dashboard's project, which every widget counts: a new one is counted again, though no widget changed. */
+  project: TTeamosDashboardProject | null;
 }) {
   const { data, error } = useSWR(
-    `TEAMOS_WIDGET_${widget.id}_${widget.updated_at}`,
+    `TEAMOS_WIDGET_${widget.id}_${widget.updated_at}_${projectValue(project)}`,
     () => dashboardsService.widgetData(workspaceSlug, dashboardId, widget.id),
     { revalidateOnFocus: true }
   );
