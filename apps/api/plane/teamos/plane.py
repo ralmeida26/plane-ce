@@ -88,6 +88,15 @@ __all__ = [
 ]
 
 
+def after_commit(task, **kwargs):
+    """Queue one of Plane's Celery tasks once the caller's transaction commits (at once outside one), as Plane's
+    views do outside a transaction: a worker that ran first would read rows not committed yet, and drop the history
+    or the notification. The arguments are taken now, so a task describes the work item as it was."""
+    from django.db import transaction
+
+    transaction.on_commit(lambda: task.delay(**kwargs))
+
+
 def create_work_item(actor, project, data, origin=None):
     """A work item made as Plane's own create request makes it (IssueViewSet.create in
     app/views/issue/base.py): its serializer, then the activity, webhook and description-version tasks it
@@ -116,7 +125,8 @@ def create_work_item(actor, project, data, origin=None):
         serializer.save()
     issue = serializer.instance
     requested = json.dumps(data, cls=DjangoJSONEncoder)
-    issue_activity.delay(
+    after_commit(
+        issue_activity,
         type="issue.activity.created",
         requested_data=requested,
         actor_id=str(actor.id),
@@ -127,7 +137,8 @@ def create_work_item(actor, project, data, origin=None):
         notification=True,
         origin=origin,
     )
-    model_activity.delay(
+    after_commit(
+        model_activity,
         model_name="issue",
         model_id=str(issue.id),
         requested_data=data,
@@ -136,8 +147,12 @@ def create_work_item(actor, project, data, origin=None):
         slug=project.workspace.slug,
         origin=origin,
     )
-    issue_description_version_task.delay(
-        updated_issue=requested, issue_id=str(issue.id), user_id=actor.id, is_creating=True
+    after_commit(
+        issue_description_version_task,
+        updated_issue=requested,
+        issue_id=str(issue.id),
+        user_id=actor.id,
+        is_creating=True,
     )
     return issue
 
@@ -220,7 +235,8 @@ def update_work_item(actor, issue, data, origin=None):
     with impersonate(actor):
         serializer.save()
     accepted = writable_data(serializer, data)
-    issue_activity.delay(
+    after_commit(
+        issue_activity,
         type="issue.activity.updated",
         requested_data=json.dumps(accepted, cls=DjangoJSONEncoder),
         actor_id=str(actor.id),
@@ -231,7 +247,8 @@ def update_work_item(actor, issue, data, origin=None):
         notification=True,
         origin=origin,
     )
-    model_activity.delay(
+    after_commit(
+        model_activity,
         model_name="issue",
         model_id=str(issue.pk),
         requested_data=accepted,
@@ -261,7 +278,8 @@ def add_comment(actor, issue, comment_html, origin=None):
     serializer.is_valid(raise_exception=True)
     with impersonate(actor):
         serializer.save(project_id=issue.project_id, issue_id=issue.pk, actor=actor)
-    issue_activity.delay(
+    after_commit(
+        issue_activity,
         type="comment.activity.created",
         requested_data=json.dumps(serializer.data, cls=DjangoJSONEncoder),
         actor_id=str(actor.id),
@@ -272,7 +290,8 @@ def add_comment(actor, issue, comment_html, origin=None):
         notification=True,
         origin=origin,
     )
-    model_activity.delay(
+    after_commit(
+        model_activity,
         model_name="issue_comment",
         model_id=str(serializer.data["id"]),
         requested_data=data,
@@ -298,7 +317,8 @@ def archive_work_item(actor, issue, origin=None, automation=False):
     from plane.bgtasks.issue_activities_task import issue_activity
 
     today = timezone.now().date()
-    issue_activity.delay(
+    after_commit(
+        issue_activity,
         type="issue.activity.updated",
         requested_data=json.dumps({"archived_at": str(today), "automation": automation}),
         actor_id=str(actor.id),
