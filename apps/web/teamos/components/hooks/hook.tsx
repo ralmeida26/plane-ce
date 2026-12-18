@@ -31,7 +31,13 @@ import { renderFormattedDate } from "@plane/utils";
 import { PageError } from "@/teamos/components/page-error";
 import { StructureTable, cell, plural } from "@/teamos/components/structure/common";
 import { toTeamosError } from "@/teamos/services/api.service";
-import type { TTeamosDelivery, TTeamosDeliveryDetail, TTeamosDeliveryResult, TTeamosHooks } from "@/teamos/types";
+import type {
+  TTeamosDeliveries,
+  TTeamosDelivery,
+  TTeamosDeliveryDetail,
+  TTeamosDeliveryResult,
+  TTeamosHooks,
+} from "@/teamos/types";
 import {
   RESULT_BADGES,
   RESULT_LABELS,
@@ -185,32 +191,36 @@ export function DeliveryLog({
   hookId: string;
 }) {
   const [result, setResult] = useState<TTeamosDeliveryResult | typeof ALL>(ALL);
-  const [older, setOlder] = useState<TTeamosDelivery[]>([]);
-  const [more, setMore] = useState<boolean | null>(null);
+  // The older pages hang on the first page they continue: when that page is fetched again (newer deliveries came in,
+  // "Reload", another filter), they no longer follow on from it and are dropped, and a page that arrives late for a
+  // first page that has gone is not shown.
+  const [older, setOlder] = useState<{ after: TTeamosDeliveries; deliveries: TTeamosDelivery[]; more: boolean } | null>(
+    null
+  );
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState<TTeamosDelivery | null>(null);
   const filter = result === ALL ? undefined : result;
   const { data, error, mutate } = useSWR(`TEAMOS_HOOK_DELIVERIES_${hookId}_${result}`, () =>
     hooksService.deliveries(workspaceSlug, projectId, hookId, { result: filter, limit: PAGE })
   );
-  const shown = [...(data?.deliveries ?? []), ...older];
-  const hasMore = more ?? data?.more ?? false;
+  const continued = data && older?.after === data ? older : null;
+  const shown = [...(data?.deliveries ?? []), ...(continued?.deliveries ?? [])];
+  const hasMore = continued ? continued.more : (data?.more ?? false);
 
   const choose = (value: TTeamosDeliveryResult | typeof ALL) => {
     setResult(value);
-    setOlder([]);
-    setMore(null);
+    setOlder(null);
   };
 
   const reload = async () => {
-    setOlder([]);
-    setMore(null);
+    setOlder(null);
     await mutate();
   };
 
   const loadMore = async () => {
     const last = shown[shown.length - 1];
-    if (!last) return;
+    if (!data || !last) return;
+    const after = data;
     setLoading(true);
     try {
       const page = await hooksService.deliveries(workspaceSlug, projectId, hookId, {
@@ -218,8 +228,11 @@ export function DeliveryLog({
         before: last.at,
         limit: PAGE,
       });
-      setOlder((current) => [...current, ...page.deliveries]);
-      setMore(page.more);
+      setOlder((current) => ({
+        after,
+        deliveries: [...(current?.after === after ? current.deliveries : []), ...page.deliveries],
+        more: page.more,
+      }));
     } catch (failure) {
       setToast({ type: "error", title: "Not loaded", message: toTeamosError(failure).message });
     } finally {
