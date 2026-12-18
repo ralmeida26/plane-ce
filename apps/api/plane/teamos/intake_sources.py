@@ -226,7 +226,8 @@ def signature_ok(hook, raw, headers):
         return False
     digest = hmac.new(key.encode("utf-8"), raw, hashlib.sha256).digest()
     wanted = base64.b64encode(digest).decode() if scheme.get("encoding") == "base64" else digest.hex()
-    return hmac.compare_digest(given[len(prefix) :].strip(), wanted)
+    # As bytes: compare_digest refuses a str with characters beyond ASCII, which a header can carry.
+    return hmac.compare_digest(given[len(prefix) :].strip().encode("utf-8"), wanted.encode("ascii"))
 
 
 def notion_verification(hook, payload):
