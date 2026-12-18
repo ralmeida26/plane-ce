@@ -543,7 +543,8 @@ function PersonPanel({
   onMove: (to: TTeamosChartCard | null) => void;
   onClose: () => void;
 }) {
-  const current = person.manager_id ?? FOLLOW;
+  // Someone who follows the role map starts on "Whoever the role map says", so it is not offered as a move.
+  const current = person.manager_chosen && person.manager_id ? person.manager_id : FOLLOW;
   const [choice, setChoice] = useState(current);
   useEffect(() => setChoice(current), [person.id, current]);
   const facts: [string, string][] = [

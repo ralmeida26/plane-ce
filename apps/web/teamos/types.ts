@@ -296,6 +296,8 @@ export type TTeamosChartCard = TTeamosPersonCard & {
   level: { id: string; name: string; rank: number | null };
   /** Who they report to today; null at the top of the chart. */
   manager_id: string | null;
+  /** Their manager was chosen by hand; otherwise they follow the role map. */
+  manager_chosen: boolean;
 };
 
 /** A department on My chart: its path from the top, and who leads it today. */

@@ -653,6 +653,18 @@ class TestChosenManager:
         assert refused.status_code == 409
         assert "a manager is on a higher level" in refused.json()["error"]
 
+    def test_my_chart_says_whose_manager_was_chosen_by_hand(self, company, omar):
+        """The chart marks a manager chosen by hand, so My chart offers "Whoever the role map says" as a move only
+        to someone who does not follow the role map already."""
+
+        def chosen():
+            data = client_for(company["hr"]).get(TestChart.URL).json()
+            return {p["full_name"]: p["manager_chosen"] for p in data["people"] if p["full_name"] in ("Hugo", "Lena")}
+
+        assert chosen() == {"Hugo": False, "Lena": False}
+        assert self.choose(company, "Hugo", str(omar.id)).status_code == 200
+        assert chosen() == {"Hugo": True, "Lena": False}
+
     def test_my_chart_moves_someone_into_another_department(self, company):
         """Dropped under someone in another department, a person takes a role there (a department comes with a
         role): My chart sends the role and, when the role map would not put them under that person, the manager."""

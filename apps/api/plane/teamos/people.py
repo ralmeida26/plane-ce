@@ -236,6 +236,8 @@ class People:
                     **self.view(person, full=False),
                     "level": {"id": level_id, "name": rm.level_name(level_id), "rank": rank.get(level_id)},
                     "manager_id": managers.get(person["id"]),
+                    # Chosen by hand, not by the role map: "Whoever the role map says" is a move for them.
+                    "manager_chosen": rm.chosen_manager(person) is not None,
                 }
             )
         return {
