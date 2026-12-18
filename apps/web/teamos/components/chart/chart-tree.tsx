@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { sortBy } from "lodash-es";
+import { observer } from "mobx-react";
 import Link from "next/link";
 import { Button } from "@makeplane/propel/components/button";
 import { SelectField } from "@makeplane/propel/components/select-field";
@@ -69,19 +70,12 @@ type TChartTreeProps = {
  * branches open `up` levels down to the centred person and `down` more below them; the deeper ones start folded,
  * and each folds and unfolds. Where a department starts, the person's box names it. The instance admin moves a
  * person under another manager by dragging their box there, or from the side panel; a confirmation, read from the
- * server first (`?review=1`), says who their manager will be before it is saved.
+ * server first (`?review=1`), says who their manager will be before it is saved. An observer: it reads the people
+ * store's roles, which arrive after it is drawn.
  */
-export function ChartTree({
-  workspaceSlug,
-  model,
-  focus,
-  up,
-  down,
-  meId,
-  canEdit,
-  onCentre,
-  toolbar,
-}: TChartTreeProps) {
+export const ChartTree = observer(ChartTreeView);
+
+function ChartTreeView({ workspaceSlug, model, focus, up, down, meId, canEdit, onCentre, toolbar }: TChartTreeProps) {
   const { save, fetchChart, fetchPeople, getPeople } = useTeamosPeople();
   // The roles a move into another department may give, which the people listing has for an editor.
   const roles = getPeople(workspaceSlug)?.roles;
