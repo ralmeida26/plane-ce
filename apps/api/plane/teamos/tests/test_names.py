@@ -47,6 +47,22 @@ class TestProfileSettings:
         handler.refresh_from_db()
         assert handler.display_name == "hugo"
 
+    def test_a_form_body_cannot_change_it_either(self, company):
+        handler = company["handler"]
+        answer = session(handler).patch(
+            ME, "first_name=Hugh&last_name=Hale", content_type="application/x-www-form-urlencoded"
+        )
+        assert answer.status_code == 403, answer.content
+        assert answer.json()["fields"] == ["first_name", "last_name"]
+        assert User.objects.get(id=handler.id).first_name == "Handler"
+
+    def test_a_multipart_body_is_refused(self, company):
+        handler = company["handler"]
+        answer = session(handler).patch(ME, {"first_name": "Hugh"}, format="multipart")
+        assert answer.status_code == 403, answer.content
+        assert answer.json()["error_code"] == NAME_LOCKED
+        assert User.objects.get(id=handler.id).first_name == "Handler"
+
     def test_the_instance_admin_changes_their_own(self, company):
         hr = company["hr"]
         assert session(hr).patch(ME, {"first_name": "Harper"}, format="json").status_code == 200

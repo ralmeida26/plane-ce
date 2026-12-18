@@ -14,7 +14,7 @@
 import json
 
 from django.db import transaction
-from django.http import JsonResponse
+from django.http import JsonResponse, QueryDict
 
 from .members import is_instance_admin
 from .plane import User, invalidate_cache_directly
@@ -23,6 +23,10 @@ NAME_LOCKED = "NAME_LOCKED"
 LOCKED = (
     "Your first and last name come from the company's org chart, so they are not changed here. Whoever keeps the "
     "chart changes them on your page under People."
+)
+NOT_JSON = (
+    "Your profile could not be saved: send it as JSON, so it can be checked that your first and last name, which "
+    "come from the company's org chart, are not changed."
 )
 FIELDS = ("first_name", "last_name")
 # Plane's own tests change names in profile settings: plane_tests.py turns this off for them only.
@@ -39,6 +43,21 @@ def split(full_name):
     return words[0], (words[1] if len(words) > 1 else "")
 
 
+def fields_of(request):
+    """The body Plane's view will read: JSON, or a form (Plane's views parse both); {} for an unreadable JSON body,
+    which Plane's own view answers; None for any other body (multipart, for one), whose fields are not read here."""
+    if not request.body:
+        return {}
+    if request.content_type == "application/x-www-form-urlencoded":
+        return QueryDict(request.body, encoding=request.encoding).dict()
+    if request.content_type != "application/json":
+        return None
+    try:
+        return json.loads(request.body)
+    except ValueError:
+        return {}
+
+
 def refusal(request):
     """None, or 403 with the reason for a change of one's own first or last name in Plane's profile settings
     (PATCH /api/users/me/) by anyone but the instance admin, once the account has a name."""
@@ -47,10 +66,9 @@ def refusal(request):
         return None
     if not FROM_THE_CHART or not clean(user.first_name) or is_instance_admin(user.id):
         return None
-    try:
-        body = json.loads(request.body or b"{}")
-    except ValueError:
-        return None  # Plane's own view answers what it cannot read
+    body = fields_of(request)
+    if body is None:
+        return JsonResponse({"error": NOT_JSON, "error_code": NAME_LOCKED, "fields": list(FIELDS)}, status=403)
     if not isinstance(body, dict):
         return None
     changed = [key for key in FIELDS if key in body and clean(body[key]) != clean(getattr(user, key))]
