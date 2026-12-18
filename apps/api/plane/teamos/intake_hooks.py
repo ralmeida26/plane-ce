@@ -1077,9 +1077,13 @@ def deliver(request, hook_id, seen):
             answer_for(request, hook, issue, created=created),
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
-    seen.outcomes = apply_records(hook, context, records, DeliveryChannel.PUSH)
+    outcomes = apply_records(hook, context, records, DeliveryChannel.PUSH)
+    # A delivery with no records made or updated nothing: its one row in the log says so, not "updated".
+    seen.outcomes = outcomes or [
+        Outcome(200, DeliveryResult.IGNORED, "no_records", f'The delivery holds no records at "{hook.records_path}".')
+    ]
     return Response(
-        {"counts": counts_of(seen.outcomes), "records": [outcome.as_answer() for outcome in seen.outcomes]},
+        {"counts": counts_of(outcomes), "records": [outcome.as_answer() for outcome in outcomes]},
         status=status.HTTP_200_OK,
     )
 

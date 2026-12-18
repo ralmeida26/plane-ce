@@ -417,6 +417,16 @@ class TestDeliveryLog:
             'Before: "2026-02-30T10:00:00Z" is not a time; send a delivery\'s "at" as it came.'
         )
 
+    def test_a_delivery_of_no_records_is_logged_as_ignored(self, claims):
+        hook, secret = made(claims, records_path="items")
+        answer = send(hook, {"items": []}, secret)
+        assert answer.status_code == 200, answer.json()
+        assert answer.json()["records"] == [] and set(answer.json()["counts"].values()) == {0}
+        rows = log(claims, hook).json()["deliveries"]
+        assert [(row["result"], row["code"], row["reason"]) for row in rows] == [
+            ("ignored", "no_records", 'The delivery holds no records at "items".')
+        ]
+
     def test_only_admins_read_it_and_it_goes_with_the_hook(self, claims):
         hook, secret = made(claims)
         send(hook, ALERT, secret)
