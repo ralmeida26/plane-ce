@@ -14,9 +14,10 @@ invites another instance admin (ADR 0023).
 - Who it is. The super admin is the instance admin whose address is TEAMOS_ADMIN_EMAIL. Plane's Members settings
   show them as "Super admin", any other instance admin as "Instance admin".
 - Inviting an instance admin. In Plane's invite form and in TeamOS's Add member form, the super admin can tick
-  "Super user" on an address invited as Admin. That invitation (InstanceAdminInvitation) makes whoever accepts it an Admin of the workspace and an
-  instance admin (grant), from the invitation link or from Plane's list of the person's invitations. Nobody else may
-  send one (refuse_invite), nor make an instance admin through Plane's own API (refuse_add).
+  "Super user" on an address invited as Admin. That invitation (InstanceAdminInvitation) makes whoever accepts it
+  an Admin of the workspace and an instance admin (grant), from the invitation link or from Plane's list of the
+  person's invitations, only while its role is Admin (a role changed below Admin drops it: drop_below_admin).
+  Nobody else may send one (refuse_invite), nor make an instance admin through Plane's own API (refuse_add).
 - Never removed. Plane's API that removes an instance admin refuses the super admin (refuse_removal); TeamOS
   already keeps every instance admin's place in the workspace (members.py).
 """
@@ -237,10 +238,19 @@ def carry(old, new):
         mark(new)
 
 
+def drop_below_admin(sender, instance, **kwargs):
+    """post_save of a WorkspaceMemberInvite (apps.py): an invitation whose role is changed below Admin (Plane's
+    invitation API, the web's or the public one) no longer invites an instance admin."""
+    if instance.pk and instance.role != ROLE.ADMIN.value:
+        InstanceAdminInvitation.objects.filter(invitation_id=instance.pk).delete()
+
+
 def grant(invitation, user):
-    """Make the user an instance admin when the invitation they accepted invites one. Inside the caller's
-    transaction, before the invitation is deleted."""
-    if not is_marked(invitation) or InstanceAdmin.objects.filter(user=user).exists():
+    """Make the user an instance admin when the invitation they accepted invites one, as an Admin of the workspace.
+    Inside the caller's transaction, before the invitation is deleted."""
+    if invitation.role != ROLE.ADMIN.value or not is_marked(invitation):
+        return False
+    if InstanceAdmin.objects.filter(user=user).exists():
         return False
     instance = Instance.objects.first()
     if instance is None:

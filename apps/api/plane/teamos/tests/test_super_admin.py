@@ -242,6 +242,31 @@ class TestInvitingASuperUser:
         assert answer.status_code == 204
         assert InstanceAdmin.objects.filter(user=customer).exists()
 
+    def test_a_role_changed_below_admin_drops_the_super_user_mark(self, company, provider):
+        invite_form(as_user(provider), [super_user_row()])
+        invitation = WorkspaceMemberInvite.objects.get(email=CUSTOMER)
+        answer = as_user(provider).patch(
+            f"/api/workspaces/harbour/invitations/{invitation.id}/", {"role": 15}, format="json"
+        )
+        assert answer.status_code == 200, answer.content
+        assert not InstanceAdminInvitation.objects.filter(invitation=invitation).exists()
+        customer = User.objects.create(email=CUSTOMER, username="customer")
+        as_user(customer).post(
+            "/api/users/me/workspaces/invitations/", {"invitations": [str(invitation.id)]}, format="json"
+        )
+        assert WorkspaceMember.objects.get(workspace=company, member=customer).role == 15
+        assert not InstanceAdmin.objects.filter(user=customer).exists()
+
+    def test_a_marked_invitation_not_as_admin_grants_nothing(self, company, provider):
+        """However the mark and the role came apart, joining as Member makes no instance admin."""
+        invite_form(as_user(provider), [super_user_row()])
+        invitation = WorkspaceMemberInvite.objects.get(email=CUSTOMER)
+        WorkspaceMemberInvite.objects.filter(pk=invitation.pk).update(role=15)
+        invitation.refresh_from_db()
+        customer = User.objects.create(email=CUSTOMER, username="customer")
+        assert super_admin.grant(invitation, customer) is False
+        assert not InstanceAdmin.objects.filter(user=customer).exists()
+
     def test_resend_keeps_it_a_super_user_invitation(self, company, provider):
         invite_form(as_user(provider), [super_user_row()])
         old = WorkspaceMemberInvite.objects.get(email=CUSTOMER)
