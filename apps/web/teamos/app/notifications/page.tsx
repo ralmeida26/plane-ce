@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import useSWR, { mutate } from "swr";
@@ -67,16 +67,42 @@ function Preferences({ slug }: { slug: string }) {
     revalidateOnFocus: false,
   });
   const p = prefs.data;
-  const save = async (change: { channel?: TTeamosChannel; muted?: string[] }) => {
+  // The saves go one after another, and only the last answer is shown, so an answer that comes late never undoes a
+  // newer change. A toggle builds on the list the toggles before it asked for, not on the last answer: two quick
+  // toggles keep both.
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const waiting = useRef(0);
+  const asked = useRef<string[] | null>(null);
+  const send = async (change: { channel?: TTeamosChannel; muted?: string[] }) => {
     try {
       const answer = await notificationsService.setPrefs(slug, change);
-      await prefs.mutate(answer, { revalidate: false });
+      if (waiting.current === 1) {
+        asked.current = null;
+        await prefs.mutate(answer, { revalidate: false });
+      }
     } catch (failure) {
+      asked.current = null;
       setToast({ type: "error", title: "Not saved", message: toTeamosError(failure).message });
+      await prefs.mutate();
+    } finally {
+      waiting.current -= 1;
     }
   };
-  const toggle = (current: TTeamosNotificationPrefs, key: string, on: boolean) =>
-    save({ muted: on ? current.muted.filter((k) => k !== key) : [...current.muted, key] });
+  const save = (change: { channel?: TTeamosChannel; muted?: string[] }) => {
+    waiting.current += 1;
+    queue.current = queue.current.then(() => send(change));
+    return queue.current;
+  };
+  const toggle = (current: TTeamosNotificationPrefs, key: string, on: boolean) => {
+    const before = (asked.current ?? current.muted).filter((k) => k !== key);
+    const muted = on ? before : [...before, key];
+    asked.current = muted;
+    void prefs.mutate(
+      { ...current, muted, kinds: current.kinds.map((kind) => ({ ...kind, on: !muted.includes(kind.key) })) },
+      { revalidate: false }
+    );
+    return save({ muted });
+  };
 
   return (
     <section aria-label="How you are told" className="flex max-w-2xl flex-col gap-4">
