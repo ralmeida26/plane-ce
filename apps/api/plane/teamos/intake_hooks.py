@@ -907,7 +907,8 @@ def update(hook, actor, access, issue, payload):
             "no_such_field",
             status.HTTP_409_CONFLICT,
         )
-    kept = {key: value for key, value in values.items() if key in rows}
+    # Each field changes only when the delivery has a value for it: one it does not carry keeps the stored value.
+    kept = {key: value for key, value in values.items() if key in rows and value not in (None, "")}
     if kept:
         work_items.change(access, project, issue, {"values": kept})
     return issue

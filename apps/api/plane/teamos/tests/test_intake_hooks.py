@@ -211,6 +211,15 @@ class TestDeliveries:
         assert send(hook, again(ALERT, id="A-18"), secret).status_code == 201
         assert Issue.objects.count() == 2
 
+    def test_a_field_the_update_does_not_carry_keeps_its_value(self, claims):
+        hook, secret = made(claims)
+        first = send(hook, ALERT, secret).json()["work_item"]
+        answer = send(hook, again(ALERT, tags=[], place={"workshop": "Pier"}), secret)
+        assert answer.status_code == 200, answer.json()
+        values = {row.field.key: row for row in FieldValue.objects.filter(issue_id=first["id"])}
+        assert values["workshop_name"].value_text == "Pier"
+        assert values["cover"].value_option.label == "Motor"
+
     def test_an_archived_one_is_not_updated(self, claims):
         hook, secret = made(claims)
         first = send(hook, ALERT, secret).json()["work_item"]
