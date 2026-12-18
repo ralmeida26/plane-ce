@@ -81,7 +81,6 @@ class WorkspaceInvitationsViewset(BaseViewSet):
             return refusal
         if refusal := teamos_invitations.refuse_unnamed(emails):
             return refusal
-        teamos_invitations.clear_expired(workspace, emails)
         # TEAMOS: end
 
         # Check if user is already a member of workspace
@@ -127,6 +126,7 @@ class WorkspaceInvitationsViewset(BaseViewSet):
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+        teamos_invitations.clear_expired(workspace, emails)  # TEAMOS: past Plane's checks, so a refusal keeps them
         # Create workspace member invite
         workspace_invitations = WorkspaceMemberInvite.objects.bulk_create(
             workspace_invitations, batch_size=10, ignore_conflicts=True

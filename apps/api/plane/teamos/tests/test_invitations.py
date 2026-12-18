@@ -98,6 +98,20 @@ class TestExpiry:
         assert answer.status_code == 200
         assert WorkspaceMember.objects.filter(workspace=workspace, member__email=GUEST, is_active=True).exists()
 
+    def test_inviting_again_replaces_an_expired_one_only_when_plane_sends(self, workspace, session_client):
+        """A refused invite form (an address Plane finds invalid) keeps the expired invitations it names."""
+        old = invite(workspace, days_ago=9)
+        rows = [{"email": GUEST, "role": 15, "first_name": "Gus"}, {"email": "not an address", "first_name": "No"}]
+        url = f"/api/workspaces/{workspace.slug}/invitations/"
+        with patch(MAIL_INVITATION):
+            refused = session_client.post(url, {"emails": rows}, format="json")
+            assert refused.status_code == 400, refused.content
+            assert WorkspaceMemberInvite.objects.filter(pk=old.pk).exists()
+            sent = session_client.post(url, {"emails": rows[:1]}, format="json")
+        assert sent.status_code == 200, sent.content
+        assert not WorkspaceMemberInvite.objects.filter(pk=old.pk).exists()
+        assert WorkspaceMemberInvite.objects.filter(workspace=workspace, email=GUEST).count() == 1
+
     def test_the_person_s_own_list_leaves_out_expired_ones(self, workspace, create_user):
         valid = invite(workspace, days_ago=6)
         expired_elsewhere = invite(Workspace.objects.create(name="Other", slug="other", owner=create_user), days_ago=9)
