@@ -126,7 +126,7 @@ def ensure():
         if user is not None and InstanceAdmin.objects.filter(user=user).exists():
             result = ALREADY
         elif user is not None:
-            InstanceAdmin.objects.create(user=user, instance=instance)
+            make_admin(user, instance)
             result = MADE_ADMIN
         else:
             if not is_password_strong(password):
@@ -245,6 +245,17 @@ def drop_below_admin(sender, instance, **kwargs):
         InstanceAdminInvitation.objects.filter(invitation_id=instance.pk).delete()
 
 
+def make_admin(user, instance):
+    """Make the user an instance admin, reviving the row Plane soft-deleted when they were removed before (the
+    table holds one row per user and instance, deleted or not)."""
+    row = InstanceAdmin.all_objects.filter(user=user, instance=instance).first()
+    if row is None:
+        InstanceAdmin.objects.create(user=user, instance=instance)
+    elif row.deleted_at is not None:
+        row.deleted_at = None
+        row.save(update_fields=["deleted_at", "updated_at"])
+
+
 def grant(invitation, user):
     """Make the user an instance admin when the invitation they accepted invites one, as an Admin of the workspace.
     Inside the caller's transaction, before the invitation is deleted."""
@@ -255,7 +266,7 @@ def grant(invitation, user):
     instance = Instance.objects.first()
     if instance is None:
         return False
-    InstanceAdmin.objects.create(user=user, instance=instance)
+    make_admin(user, instance)
     audit.record(
         invitation.workspace,
         user,

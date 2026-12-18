@@ -134,6 +134,12 @@ class TestMadeFromPlaneEnv:
         assert user.check_password("Their-Own-Password-55!")
         assert InstanceAdmin.objects.filter(user=user).exists()
 
+    def test_an_account_once_removed_as_instance_admin_is_made_one_again(self, env, instance):
+        user = User.objects.create(email=PROVIDER, username="there")
+        InstanceAdmin.objects.create(user=user, instance=instance).delete()  # Plane's removal: a soft delete
+        assert super_admin.ensure() == super_admin.MADE_ADMIN
+        assert InstanceAdmin.objects.filter(user=user).count() == 1
+
     @pytest.mark.parametrize("missing", ["TEAMOS_ADMIN_EMAIL", "TEAMOS_ADMIN_PASSWORD"])
     def test_either_missing_makes_nothing_and_the_log_says_why(self, env, instance, monkeypatch, caplog, missing):
         monkeypatch.setenv(missing, "")
@@ -266,6 +272,17 @@ class TestInvitingASuperUser:
         customer = User.objects.create(email=CUSTOMER, username="customer")
         assert super_admin.grant(invitation, customer) is False
         assert not InstanceAdmin.objects.filter(user=customer).exists()
+
+    def test_a_removed_instance_admin_invited_again_is_made_one_again(self, company, provider, instance):
+        customer = User.objects.create(email=CUSTOMER, username="customer")
+        InstanceAdmin.objects.create(user=customer, instance=instance).delete()  # Plane's removal: a soft delete
+        invite_form(as_user(provider), [super_user_row()])
+        invitation = WorkspaceMemberInvite.objects.get(email=CUSTOMER)
+        answer = as_user(customer).post(
+            "/api/users/me/workspaces/invitations/", {"invitations": [str(invitation.id)]}, format="json"
+        )
+        assert answer.status_code == 204, answer.content
+        assert InstanceAdmin.objects.filter(user=customer).count() == 1
 
     def test_resend_keeps_it_a_super_user_invitation(self, company, provider):
         invite_form(as_user(provider), [super_user_row()])
