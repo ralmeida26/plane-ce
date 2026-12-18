@@ -146,6 +146,16 @@ class TestAMemberOfTheWorkspace:
         assert answer.status_code == 200, answer.content
         assert Issue.objects.get(id=harbour["issue"].id).state_id == harbour["doing"].id
 
+    def test_a_form_body_is_refused_even_when_it_reads_as_a_status_in_json(self, harbour):
+        """A form body that parses as JSON {"state": ...} carries other fields to Plane's form parser."""
+        client = by_key(harbour["handler"])
+        url = f"/api/v1/workspaces/harbour/projects/{harbour['project'].id}/work-items/{harbour['issue'].id}/"
+        body = '{"state":"x&name=Hacked&priority=urgent&z="}'
+        answer = client.patch(url, body, content_type="application/x-www-form-urlencoded")
+        refused(answer, member_guard.WORK_ITEMS)
+        issue = Issue.objects.get(id=harbour["issue"].id)
+        assert (issue.name, issue.priority) == ("Check the invoice", "none")
+
 
 @pytest.mark.django_db
 class TestTeamosOwnPages:

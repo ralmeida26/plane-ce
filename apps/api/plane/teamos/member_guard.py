@@ -156,8 +156,11 @@ def reads_only(user_id, slug):
 
 
 def status_only(request, view_kwargs, fields, extra):
-    """True when the request changes one work item's status and nothing else."""
+    """True when the request changes one work item's status and nothing else. Only a JSON body is read: Plane's
+    views also parse form and multipart bodies, which this check would not see, so any other body is refused."""
     if request.method != "PATCH" or "pk" not in view_kwargs:
+        return False
+    if request.content_type != "application/json":
         return False
     try:
         body = json.loads(request.body or b"{}")
