@@ -65,6 +65,12 @@ function periodNote(kind: TTeamosWidgetKind | undefined, config: TTeamosWidgetCo
   return "Work items created in it.";
 }
 
+/** The filters every counting kind takes, out of a widget's settings: what a new kind keeps. */
+const filtersOf = (config: TTeamosWidgetConfig): TTeamosWidgetFilters => {
+  const keys = Object.keys(BLANK_FILTERS) as (keyof TTeamosWidgetFilters)[];
+  return Object.fromEntries(keys.map((key) => [key, config[key] ?? BLANK_FILTERS[key]])) as TTeamosWidgetFilters;
+};
+
 /** A kind's options at their defaults. */
 const defaultsOf = (kind: TTeamosWidgetKind | undefined): Record<string, unknown> =>
   Object.fromEntries((kind?.options ?? []).map((option) => [option.key, option.default]));
@@ -379,7 +385,9 @@ export function WidgetDialog({
                 kind: picked.kind,
                 width: picked.width,
                 height: picked.height,
-                config: Object.assign({}, f.config, defaultsOf(picked)),
+                // The filters chosen stay; the last kind's own options and its figures' labels go, which the
+                // new kind would refuse (a label for a figure it does not have).
+                config: Object.assign({}, filtersOf(f.config), defaultsOf(picked)),
               }));
           }}
           options={choices.kinds.map((k) => ({ value: k.kind, label: k.label }))}
