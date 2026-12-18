@@ -114,7 +114,11 @@ const BLANK: TForm = {
   fields: [],
 };
 
-function formOf(template: TTeamosTemplate): TForm {
+/** The form for a saved template. An assignee no longer offered (they left the project) is dropped: the form
+ * shows no box to untick for them, and the server would refuse the template with them in it. */
+function formOf(template: TTeamosTemplate, people: { id: string }[]): TForm {
+  const offered = new Set(people.map((person) => person.id));
+  const assigneeIds = template.assignee_ids.filter((id) => offered.has(id));
   return {
     name: template.name,
     about: template.about ?? "",
@@ -124,8 +128,8 @@ function formOf(template: TTeamosTemplate): TForm {
     stateId: template.state_id ?? NONE,
     priority: template.priority ?? NONE,
     labelIds: template.label_ids,
-    assign: template.assignee_role_ids.length ? "role" : template.assignee_ids.length ? "people" : "anyone",
-    assigneeIds: template.assignee_ids,
+    assign: template.assignee_role_ids.length ? "role" : assigneeIds.length ? "people" : "anyone",
+    assigneeIds,
     roleId: template.assignee_role_ids[0] ?? NONE,
     assigneeRequired: template.assignee_required,
     fields: fieldRowsOf(template.fields),
@@ -167,7 +171,7 @@ function TemplateDialog({
   const [openedFor, setOpenedFor] = useState<TTeamosTemplate | "new" | null>(null);
   if (template !== openedFor) {
     setOpenedFor(template);
-    setForm(template && template !== "new" ? formOf(template) : BLANK);
+    setForm(template && template !== "new" ? formOf(template, data.options.people) : BLANK);
   }
   const set = (change: Partial<TForm>) => setForm((current) => ({ ...current, ...change }));
   const { options, field_types: fieldTypes } = data;
