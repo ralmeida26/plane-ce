@@ -13,6 +13,7 @@ from django.core.management import call_command
 
 from plane.license.models import InstanceConfiguration
 from plane.license.utils.encryption import decrypt_data, encrypt_data
+from plane.license.utils.instance_value import get_email_configuration
 from plane.teamos import mail
 from plane.teamos.mail import EmailBackend, GraphEmailBackend, GraphMailError
 
@@ -289,3 +290,14 @@ class TestGodMode:
         )
         assert set(values.values()) == {""}
         assert mail.graph_settings()[0] == "smtp"
+
+    def test_an_empty_port_after_turning_email_off_is_the_default(self, monkeypatch):
+        """Turning email off blanks EMAIL_PORT; Microsoft 365 saved after it must not break senders' int(port)."""
+        monkeypatch.delenv("EMAIL_PORT", raising=False)
+        configure(EMAIL_PORT="587", EMAIL_HOST="smtp.harbour.test")
+        admin = user("admin")
+        make_instance_admin(admin)
+        client_for(admin).delete("/api/instances/configurations/disable-email-feature/")
+        configure(EMAIL_PROVIDER="graph", EMAIL_HOST="graph.microsoft.com", ENABLE_SMTP="1")
+        assert InstanceConfiguration.objects.get(key="EMAIL_PORT").value == ""
+        assert int(get_email_configuration()[3]) == 587

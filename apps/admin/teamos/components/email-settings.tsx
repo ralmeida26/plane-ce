@@ -191,6 +191,8 @@ function GraphEmailForm({ config }: { config: IFormattedInstanceConfiguration })
       EMAIL_PROVIDER: "graph",
       ENABLE_SMTP: "1",
       EMAIL_HOST: GRAPH_HOST,
+      // Turning email off blanks the port, and Plane's senders read it as a number even when Graph sends.
+      EMAIL_PORT: "587",
       EMAIL_FROM: joinSender(values.SENDER_NAME, values.SENDER_ADDRESS),
       GRAPH_TENANT_ID: values.GRAPH_TENANT_ID.trim(),
       GRAPH_CLIENT_ID: values.GRAPH_CLIENT_ID.trim(),
@@ -291,7 +293,6 @@ function GraphEmailForm({ config }: { config: IFormattedInstanceConfiguration })
           required={false}
         />
       </div>
-
 
       <div className="flex max-w-4xl items-center gap-4 py-1">
         <Button

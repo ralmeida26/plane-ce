@@ -101,7 +101,7 @@ The form no longer asks for a code emailed to the address ([ADR 0018](adr/0018-g
 - **SMTP server**: Plane's own form, unchanged (host, port, security, username and password). Gmail, a mail relay or a service such as SendGrid.
 - **Microsoft 365**: through Microsoft Graph, with an app registration in the company's Entra ID instead of an SMTP password. The form asks for the **Directory (tenant) ID**, the **Application (client) ID**, the **Client secret** (its Value, stored encrypted), the date the secret **expires** (optional), the **mailbox** to send from and the **sender name**. From 30 days before that date God mode warns that email will stop, and says so once it has.
 
-Picking one only shows its form: TeamOS keeps sending the old way until that form is saved. **Send test email** sends with the saved settings, so Microsoft 365's is ready after saving; a refusal shows Microsoft's reason in words (a wrong or expired secret, an app that is not allowed to send as the mailbox, a mailbox that does not exist). Turning email off forgets the Microsoft 365 app too.
+Picking one only shows its form: TeamOS keeps sending the old way until that form is saved. **Send test email** sends with the saved settings, so Microsoft 365's is ready after saving; a refusal shows Microsoft's reason in words (a wrong or expired secret, an app that is not allowed to send as the mailbox, a mailbox that does not exist). Turning email off forgets the Microsoft 365 app too. It also blanks Plane's port; Plane's senders read the port as a number whichever way mail goes, so saving Microsoft 365 sets it to 587, and an empty port is read as 587 (Plane's default, in a marked line of `get_email_configuration()`).
 
 What the company's Microsoft 365 admin sets up first:
 
