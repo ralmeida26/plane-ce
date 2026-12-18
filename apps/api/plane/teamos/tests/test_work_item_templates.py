@@ -7,7 +7,8 @@ fields, the default, and the audit trail."""
 import pytest
 
 from plane.db.models import Project, State
-from plane.teamos.models import Audit, Field, FieldOption, WorkItemTemplate
+from plane.teamos import work_item_templates
+from plane.teamos.models import Audit, Field, FieldOption, Setting, WorkItemTemplate
 
 from .harbour import client_for
 
@@ -111,6 +112,15 @@ class TestAdding:
         assert answer.json()["error"] == (
             "Only an admin of the Claims project, or of the workspace, adds, changes and removes its templates."
         )
+
+    def test_a_project_admin_who_only_reads_the_workspace_may_not(self, claims):
+        """With member_access at its default, a member of the workspace only reads, also as an admin of a project."""
+        Setting.objects.filter(workspace=claims["ws"], key="member_access").delete()
+        answer = add(claims)
+        assert answer.status_code == 403
+        assert answer.json()["error"] == work_item_templates.READS_ONLY
+        assert not WorkItemTemplate.objects.exists()
+        assert client_for(claims["head"]).get(url(claims)).json()["can_edit"] is False
 
     @pytest.mark.parametrize(
         ("change", "reason"),
