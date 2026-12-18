@@ -214,14 +214,14 @@ class TestInvitingASuperUser:
     def test_the_link_page_says_so(self, company, provider):
         invite_form(as_user(provider), [super_user_row()])
         token = invite_links.new_path(WorkspaceMemberInvite.objects.get(email=CUSTOMER)).removeprefix(invite_links.PATH)
-        body = APIClient().get(f"/api/teamos/invite/{token}/").json()
+        body = APIClient().post("/api/teamos/invite/", {"token": token}, format="json").json()
         assert body["instance_admin"] is True and body["access"] == "Admin"
 
     def test_setting_up_from_the_link_makes_an_instance_admin(self, company, provider):
         invite_form(as_user(provider), [super_user_row()])
         token = invite_links.new_path(WorkspaceMemberInvite.objects.get(email=CUSTOMER)).removeprefix(invite_links.PATH)
         answer = APIClient(HTTP_USER_AGENT="Mozilla/5.0 (pytest)").post(
-            f"/api/teamos/invite/{token}/set-up/", {"password": PASSWORD}, format="json"
+            "/api/teamos/invite/set-up/", {"token": token, "password": PASSWORD}, format="json"
         )
         assert answer.status_code == 200, answer.content
         customer = User.objects.get(email=CUSTOMER)
@@ -234,7 +234,7 @@ class TestInvitingASuperUser:
         invite_form(as_user(provider), [{**super_user_row(), "instance_admin": False}])
         token = invite_links.new_path(WorkspaceMemberInvite.objects.get(email=CUSTOMER)).removeprefix(invite_links.PATH)
         APIClient(HTTP_USER_AGENT="Mozilla/5.0 (pytest)").post(
-            f"/api/teamos/invite/{token}/set-up/", {"password": PASSWORD}, format="json"
+            "/api/teamos/invite/set-up/", {"token": token, "password": PASSWORD}, format="json"
         )
         assert not InstanceAdmin.objects.filter(user__email=CUSTOMER).exists()
 

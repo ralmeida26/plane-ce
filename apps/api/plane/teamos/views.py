@@ -94,32 +94,36 @@ class InvitationResend(InvitationsEndpoint):
 
 class InviteLinkView(TeamosView):
     """The page of the link in an invitation email, /invite/<token> (invite_links.py, ADR 0022): open to
-    anyone, as the token is the proof."""
+    anyone, as the token is the proof. The page sends the token as "token" in a JSON body, never in the API's
+    address, so no access log or request log writes it."""
 
     permission_classes = [AllowAny]
 
+    def token(self, request):
+        return request.data.get("token") if isinstance(request.data, dict) else None
+
 
 class InviteLinkDetail(InviteLinkView):
-    """GET /api/teamos/invite/<token>/: the invitation, and what its holder does next."""
+    """POST /api/teamos/invite/ {token}: the invitation, and what its holder does next. It only reads."""
 
-    def get(self, request, token):
-        return Response(invite_links.details(request, token), status=status.HTTP_200_OK)
+    def post(self, request):
+        return Response(invite_links.details(request, self.token(request)), status=status.HTTP_200_OK)
 
 
 class InviteLinkSetUp(InviteLinkView):
-    """POST /api/teamos/invite/<token>/set-up/ {first_name, last_name, password}: the invited address's
+    """POST /api/teamos/invite/set-up/ {token, first_name, last_name, password}: the invited address's
     account, signed in and a member of the workspace, with no emailed code."""
 
-    def post(self, request, token):
-        return Response(invite_links.set_up(request, token, request.data), status=status.HTTP_200_OK)
+    def post(self, request):
+        return Response(invite_links.set_up(request, self.token(request), request.data), status=status.HTTP_200_OK)
 
 
 class InviteLinkJoin(InviteLinkView):
-    """POST /api/teamos/invite/<token>/join/: the signed-in person, whose address the invitation is for,
+    """POST /api/teamos/invite/join/ {token}: the signed-in person, whose address the invitation is for,
     joins the workspace."""
 
-    def post(self, request, token):
-        return Response(invite_links.join(request, token), status=status.HTTP_200_OK)
+    def post(self, request):
+        return Response(invite_links.join(request, self.token(request)), status=status.HTTP_200_OK)
 
 
 class InstanceAdminsEndpoint(WorkspaceEndpoint):

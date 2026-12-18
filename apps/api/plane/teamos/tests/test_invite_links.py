@@ -5,6 +5,7 @@
 sets up their account, without a code (invite_links.py, ADR 0022)."""
 
 import datetime
+import logging
 import hashlib
 import re
 from unittest.mock import patch
@@ -87,8 +88,9 @@ def browser():
     return APIClient(HTTP_USER_AGENT="Mozilla/5.0 (pytest)")
 
 
-def api(token, action=""):
-    return f"/api/teamos/invite/{token}/{action}"
+def api(action=""):
+    """The API behind the link's page: the token goes in the JSON body, never in the address."""
+    return f"/api/teamos/invite/{action}"
 
 
 def signed_in(email):
@@ -105,7 +107,9 @@ class TestTheEmail:
             patch("plane.bgtasks.workspace_invitation_task.get_connection"),
             patch("plane.bgtasks.workspace_invitation_task.EmailMultiAlternatives") as message,
         ):
-            workspace_invitation(invitation.email, invitation.workspace_id, invitation.token, "https://teamos.test", admin.email)
+            workspace_invitation(
+                invitation.email, invitation.workspace_id, invitation.token, "https://teamos.test", admin.email
+            )
         return message.call_args.kwargs["body"]
 
     def test_the_link_is_a_token_and_nothing_else(self, company, admin):
@@ -132,21 +136,21 @@ class TestTheEmail:
         second = re.search(r"/invite/([A-Za-z0-9_-]+)", self.mail(invitation, admin)).group(1)
         assert first != second
         assert InvitationLink.objects.filter(invitation=invitation).count() == 1
-        assert APIClient().get(api(first)).status_code == 404
-        assert APIClient().get(api(second)).status_code == 200
+        assert APIClient().post(api(), {"token": first}, format="json").status_code == 404
+        assert APIClient().post(api(), {"token": second}, format="json").status_code == 200
 
 
 @pytest.mark.django_db
 class TestThePage:
     def test_a_token_that_matches_nothing_says_only_that(self, instance, company):
         invite(company)
-        answer = APIClient().get(api("not-a-real-token"))
+        answer = APIClient().post(api(), {"token": "not-a-real-token"}, format="json")
         assert answer.status_code == 404
         assert answer.json() == {"error": invite_links.NO_SUCH_LINK, "code": "invalid_link"}
 
     def test_someone_new_is_asked_to_set_up_their_account(self, instance, company, admin):
         token = token_of(invite(company, by=admin))
-        answer = APIClient().get(api(token))
+        answer = APIClient().post(api(), {"token": token}, format="json")
         assert answer.status_code == 200
         body = answer.json()
         assert (body["email"], body["access"], body["workspace"], body["invited_by"]) == (
@@ -157,15 +161,25 @@ class TestThePage:
         )
         assert (body["next"], body["signed_in_as"], body["passwords"]) == ("set_up", None, True)
 
+    def test_the_token_is_in_no_address_and_no_log(self, instance, company, caplog):
+        """Access logs and Plane's request log write every address: the token goes in the body (ADR 0022)."""
+        token = token_of(invite(company))
+        with caplog.at_level(logging.DEBUG):
+            answer = APIClient().post(api(), {"token": token}, format="json")
+        assert answer.status_code == 200
+        assert any(record.name == "plane.api.request" for record in caplog.records)
+        assert all(token not in record.getMessage() for record in caplog.records)
+        assert APIClient().get(f"/api/teamos/invite/{token}/").status_code != 200  # the old address is gone
+
     def test_an_address_with_an_account_signs_in(self, instance, company):
         User.objects.create(email=NEW, username="new")
-        assert APIClient().get(api(token_of(invite(company)))).json()["next"] == "sign_in"
+        assert APIClient().post(api(), {"token": token_of(invite(company))}, format="json").json()["next"] == "sign_in"
 
     def test_the_invited_person_signed_in_joins(self, instance, company):
-        assert signed_in(NEW).get(api(token_of(invite(company)))).json()["next"] == "join"
+        assert signed_in(NEW).post(api(), {"token": token_of(invite(company))}, format="json").json()["next"] == "join"
 
     def test_someone_else_signed_in_is_asked_to_switch(self, instance, company):
-        body = signed_in("other@teamos.invalid").get(api(token_of(invite(company)))).json()
+        body = signed_in("other@teamos.invalid").post(api(), {"token": token_of(invite(company))}, format="json").json()
         assert (body["next"], body["signed_in_as"]) == ("switch", "other@teamos.invalid")
 
 
@@ -178,7 +192,9 @@ class TestSettingUpAnAccount:
         token = token_of(invitation)
         client = browser()
         answer = client.post(
-            api(token, "set-up/"), {"first_name": " Nia ", "last_name": "Okafor", "password": PASSWORD}, format="json"
+            api("set-up/"),
+            {"token": token, "first_name": " Nia ", "last_name": "Okafor", "password": PASSWORD},
+            format="json",
         )
         assert answer.status_code == 200
         assert answer.json() == {"workspace": {"name": "Harbour Claims", "slug": "harbour"}, "redirect": "/harbour/"}
@@ -191,7 +207,7 @@ class TestSettingUpAnAccount:
         assert client.get("/api/users/me/").status_code == 200
         # The invitation is used up, and its link says so.
         assert not WorkspaceMemberInvite.objects.filter(pk=invitation.pk).exists()
-        again = APIClient().get(api(token))
+        again = APIClient().post(api(), {"token": token}, format="json")
         assert (again.status_code, again.json()["code"]) == (410, "INVITATION_GONE")
         row = Audit.objects.get(action=invite_links.JOINED)
         assert (row.actor_user_id, row.summary) == (
@@ -202,14 +218,18 @@ class TestSettingUpAnAccount:
     def test_no_code_is_mailed(self, instance, company):
         with patch("plane.bgtasks.magic_link_code_task.magic_link.delay") as mail:
             browser().post(
-                api(token_of(invite(company)), "set-up/"), {"first_name": "Nia", "password": PASSWORD}, format="json"
+                api("set-up/"),
+                {"token": token_of(invite(company)), "first_name": "Nia", "password": PASSWORD},
+                format="json",
             )
         mail.assert_not_called()
         assert User.objects.filter(email=NEW).exists()
 
     def test_a_weak_password_is_refused_with_the_reason(self, instance, company):
         answer = browser().post(
-            api(token_of(invite(company)), "set-up/"), {"first_name": "Nia", "password": "password"}, format="json"
+            api("set-up/"),
+            {"token": token_of(invite(company)), "first_name": "Nia", "password": "password"},
+            format="json",
         )
         assert answer.status_code == 400
         assert answer.json()["fields"] == {"password": invite_links.PASSWORD_WEAK}
@@ -217,9 +237,9 @@ class TestSettingUpAnAccount:
 
     def test_a_first_name_and_a_password_are_needed(self, instance, company):
         token = token_of(invite(company))
-        no_name = browser().post(api(token, "set-up/"), {"password": PASSWORD}, format="json")
+        no_name = browser().post(api("set-up/"), {"token": token, "password": PASSWORD}, format="json")
         assert (no_name.status_code, no_name.json()["fields"]) == (400, {"first_name": invite_links.NAME_NEEDED})
-        no_password = browser().post(api(token, "set-up/"), {"first_name": "Nia"}, format="json")
+        no_password = browser().post(api("set-up/"), {"token": token, "first_name": "Nia"}, format="json")
         assert (no_password.status_code, no_password.json()["fields"]) == (
             400,
             {"password": invite_links.PASSWORD_NEEDED},
@@ -228,17 +248,24 @@ class TestSettingUpAnAccount:
 
     def test_with_codes_only_the_account_has_no_password(self, instance, company):
         InstanceConfiguration.objects.filter(key="ENABLE_EMAIL_PASSWORD").update(value="0")
-        answer = browser().post(api(token_of(invite(company)), "set-up/"), {"first_name": "Nia"}, format="json")
+        answer = browser().post(
+            api("set-up/"), {"token": token_of(invite(company)), "first_name": "Nia"}, format="json"
+        )
         assert answer.status_code == 200
         assert User.objects.get(email=NEW).is_password_autoset
 
     def test_an_address_with_an_account_signs_in_instead(self, instance, company):
         User.objects.create(email=NEW, username="new")
         answer = browser().post(
-            api(token_of(invite(company)), "set-up/"), {"first_name": "Nia", "password": PASSWORD}, format="json"
+            api("set-up/"),
+            {"token": token_of(invite(company)), "first_name": "Nia", "password": PASSWORD},
+            format="json",
         )
         assert answer.status_code == 409
-        assert answer.json()["error"] == f"{NEW} already has an account. Sign in with it, then open the link again to join."
+        assert (
+            answer.json()["error"]
+            == f"{NEW} already has an account. Sign in with it, then open the link again to join."
+        )
 
     def test_an_expired_invitation_sets_up_nothing(self, instance, company):
         invitation = invite(company)
@@ -246,7 +273,7 @@ class TestSettingUpAnAccount:
             created_at=timezone.now() - datetime.timedelta(days=8)
         )
         answer = browser().post(
-            api(token_of(invitation), "set-up/"), {"first_name": "Nia", "password": PASSWORD}, format="json"
+            api("set-up/"), {"token": token_of(invitation), "first_name": "Nia", "password": PASSWORD}, format="json"
         )
         assert (answer.status_code, answer.json()["code"]) == (410, "INVITATION_EXPIRED")
         assert not User.objects.filter(email=NEW).exists()
@@ -256,12 +283,14 @@ class TestSettingUpAnAccount:
 class TestJoining:
     def test_the_invited_person_joins(self, instance, company):
         invitation = invite(company, role=5)
-        answer = signed_in(NEW).post(api(token_of(invitation), "join/"))
+        answer = signed_in(NEW).post(api("join/"), {"token": token_of(invitation)}, format="json")
         assert answer.status_code == 200
         assert WorkspaceMember.objects.get(workspace=company, member__email=NEW).role == 5
 
     def test_someone_else_signed_in_is_refused_with_the_reason(self, instance, company):
-        answer = signed_in("other@teamos.invalid").post(api(token_of(invite(company)), "join/"))
+        answer = signed_in("other@teamos.invalid").post(
+            api("join/"), {"token": token_of(invite(company))}, format="json"
+        )
         assert answer.status_code == 403
         assert answer.json()["error"] == (
             f"This invitation is for {NEW}, and you are signed in as other@teamos.invalid. Sign out, then open the "
@@ -270,14 +299,14 @@ class TestJoining:
         assert not WorkspaceMember.objects.filter(workspace=company, member__email="other@teamos.invalid").exists()
 
     def test_nobody_signed_in_is_asked_to_sign_in(self, instance, company):
-        answer = browser().post(api(token_of(invite(company)), "join/"))
+        answer = browser().post(api("join/"), {"token": token_of(invite(company))}, format="json")
         assert answer.status_code == 401
 
     def test_a_link_works_once(self, instance, company):
         token = token_of(invite(company))
         client = signed_in(NEW)
-        assert client.post(api(token, "join/")).status_code == 200
-        assert client.post(api(token, "join/")).status_code == 410
+        assert client.post(api("join/"), {"token": token}, format="json").status_code == 200
+        assert client.post(api("join/"), {"token": token}, format="json").status_code == 410
 
     def test_resending_replaces_the_link(self, instance, company, admin):
         old = invite(company, by=admin)
@@ -287,7 +316,7 @@ class TestJoining:
         with patch(MAIL_INVITATION):
             assert session.post(f"/api/teamos/workspaces/harbour/invitations/{old.id}/resend/").status_code == 200
         assert Audit.objects.filter(action=RESENT).exists()
-        answer = signed_in(NEW).post(api(token, "join/"))
+        answer = signed_in(NEW).post(api("join/"), {"token": token}, format="json")
         assert (answer.status_code, answer.json()["code"]) == (410, "INVITATION_GONE")
 
 
@@ -341,13 +370,20 @@ class TestTheNameIsTheInvitation_s:
     """The admin types the name when inviting; the invited person is not asked for it."""
 
     def test_the_page_shows_the_name(self, instance, company):
-        body = APIClient().get(api(token_of(named(invite(company))))).json()
+        body = APIClient().post(api(), {"token": token_of(named(invite(company)))}, format="json").json()
         assert body["name"] == {"first_name": "Nia", "last_name": "Okafor"}
-        assert APIClient().get(api(token_of(invite(company, email="other@teamos.invalid")))).json()["name"] is None
+        assert (
+            APIClient()
+            .post(api(), {"token": token_of(invite(company, email="other@teamos.invalid"))}, format="json")
+            .json()["name"]
+            is None
+        )
 
     def test_the_account_takes_the_name_and_none_is_asked(self, instance, company):
         token = token_of(named(invite(company)))
-        answer = browser().post(api(token, "set-up/"), {"password": PASSWORD, "first_name": "Someone"}, format="json")
+        answer = browser().post(
+            api("set-up/"), {"token": token, "password": PASSWORD, "first_name": "Someone"}, format="json"
+        )
         assert answer.status_code == 200
         user = User.objects.get(email=NEW)
         assert (user.first_name, user.last_name) == ("Nia", "Okafor")
@@ -418,4 +454,3 @@ class TestTheNameIsTheInvitation_s:
         with patch(MAIL_INVITATION):
             new = invitations.send_new(company, request, NEW, 15, full_name="Nia  van der Berg")
         assert invitations.name_of(new) == ("Nia", "van der Berg")
-

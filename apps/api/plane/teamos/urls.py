@@ -52,10 +52,11 @@ from .structure import (
 
 urlpatterns = [
     path("", TeamosEndpoint.as_view(), name="teamos"),
-    # The link in an invitation email (invite_links.py): open to anyone, the token being the proof
-    path("invite/<str:token>/", InviteLinkDetail.as_view(), name="teamos-invite-link"),
-    path("invite/<str:token>/set-up/", InviteLinkSetUp.as_view(), name="teamos-invite-link-set-up"),
-    path("invite/<str:token>/join/", InviteLinkJoin.as_view(), name="teamos-invite-link-join"),
+    # The link in an invitation email (invite_links.py): open to anyone, the token being the proof. The token is
+    # sent in the JSON body, never in the address, which access logs and Plane's request log write (ADR 0022).
+    path("invite/", InviteLinkDetail.as_view(), name="teamos-invite-link"),
+    path("invite/set-up/", InviteLinkSetUp.as_view(), name="teamos-invite-link-set-up"),
+    path("invite/join/", InviteLinkJoin.as_view(), name="teamos-invite-link-join"),
     # God mode (instance.py): Plane reads God mode's session for an address with "instances" in it
     path("instances/company-choices/", CompanyChoices.as_view(), name="teamos-company-choices"),
     path("instances/workspace-limit/", WorkspaceLimit.as_view(), name="teamos-workspace-limit"),

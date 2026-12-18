@@ -52,21 +52,30 @@ def member_client(workspace):
 
 
 def link(invitation):
-    """The API address of a new link for the invitation, as its email gives it (invite_links.py)."""
-    return f"/api/teamos{invite_links.new_path(invitation)}/"
+    """The token of a new link for the invitation, as its email gives it (invite_links.py)."""
+    return invite_links.new_path(invitation).removeprefix(invite_links.PATH)
+
+
+def opened(client, token):
+    """The link's page asks the API about it: the token goes in the body, never in the address."""
+    return client.post("/api/teamos/invite/", {"token": token}, format="json")
+
+
+def joined(client, token):
+    return client.post("/api/teamos/invite/join/", {"token": token}, format="json")
 
 
 @pytest.mark.django_db
 class TestExpiry:
     def test_the_link_of_a_valid_invitation_opens(self, workspace):
         invitation = invite(workspace, days_ago=6)
-        answer = APIClient().get(link(invitation))
+        answer = opened(APIClient(), link(invitation))
         assert answer.status_code == 200
         assert answer.json()["email"] == GUEST
 
     def test_the_link_of_an_expired_invitation_says_when_it_expired(self, workspace):
         invitation = invite(workspace, days_ago=8)
-        answer = APIClient().get(link(invitation))
+        answer = opened(APIClient(), link(invitation))
         assert answer.status_code == 410
         assert answer.json() == {
             "error": f"This invitation expired on {day_after_7(invitation)}. Invitations are valid for 7 days: ask an "
@@ -77,7 +86,7 @@ class TestExpiry:
 
     def test_an_expired_invitation_cannot_be_accepted(self, workspace):
         invitation = invite(workspace, days_ago=8)
-        answer = signed_in(GUEST).post(f"{link(invitation)}join/")
+        answer = joined(signed_in(GUEST), link(invitation))
         assert answer.status_code == 410
         invitation.refresh_from_db()
         assert (invitation.accepted, invitation.responded_at) == (False, None)
@@ -85,7 +94,7 @@ class TestExpiry:
 
     def test_a_valid_invitation_is_accepted_as_plane_does(self, workspace):
         invitation = invite(workspace, days_ago=6)
-        answer = signed_in(GUEST).post(f"{link(invitation)}join/")
+        answer = joined(signed_in(GUEST), link(invitation))
         assert answer.status_code == 200
         assert WorkspaceMember.objects.filter(workspace=workspace, member__email=GUEST, is_active=True).exists()
 
@@ -184,7 +193,7 @@ class TestResend:
         earlier = link(old)
         with patch(MAIL_INVITATION):
             self.resend(session_client, workspace, old.id)
-        gone = APIClient().get(earlier)
+        gone = opened(APIClient(), earlier)
         assert gone.status_code == 410 and gone.json()["code"] == "INVITATION_GONE"
 
     def test_an_expired_invitation_is_renewed(self, workspace, session_client):
@@ -193,7 +202,7 @@ class TestResend:
             answer = self.resend(session_client, workspace, old.id)
         assert answer.status_code == 200
         new = WorkspaceMemberInvite.objects.get(workspace=workspace, email=GUEST)
-        assert APIClient().get(link(new)).status_code == 200
+        assert opened(APIClient(), link(new)).status_code == 200
 
     def test_one_that_is_gone_is_refused_with_the_reason(self, workspace, session_client):
         old = invite(workspace)

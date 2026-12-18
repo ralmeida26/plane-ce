@@ -37,4 +37,5 @@ Plane's sign-up check refuses a new account made without the link, whatever the 
 - An admin can no longer copy a link to send by hand: TeamOS has no link to show, only its hash. Resend sends a new one by email.
 - The admin, not the person, chooses the name at first; the person changes it in their profile settings. An invitation sent without a name (before this change, or by Plane's API) asks for it on the link's page.
 - Links mailed before this change stop working: Plane's old page says so, and Resend sends a new one.
+- The token is in the email and nowhere else we write: the page sends it to the API in the JSON body, never in the API's address, so access logs and Plane's request log, which write every address, never hold it. The page's own address (`/invite/<token>`) is still requested from the web server when the link is opened.
 - Plane's own join view, its expiry and "gone" checks stay in their marked lines, unreachable while the old link is switched off; the reasons are shared with the new page (`invitations.gone_reason`).

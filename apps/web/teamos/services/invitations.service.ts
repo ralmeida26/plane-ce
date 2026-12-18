@@ -27,15 +27,18 @@ export class TeamosInvitationsService extends TeamosAPIService {
   }
 }
 
-/** The link in an invitation email (apps/api/plane/teamos/invite_links.py): open to anyone holding it. */
+/**
+ * The link in an invitation email (apps/api/plane/teamos/invite_links.py): open to anyone holding it. The token
+ * goes in the JSON body, never in the API's address, which access logs and the request log write (ADR 0022).
+ */
 export class TeamosInviteLinkService extends TeamosAPIService {
-  private path(token: string, action = "") {
-    return `/api/teamos/invite/${encodeURIComponent(token)}/${action}`;
+  private path(action = "") {
+    return `/api/teamos/invite/${action}`;
   }
 
-  /** The invitation, and what its holder does next. */
+  /** The invitation, and what its holder does next. A POST only to keep the token out of the address. */
   async details(token: string): Promise<TTeamosInviteLink> {
-    return this.read<TTeamosInviteLink>(this.path(token));
+    return this.send<TTeamosInviteLink>("post", this.path(), { token });
   }
 
   /** Someone new: the invited address's account, signed in and a member of the workspace. No code is mailed. */
@@ -43,11 +46,11 @@ export class TeamosInviteLinkService extends TeamosAPIService {
     token: string,
     account: { first_name?: string; last_name?: string; password?: string }
   ): Promise<TTeamosInviteJoined> {
-    return this.send<TTeamosInviteJoined>("post", this.path(token, "set-up/"), account);
+    return this.send<TTeamosInviteJoined>("post", this.path("set-up/"), { ...account, token });
   }
 
   /** The signed-in person, whose address the invitation is for, joins the workspace. */
   async join(token: string): Promise<TTeamosInviteJoined> {
-    return this.send<TTeamosInviteJoined>("post", this.path(token, "join/"));
+    return this.send<TTeamosInviteJoined>("post", this.path("join/"), { token });
   }
 }
