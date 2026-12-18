@@ -25,6 +25,7 @@ import hashlib
 import hmac
 import json
 import re
+import time
 from urllib.parse import urlencode, urlsplit
 
 from django.conf import settings
@@ -41,7 +42,9 @@ NOTION_EVENTS = ("page.created", "page.properties_updated", "page.content_update
 PULL_EVERY_MIN, PULL_EVERY_DEFAULT, PULL_EVERY_MAX = 5, 15, 24 * 60  # minutes between pulls
 MAX_PAGES = 10  # pages a pull reads from the source at most; the next pull goes on from there
 PAGE_SIZE = 100
-FETCH_TIMEOUT = 20  # seconds
+FETCH_TIMEOUT = 20  # seconds, to connect and between two parts of the answer
+FETCH_DEADLINE = 60  # seconds for the whole answer: a source that trickles it is cut off
+CHUNK = 64 * 1024
 MAX_RESPONSE = 5 * 1024 * 1024  # bytes a source may answer with
 HEADER_NAME = re.compile(r"^[A-Za-z0-9-]{1,100}$")
 PATH = re.compile(r"^[^{}\s]{1,200}$")
@@ -315,6 +318,32 @@ def notion_record(page):
 
 
 # ---- fetching ---------------------------------------------------------------------------------------
+def read_capped(response, host):
+    """The answer's body, read as it comes: refused once it passes MAX_RESPONSE, or takes over FETCH_DEADLINE
+    seconds in all, so a source can neither fill the memory nor hold a worker."""
+    too_big = SourceError(f"{host} answered with more than {MAX_RESPONSE // (1024 * 1024)} MB.")
+    try:
+        if int(response.headers.get("Content-Length") or 0) > MAX_RESPONSE:
+            raise too_big
+    except ValueError:
+        pass
+    deadline = time.monotonic() + FETCH_DEADLINE
+    parts, size = [], 0
+    try:
+        for part in response.iter_content(CHUNK):
+            size += len(part)
+            if size > MAX_RESPONSE:
+                raise too_big
+            if time.monotonic() > deadline:
+                raise SourceError(f"{host} took more than {FETCH_DEADLINE} seconds to answer.")
+            parts.append(part)
+    except SourceError:
+        raise
+    except Exception as problem:  # requests' network errors while reading
+        raise SourceError(f"{host} did not answer: {type(problem).__name__}.") from None
+    return b"".join(parts)
+
+
 def fetch_json(method, url, headers, body=None):
     """The source's answer as JSON, through Plane's SSRF-safe fetch. Raises SourceError with the reason."""
     host = urlsplit(url).hostname or url
@@ -327,13 +356,16 @@ def fetch_json(method, url, headers, body=None):
             headers={"Accept": "application/json", **headers},
             timeout=FETCH_TIMEOUT,
             json=body,
+            stream=True,
         )
     except ValueError as problem:  # an address inside the network, or not an address
         raise SourceError(f"{host} cannot be reached from here: {problem}.") from None
     except Exception as problem:  # requests' network errors
         raise SourceError(f"{host} did not answer: {type(problem).__name__}.") from None
-    if len(response.content or b"") > MAX_RESPONSE:
-        raise SourceError(f"{host} answered with more than {MAX_RESPONSE // (1024 * 1024)} MB.")
+    try:
+        content = read_capped(response, host)
+    finally:
+        response.close()
     if response.status_code in (401, 403):
         raise SourceError(
             f"{host} refused the hook's credentials ({response.status_code}): check them, and what they may read."
@@ -341,9 +373,9 @@ def fetch_json(method, url, headers, body=None):
     if response.status_code == 404:
         raise SourceError(f"{host} has nothing at that address (404), or the credentials may not read it.")
     if response.status_code >= 400:
-        raise SourceError(f"{host} answered {response.status_code}: {response.text[:300]}")
+        raise SourceError(f"{host} answered {response.status_code}: {content[:300].decode('utf-8', 'replace')}")
     try:
-        return response.json()
+        return json.loads(content)
     except ValueError:
         raise SourceError(f"{host} did not answer with JSON.") from None
 
