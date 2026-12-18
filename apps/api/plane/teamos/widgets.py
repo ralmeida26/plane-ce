@@ -103,10 +103,10 @@ def clean_filters(workspace, config, strict=True):
     assignee and overdue. Which projects it counts is its dashboard's (Dashboard.project), not its own: data()
     adds them."""
     period = config.get("period") or "all"
-    if period not in PERIODS:
+    if not isinstance(period, str) or period not in PERIODS:
         raise invalid("period", f"Period: choose one of {', '.join(PERIODS)}.")
     assignee = config.get("assignee") or "anyone"
-    if assignee not in ASSIGNEES:
+    if not isinstance(assignee, str) or assignee not in ASSIGNEES:
         raise invalid("assignee", f"Assignee: choose one of {', '.join(ASSIGNEES)}.")
     overdue = config.get("overdue", False)
     if not isinstance(overdue, bool):
@@ -231,7 +231,8 @@ class Option:
         if value is None:
             return self.default
         ids = [choice for choice, _ in self.choices]
-        if isinstance(value, bool) != isinstance(self.default, bool) or value not in ids:
+        # One of the choices as it is, of its own type: 10.0 equals 10 and True equals 1, but neither is a choice.
+        if not any(type(value) is type(choice) and value == choice for choice in ids):
             raise invalid(self.key, f"{self.label}: choose one of {', '.join(str(i).lower() for i in ids)}.")
         return value
 
@@ -943,7 +944,7 @@ for _kind in (
 
 
 def kind_of(key):
-    kind = KINDS.get(key)
+    kind = KINDS.get(key) if isinstance(key, str) else None
     if kind is None:
         raise invalid("kind", f'There is no widget kind "{key}". The kinds are: {", ".join(KINDS)}.')
     return kind
