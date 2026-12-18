@@ -258,7 +258,12 @@ export function AdminSetup({ workspaceSlug }: { workspaceSlug: string }) {
     if (!choice) return;
     tasksService.pickProject(workspaceSlug, choice).then(
       (answer) => {
-        setToast({ type: "success", title: "Picked the Tasks project", message: answer.done || undefined });
+        const done = answer.done.join("; ");
+        setToast({
+          type: "success",
+          title: "Picked the Tasks project",
+          message: done ? `${done.charAt(0).toUpperCase()}${done.slice(1)}.` : undefined,
+        });
         return setup.mutate();
       },
       (failure) => setToast({ type: "error", title: "Not picked", message: toTeamosError(failure).message })
