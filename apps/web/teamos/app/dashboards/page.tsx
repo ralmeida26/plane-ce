@@ -11,7 +11,7 @@ import { Button } from "@makeplane/propel/components/button";
 import { setToast } from "@plane/blocks/toast";
 import { renderFormattedDate } from "@plane/utils";
 import { PageHead } from "@/components/core/page-title";
-import { DashboardDialog } from "@/teamos/components/dashboards/common";
+import { DashboardDialog, projectLabel } from "@/teamos/components/dashboards/common";
 import { StructureTable, cell } from "@/teamos/components/structure/common";
 import { plural } from "@/teamos/components/format";
 import { dashboardsService } from "@/teamos/services/dashboards.service";
@@ -40,7 +40,7 @@ export default function DashboardsPage() {
           </Link>
           {d.description && <p className="text-body-xs-regular text-tertiary">{d.description}</p>}
         </td>
-        <td className={cell}>{d.project ? `${d.project.name} (${d.project.identifier})` : "All your projects"}</td>
+        <td className={cell}>{projectLabel(d.project, "All your projects")}</td>
         <td className={cell}>{d.mine ? "You" : (d.owner?.name ?? "Nobody (its owner left)")}</td>
         <td className={cell}>{d.sharing === "workspace" ? "Everyone in the workspace" : "Only you"}</td>
         <td className={cell}>{plural(d.widget_count, "widget")}</td>

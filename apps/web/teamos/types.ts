@@ -866,14 +866,20 @@ export type TTeamosWidget = {
   updated_at: string;
 };
 
+/** A dashboard's project: named to a viewer in it, hidden from anyone else (dashboards.py, project_dict). */
+export type TTeamosDashboardProject =
+  | { hidden?: false; id: string; name: string; identifier: string }
+  | { hidden: true; id?: undefined; name?: undefined; identifier?: undefined };
+
 /** A dashboard as the list gives it; GET of one adds its widgets. */
 export type TTeamosDashboard = {
   id: string;
   name: string;
   description: string;
   sharing: TTeamosSharing;
-  /** The one project its widgets count, picked when it is made; null: all the projects of whoever is looking. */
-  project: { id: string; name: string; identifier: string } | null;
+  /** The one project its widgets count, picked when it is made; null: all the projects of whoever is looking. A
+   * viewer not in that project is not told which it is (ADR 0010): { hidden: true }. */
+  project: TTeamosDashboardProject | null;
   owner: { id: string; name: string } | null;
   mine: boolean;
   can_edit: boolean;

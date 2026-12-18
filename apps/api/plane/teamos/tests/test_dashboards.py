@@ -184,7 +184,19 @@ class TestDashboards:
         shared = make(board["head"], name="Surveys", sharing="workspace", project=str(board["survey"].id))
         admin = client_for(board["admin"])
         kept = admin.patch(one(shared["id"]), {"name": "Kept", "project": str(board["survey"].id)}, format="json")
-        assert kept.status_code == 200 and kept.json()["dashboard"]["project"]["id"] == str(board["survey"].id)
+        assert kept.status_code == 200 and kept.json()["dashboard"]["project"] == {"hidden": True}
+        assert Dashboard.objects.get(id=shared["id"]).project_id == board["survey"].id
+
+    def test_its_project_is_counted_never_named_to_a_viewer_not_in_it(self, board):
+        """ADR 0010: Lena's shared dashboard counts Survey, which Hugo is not in: he is not told its name."""
+        shared = make(board["head"], name="Field work", sharing="workspace", project=str(board["survey"].id))
+        assert shared["project"]["identifier"] == "SRV"
+        handler = client_for(board["handler"])
+        listed = next(d for d in handler.get(LIST).json()["dashboards"] if d["id"] == shared["id"])
+        opened = handler.get(one(shared["id"])).json()["dashboard"]
+        for answer in (listed, opened):
+            assert answer["project"] == {"hidden": True}
+            assert "Survey" not in str(answer) and "SRV" not in str(answer)
 
     def test_deleting_takes_its_widgets(self, board):
         made = make(board["head"])
@@ -765,4 +777,3 @@ class TestMeasures:
         assert table["average_time"] == {"key": "columns", "value": "measures"}
         assert [o["key"] for o in kinds["count"]["options"]] == ["measure", "compare"]
         assert kinds["count"]["figures"] == [] and kinds["leaderboard"]["options"][0]["key"] == "measure"
-

@@ -104,19 +104,32 @@ def widget_dict(widget):
     }
 
 
-def project_dict(project):
+HIDDEN_PROJECT = {"hidden": True}
+
+
+def visible_project_ids(access):
+    return set(widgets.visible_projects(access.user, access.workspace).values_list("id", flat=True))
+
+
+def project_dict(project, visible_ids):
+    """The dashboard's project, named only to a viewer who is in it: to anyone else it is counted, never named
+    (ADR 0010), so they get {"hidden": true}."""
     if project is None:
         return None
+    if project.id not in visible_ids:
+        return dict(HIDDEN_PROJECT)
     return {"id": project.id, "name": project.name, "identifier": project.identifier}
 
 
-def dashboard_dict(access, dashboard, with_widgets=False, widget_count=None):
+def dashboard_dict(access, dashboard, with_widgets=False, widget_count=None, visible_ids=None):
+    if visible_ids is None and dashboard.project_id:
+        visible_ids = visible_project_ids(access)
     out = {
         "id": dashboard.id,
         "name": dashboard.name,
         "description": dashboard.description or "",
         "sharing": dashboard.sharing,
-        "project": project_dict(dashboard.project),
+        "project": project_dict(dashboard.project, visible_ids or set()),
         "owner": {"id": dashboard.owner_id, "name": person_name(dashboard.owner)} if dashboard.owner else None,
         "mine": dashboard.owner_id == access.user.id,
         "can_edit": may_edit(access, dashboard),
@@ -222,9 +235,10 @@ def list_dashboards(access):
     mine = [row for row in rows if row.owner_id == access.user.id]
     shared = [row for row in rows if row.owner_id != access.user.id]
     order = lambda row: row.name.lower()  # noqa: E731
+    visible_ids = visible_project_ids(access)
     return {
         "dashboards": [
-            dashboard_dict(access, row, widget_count=row.count)
+            dashboard_dict(access, row, widget_count=row.count, visible_ids=visible_ids)
             for row in sorted(mine, key=order) + sorted(shared, key=order)
         ],
         "templates": dashboard_templates.listed(access),

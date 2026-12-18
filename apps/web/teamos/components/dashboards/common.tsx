@@ -17,6 +17,7 @@ import type {
   TTeamosDashboard,
   TTeamosDashboardChoices,
   TTeamosDashboardInput,
+  TTeamosDashboardProject,
   TTeamosSharing,
   TTeamosWidget,
   TTeamosWidgetConfig,
@@ -139,6 +140,19 @@ export type TDashboardStart = { id: string; label: string; description?: string;
 
 /** The Project choice that means every project of whoever is looking. */
 const ALL_PROJECTS = "all";
+/** The choice that keeps a dashboard's project the person is not in, and so is not told (ADR 0010). */
+const HIDDEN_PROJECT = "hidden";
+
+/** A dashboard's project in words: its name, "A project you are not in", or what counting all of them is called. */
+export function projectLabel(project: TTeamosDashboardProject | null, all: string): string {
+  if (!project) return all;
+  if (project.hidden) return "A project you are not in";
+  return `${project.name} (${project.identifier})`;
+}
+
+/** The value of the dashboard's project in the project choice. */
+const projectValue = (project: TTeamosDashboardProject | null) =>
+  !project ? ALL_PROJECTS : project.hidden ? HIDDEN_PROJECT : project.id;
 
 /** The start's part of a new dashboard's POST. */
 const startInput = (start: string): TTeamosDashboardInput =>
@@ -177,9 +191,7 @@ export function DashboardDialog({
     setName(dashboard?.name ?? starts.find((s) => s.id === firstStart)?.name ?? "");
     setDescription(dashboard?.description ?? "");
     setSharing(dashboard?.sharing ?? "private");
-    setProject(
-      dashboard ? (dashboard.project?.id ?? ALL_PROJECTS) : projectOf(starts.find((s) => s.id === firstStart))
-    );
+    setProject(dashboard ? projectValue(dashboard.project) : projectOf(starts.find((s) => s.id === firstStart)));
     setStart(firstStart);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the starts are read when the dialog opens
   }, [open, dashboard, firstStart]);
@@ -187,10 +199,8 @@ export function DashboardDialog({
   const projectOptions = [
     { value: ALL_PROJECTS, label: "All your projects" },
     ...choices.projects.map((p) => ({ value: p.id, label: `${p.name} (${p.identifier})` })),
-    // A dashboard's project the person is not in (an admin keeping a shared one) stays a choice.
-    ...(dashboard?.project && !choices.projects.some((p) => p.id === dashboard.project?.id)
-      ? [{ value: dashboard.project.id, label: `${dashboard.project.name} (${dashboard.project.identifier})` }]
-      : []),
+    // A dashboard's project the person is not in (an admin keeping a shared one) stays a choice, unnamed.
+    ...(dashboard?.project?.hidden ? [{ value: HIDDEN_PROJECT, label: projectLabel(dashboard.project, "") }] : []),
   ];
   const projectOf = (s: TDashboardStart | undefined) =>
     s?.project && choices.projects.some((p) => p.id === s.project) ? s.project : ALL_PROJECTS;
@@ -215,7 +225,7 @@ export function DashboardDialog({
           name,
           description: description.trim() || null,
           ...(owns && (!dashboard || sharing !== dashboard.sharing) ? { sharing } : {}),
-          ...(!dashboard || project !== (dashboard.project?.id ?? ALL_PROJECTS)
+          ...(!dashboard || project !== projectValue(dashboard.project)
             ? { project: project === ALL_PROJECTS ? null : project }
             : {}),
           ...(dashboard ? {} : startInput(start)),

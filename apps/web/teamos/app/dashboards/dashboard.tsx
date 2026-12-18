@@ -19,6 +19,7 @@ import {
   WidgetBody,
   WidgetDialog,
   heightWords,
+  projectLabel,
 } from "@/teamos/components/dashboards/common";
 import { StructureDialog } from "@/teamos/components/structure/common";
 import { toTeamosError } from "@/teamos/services/api.service";
@@ -50,9 +51,9 @@ function DashboardInfo({ dashboard }: { dashboard: TTeamosDashboardDetail["dashb
       <h1 className="text-h4-semibold text-primary">{dashboard.name}</h1>
       {dashboard.description && <p className="text-body-sm-regular text-secondary">{dashboard.description}</p>}
       <p className="text-body-sm-medium text-secondary">
-        {dashboard.project
-          ? `Counts ${dashboard.project.name} (${dashboard.project.identifier})`
-          : "Counts all the projects of whoever is looking"}
+        {dashboard.project?.hidden
+          ? "Counts a project you are not a member of, so its widgets show you nothing"
+          : `Counts ${projectLabel(dashboard.project, "all the projects of whoever is looking")}`}
       </p>
       <p className="text-body-xs-regular text-tertiary">
         {dashboard.mine ? "Yours. " : `${dashboard.owner?.name ?? "Its owner left"}'s. `}
