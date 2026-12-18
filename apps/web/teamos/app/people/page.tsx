@@ -219,7 +219,6 @@ function PeoplePage() {
   const router = useRouter();
   const { getPeople, getError, fetchPeople, cancelPlannedMove } = useTeamosPeople();
   useSWR(slug ? `TEAMOS_PEOPLE_${slug}` : null, () => fetchPeople(slug), {
-    revalidateIfStale: false,
     revalidateOnFocus: false,
   });
   const people = getPeople(slug);

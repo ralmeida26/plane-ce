@@ -112,7 +112,6 @@ function StructurePage() {
   const view: TRolesView = searchParams.get("view") === "list" ? "list" : "lines";
   const { getStructure, getError, fetchStructure } = useTeamosStructure();
   useSWR(slug ? `TEAMOS_STRUCTURE_${slug}` : null, () => fetchStructure(slug), {
-    revalidateIfStale: false,
     revalidateOnFocus: false,
   });
   const structure = getStructure(slug);
