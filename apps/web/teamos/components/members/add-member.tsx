@@ -26,7 +26,8 @@ import { setToast } from "@plane/blocks/toast";
 import { SendWorkspaceInvitationModal } from "@/components/workspace/members";
 import type { TSendWorkspaceInvitationModalProps } from "@/components/workspace/members/invite-modal";
 import { useMember } from "@/hooks/store/use-member";
-import { useTeamosIsSuperAdmin } from "@/teamos/components/members/instance-admin";
+import { useTeamosAdminRules, useTeamosIsSuperAdmin } from "@/teamos/components/members/instance-admin";
+import { EUserPermissions } from "@plane/constants";
 import { useTeamosPeople, useTeamosStructure } from "@/teamos/hooks/use-teamos";
 import { toTeamosError } from "@/teamos/services/api.service";
 import type { TTeamosStructure } from "@/teamos/types";
@@ -158,6 +159,8 @@ function AddMemberForm({
     setAdding(null);
   };
   const isSuperAdmin = useTeamosIsSuperAdmin(slug);
+  // Only an instance admin invites someone as Admin (invitations.py): anyone else is not offered it.
+  const { canMakeAdmin } = useTeamosAdminRules(slug, EUserPermissions.MEMBER);
   const remove = (row: number) => {
     setForms((now) => now.filter((_, index) => index !== row));
     setAdding(null);
@@ -229,6 +232,7 @@ function AddMemberForm({
                 structure={structure}
                 editor={editor}
                 superAdmin={isSuperAdmin}
+                canMakeAdmin={canMakeAdmin}
                 form={form}
                 number={forms.length > 1 ? row + 1 : null}
                 adding={adding?.row === row ? adding.kind : null}
@@ -282,6 +286,8 @@ type TPersonFieldsProps = {
   editor: boolean;
   /** The signed-in user is the super admin, who alone invites a super user (ADR 0023). */
   superAdmin: boolean;
+  /** The signed-in user is an instance admin, who alone invites someone as Admin. */
+  canMakeAdmin: boolean;
   form: TForm;
   /** Person 1, 2, …: shown when there are several. */
   number: number | null;
@@ -303,7 +309,12 @@ function PersonFields({ number, onRemove, ...props }: TPersonFieldsProps) {
         </legend>
       )}
       <WhoFields form={props.form} onChange={props.onChange} />
-      <AccessFields superAdmin={props.superAdmin} form={props.form} onChange={props.onChange} />
+      <AccessFields
+        superAdmin={props.superAdmin}
+        canMakeAdmin={props.canMakeAdmin}
+        form={props.form}
+        onChange={props.onChange}
+      />
       <PlaceFields {...props} />
       <ReportsToFields {...props} />
     </fieldset>
@@ -340,7 +351,13 @@ function WhoFields({ form, onChange }: Pick<TPersonFieldsProps, "form" | "onChan
 }
 
 /** What they may do in Plane, and (for the super admin to choose) whether they are a super user. */
-function AccessFields({ superAdmin, form, onChange }: Pick<TPersonFieldsProps, "superAdmin" | "form" | "onChange">) {
+function AccessFields({
+  superAdmin,
+  canMakeAdmin,
+  form,
+  onChange,
+}: Pick<TPersonFieldsProps, "superAdmin" | "canMakeAdmin" | "form" | "onChange">) {
+  const options = canMakeAdmin ? ACCESS : ACCESS.filter((option) => option.value !== ADMIN);
   return (
     <>
       <SelectField<string>
@@ -353,7 +370,7 @@ function AccessFields({ superAdmin, form, onChange }: Pick<TPersonFieldsProps, "
           // Not invited as Admin any more: not a super user either.
           onChange(access === ADMIN ? { access } : { access, superUser: false });
         }}
-        options={ACCESS}
+        options={options}
       />
       {superAdmin && form.access === ADMIN && (
         <div title={SUPER_USER_HINT}>
@@ -379,7 +396,7 @@ function PlaceFields({
   onAdding,
   onChange,
   onAdded,
-}: Omit<TPersonFieldsProps, "superAdmin" | "number" | "onRemove">) {
+}: Omit<TPersonFieldsProps, "superAdmin" | "canMakeAdmin" | "number" | "onRemove">) {
   const roles = structure.roles.filter((r) => r.department_id === form.departmentId && r.is_active);
   const levelName = (levelId: string) => structure.levels.find((l) => l.id === levelId)?.name ?? "";
   return (
@@ -449,7 +466,7 @@ function ReportsToFields({
   onAdding,
   onChange,
   onAdded,
-}: Omit<TPersonFieldsProps, "superAdmin" | "number" | "onRemove">) {
+}: Omit<TPersonFieldsProps, "superAdmin" | "canMakeAdmin" | "number" | "onRemove">) {
   const rank = (levelId: string) => structure.levels.find((l) => l.id === levelId)?.rank ?? 0;
   const departmentName = (id: string) => structure.departments.find((d) => d.id === id)?.name ?? "";
   const role = structure.roles.find((r) => r.id === form.roleId);
