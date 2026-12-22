@@ -27,7 +27,10 @@ import {
   useWorkspaceNavigationPreferences,
 } from "@/hooks/use-navigation-preferences";
 import { SidebarItemBase } from "./sidebar-item";
-import { TeamosSidebarItems } from "@/teamos/components/sidebar-items"; // TEAMOS: the TeamOS pages
+// TEAMOS: begin (the TeamOS pages, and no Stickies item)
+// import { TeamosSidebarItems } from "@/teamos/components/sidebar-items";
+import { TEAMOS_SHOWS_STICKIES, TeamosSidebarItems } from "@/teamos/components/sidebar-items";
+// TEAMOS: end
 
 export const SidebarMenuItems = observer(function SidebarMenuItems() {
   // routers
@@ -55,7 +58,10 @@ export const SidebarMenuItems = observer(function SidebarMenuItems() {
 
     // Add personal items based on preferences with their sort_order
     const stickiesItem = WORKSPACE_SIDEBAR_STATIC_NAVIGATION_ITEMS["stickies"];
-    if (personalPreferences.items.stickies?.enabled && stickiesItem) {
+    // TEAMOS: begin (TeamOS has no Stickies item in the sidebar)
+    // if (personalPreferences.items.stickies?.enabled && stickiesItem) {
+    if (TEAMOS_SHOWS_STICKIES && personalPreferences.items.stickies?.enabled && stickiesItem) {
+      // TEAMOS: end
       personalItems.push({
         ...stickiesItem,
         sort_order: personalPreferences.items.stickies.sort_order,

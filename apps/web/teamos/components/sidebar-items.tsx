@@ -12,7 +12,6 @@ import { ListItem, ListItemLabel } from "@makeplane/propel/components/list";
 import { ListItemLink } from "@makeplane/propel/elements/list";
 import {
   AutoReminderOutline,
-  BuildingOutline,
   DashboardsOutline,
   HierarchyOutline,
   MembersOutline,
@@ -31,7 +30,7 @@ import type { TTeamosPermission } from "@/teamos/types";
 type TeamosSidebarItem = {
   key: string;
   label: string;
-  /** The page's address inside the workspace, as Plane writes its own: "/teamos/". */
+  /** The page's address inside the workspace, as Plane writes its own: "/teamos/people/". */
   href: string;
   /** Plane's workspace roles that see the item. The page itself checks again what each person may do. */
   access: EUserWorkspaceRoles[];
@@ -42,18 +41,13 @@ type TeamosSidebarItem = {
   permission?: TTeamosPermission;
 };
 
+/** Whether Plane's own "Stickies" item shows in the sidebar: TeamOS leaves it out (and out of "Customize navigation"). */
+export const TEAMOS_SHOWS_STICKIES = false;
+
 const EVERYONE = [EUserWorkspaceRoles.ADMIN, EUserWorkspaceRoles.MEMBER, EUserWorkspaceRoles.GUEST];
 
 /** The TeamOS pages in Plane's sidebar, in this order, after Plane's own. Each feature adds its page here. */
 export const TEAMOS_SIDEBAR_ITEMS: TeamosSidebarItem[] = [
-  {
-    key: "teamos",
-    label: "TeamOS",
-    href: "/teamos/",
-    access: EVERYONE,
-    icon: <BuildingOutline className="size-4 flex-shrink-0" />,
-    exact: true,
-  },
   {
     key: "teamos-notifications",
     label: "Notifications",
