@@ -11,6 +11,7 @@ import { cn } from "@plane/utils";
 const GAP_X = 24;
 const GAP_Y = 64;
 const PAD = 32;
+/** How far out one zooms, unless the whole chart needs less to fit its frame. */
 const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 2;
 
@@ -20,7 +21,12 @@ export type TCanvasNode<T> = { id: string; parentId: string | null; item: T };
 type TView = { x: number; y: number; k: number };
 type TPlaced<T> = { node: TCanvasNode<T>; x: number; y: number; depth: number; children: TPlaced<T>[] };
 
-const clamp = (k: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, k));
+/** The zoom at which the whole chart is in its frame, however wide it is; never more than 100%. */
+const fitZoom = (frame: HTMLElement, chart: { width: number; height: number }) =>
+  Math.max(
+    Number.EPSILON,
+    Math.min((frame.clientWidth - PAD) / chart.width, (frame.clientHeight - PAD) / chart.height, 1)
+  );
 
 /** The tree of the nodes: each one's children, in the order given, and the tops. */
 export function useCanvasTree<T>(nodes: TCanvasNode<T>[]) {
@@ -164,13 +170,13 @@ export function ChartCanvas<T>({
   const fit = useCallback(() => {
     const frame = viewport.current;
     if (!frame) return;
-    const k = clamp(Math.min((frame.clientWidth - PAD) / chart.width, (frame.clientHeight - PAD) / chart.height, 1));
+    const k = fitZoom(frame, chart);
     setView({
       k,
       x: (frame.clientWidth - chart.width * k) / 2,
       y: Math.max(0, (frame.clientHeight - chart.height * k) / 2),
     });
-  }, [chart.width, chart.height]);
+  }, [chart]);
 
   // The whole chart on screen the first time it is drawn, and each time the page asks.
   useLayoutEffect(() => {
@@ -181,15 +187,22 @@ export function ChartCanvas<T>({
   }, [fit, fitKey, chart.placed.length]);
 
   /** Zoom by `factor`, keeping the point (px, py) of the frame where it is. */
-  const zoomAt = useCallback((factor: number, px?: number, py?: number) => {
-    const frame = viewport.current;
-    setView((now) => {
-      const k = clamp(now.k * factor);
-      const cx = px ?? (frame ? frame.clientWidth / 2 : 0);
-      const cy = py ?? (frame ? frame.clientHeight / 2 : 0);
-      return { k, x: cx - ((cx - now.x) * k) / now.k, y: cy - ((cy - now.y) * k) / now.k };
-    });
-  }, []);
+  const zoomAt = useCallback(
+    (factor: number, px?: number, py?: number) => {
+      const frame = viewport.current;
+      if (!frame) return;
+      const whole = fitZoom(frame, chart);
+      setView((now) => {
+        // As far out as the whole chart, and never a jump in when it is already further out (a branch was folded).
+        const least = Math.min(MIN_ZOOM, whole, now.k);
+        const k = Math.min(MAX_ZOOM, Math.max(least, now.k * factor));
+        const cx = px ?? frame.clientWidth / 2;
+        const cy = py ?? frame.clientHeight / 2;
+        return { k, x: cx - ((cx - now.x) * k) / now.k, y: cy - ((cy - now.y) * k) / now.k };
+      });
+    },
+    [chart]
+  );
 
   // The wheel pans; with Ctrl or ⌘ (and a trackpad's pinch) it zooms. Not passive, so the page does not scroll too.
   useEffect(() => {

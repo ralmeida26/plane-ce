@@ -122,7 +122,7 @@ for (const key of KEYS) {
 /**
  * Someone who may edit the chart (the company's HR officer, else its admin) adds a level, a department
  * and a role, changes a permission, is refused with the reason when a level still has a role on it, and
- * retires all three again.
+ * removes all three again.
  */
 test("Org structure, changed by an editor", async ({ scenario, signedIn }) => {
   const editor = scenario.people.find((p) => mayEdit(p));
@@ -156,7 +156,7 @@ test("Org structure, changed by an editor", async ({ scenario, signedIn }) => {
 
   await page.getByRole("tab", { name: "Roles" }).click();
   const roles = page.getByRole("region", { name: "Roles" });
-  // The list is where a role is edited and retired; the view stays when the tab changes.
+  // The list is where a role is edited and deleted; the view stays when the tab changes.
   await roles.getByRole("button", { name: "List" }).click();
   await page.getByRole("button", { name: "Add a role" }).click();
   const dialog = page.getByRole("dialog", { name: "Add a role" });
@@ -197,7 +197,7 @@ test("Org structure, changed by an editor", async ({ scenario, signedIn }) => {
   await expect(cellOf).toContainText("No · role");
 
   await page.getByRole("tab", { name: "Roles" }).click();
-  await page.getByRole("button", { name: `Retire the role ${role}` }).click();
+  await page.getByRole("button", { name: `Delete the role ${role}` }).click();
   await expect(row).toHaveCount(0);
   await page.getByRole("tab", { name: "Departments" }).click();
   await page.getByRole("button", { name: `Retire the department ${department}` }).click();
@@ -275,8 +275,9 @@ test("Org structure, a chart of 50 roles", async ({ scenario, signedIn }) => {
   await roles.getByRole("button", { name: "Expand all" }).click();
   await expect(box(tree, `Staff 7.6 ${tag}`)).toBeVisible();
 
-  // Zoom in and out, and pan by dragging the background.
+  // Zoom in and out, and pan by dragging the background. A chart this wide fits below the usual least zoom, 20%.
   const zoom = roles.getByRole("button", { name: /^Zoom: \d+%/ });
+  expect(Number.parseInt((await zoom.textContent())!, 10)).toBeLessThan(20);
   const before = await zoom.textContent();
   await roles.getByRole("button", { name: "Zoom in" }).click();
   await expect(zoom).not.toHaveText(before!);
