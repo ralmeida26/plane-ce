@@ -83,10 +83,48 @@ def template_for(project, template_id):
     return templates.filter(is_default=True).first()
 
 
+def members_with_addresses(project, addresses):
+    """(ids, unknown): Plane's ids of the members who can be assigned in the project and have these
+    addresses (in any case), in order and once each; and the addresses nobody there has."""
+    from .work_item_templates import assignable
+
+    members = {m.member.email.lower(): str(m.member_id) for m in assignable(project)}
+    unknown = [a for a in addresses if a.lower() not in members]
+    ids = list(dict.fromkeys(members[a.lower()] for a in addresses if a.lower() in members))
+    return ids, unknown
+
+
+def nobody_with(project, unknown):
+    return f"Assignees: nobody who can be assigned in the {project.name} project has the address {', '.join(unknown)}."
+
+
+def assign_by_address(request, project, given):
+    """None, or a Response with the reason. The public API's "teamos.assignee_emails" (a list of addresses):
+    the members with them are added to the request's "assignees", before Plane reads it, so a sender that
+    knows people by their address need not look up their ids."""
+    raw = given.get("assignee_emails")
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not all(isinstance(a, str) for a in raw):
+        return refusal('"teamos.assignee_emails" must be a list of addresses: ["ana@example.com", …].')
+    addresses = [a.strip() for a in raw if a.strip()]
+    ids, unknown = members_with_addresses(project, addresses)
+    if unknown:
+        return refusal(nobody_with(project, unknown))
+    if not isinstance(request.data, dict):
+        return refusal('Send "teamos.assignee_emails" in a JSON body.')
+    named = request.data.get("assignees")
+    if named is not None and not isinstance(named, list):
+        return refusal('"assignees" must be a list of member ids.')
+    request.data["assignees"] = list(dict.fromkeys([str(a) for a in named or []] + ids))
+    return None
+
+
 def check_create(request, project, api=False):
     """(None, Fields) for a new work item of the project, or (a Response with the reason, None): 403 when the
     org chart does not let the person create tickets, 400 when a value does not fit or the template's rules are
-    not met (create_rules.py). api: the public API's request, which names assignees as "assignees"."""
+    not met (create_rules.py). api: the public API's request, which names assignees as "assignees", or by
+    their addresses in "teamos.assignee_emails" (assign_by_address)."""
     access = create_rules.access_of(request.user, project.workspace)
     if refusal_ := create_rules.refuse_work_item(access):
         return refusal_, None
@@ -95,6 +133,8 @@ def check_create(request, project, api=False):
         given = {}
     if not isinstance(given, dict):
         return refusal('"teamos" must be an object: {"template_id": …, "values": {field key: value}}.'), None
+    if api and (refusal_ := assign_by_address(request, project, given)):
+        return refusal_, None
     raw_id, values = given.get("template_id"), given.get("values") or {}
     if not isinstance(values, dict):
         return refusal('"teamos.values" must be an object: {field key: value}.'), None

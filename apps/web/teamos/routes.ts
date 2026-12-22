@@ -42,11 +42,13 @@ export const teamosRoutes: RouteConfigEntry[] = [
           route(":workspaceSlug/teamos/admin", `${OURS}/admin/page.tsx`),
         ]),
       ]),
-      // In Plane's project settings, beside its own pages: the project's work item templates and inbound webhooks.
+      // In Plane's project settings, beside its own pages: the project's work item templates, its API request
+      // and its inbound webhooks.
       layout(PLANE_SETTINGS, [
         layout(PLANE_PROJECT_SETTINGS, [
           layout(PLANE_ONE_PROJECT_SETTINGS, [
             route(":workspaceSlug/settings/projects/:projectId/templates", `${OURS}/templates/page.tsx`),
+            route(":workspaceSlug/settings/projects/:projectId/api", `${OURS}/work-item-api/page.tsx`),
             route(":workspaceSlug/settings/projects/:projectId/hooks", `${OURS}/hooks/page.tsx`),
             route(":workspaceSlug/settings/projects/:projectId/hooks/:hookId", `${OURS}/hooks/hook.tsx`),
           ]),

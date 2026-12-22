@@ -201,3 +201,57 @@ class TestOtherCreateViews:
         )
         assert answer.status_code == 403
         assert answer.json()["error_code"] == "MAY_NOT_CREATE"
+
+
+@pytest.mark.django_db
+class TestAssigneesByAddress:
+    """The public API's "teamos.assignee_emails": members named by their address, not their id."""
+
+    def url(self, claims):
+        return f"/api/v1/workspaces/harbour/projects/{claims['project'].id}/work-items/"
+
+    def post(self, claims, **body):
+        return api_client(claims, "handler").post(self.url(claims), {"name": "From the API", **body}, format="json")
+
+    def assigned(self, answer):
+        return {str(a) for a in Issue.objects.get(id=answer.json()["id"]).assignees.values_list("id", flat=True)}
+
+    def test_an_address_assigns_its_member(self, claims):
+        answer = self.post(claims, teamos={"assignee_emails": [claims["head"].email.upper()]})
+        assert answer.status_code == 201, answer.json()
+        assert self.assigned(answer) == {str(claims["head"].id)}
+
+    def test_addresses_join_the_ids_given_once_each(self, claims):
+        answer = self.post(
+            claims,
+            assignees=[str(claims["head"].id)],
+            teamos={"assignee_emails": [claims["head"].email, claims["handler"].email]},
+        )
+        assert answer.status_code == 201, answer.json()
+        assert self.assigned(answer) == {str(claims["head"].id), str(claims["handler"].id)}
+
+    def test_an_address_nobody_in_the_project_has_is_refused(self, claims):
+        answer = self.post(claims, teamos={"assignee_emails": [claims["head"].email, "nobody@example.com"]})
+        assert answer.status_code == 400
+        assert answer.json()["error"] == (
+            "Assignees: nobody who can be assigned in the Claims project has the address nobody@example.com."
+        )
+        assert not Issue.objects.exists()
+
+    def test_not_a_list_of_addresses_is_refused(self, claims):
+        answer = self.post(claims, teamos={"assignee_emails": claims["head"].email})
+        assert answer.status_code == 400
+        assert answer.json()["error"] == (
+            '"teamos.assignee_emails" must be a list of addresses: ["ana@example.com", …].'
+        )
+        assert not Issue.objects.exists()
+
+    def test_the_templates_assignee_rule_counts_them(self, claims):
+        template(claims, is_default=True, assignee_role_ids=[str(claims["handler_role"].id)], assignee_required=True)
+        values = {"values": {"workshop_name": "Pier"}}
+        refused = self.post(claims, teamos={**values, "assignee_emails": [claims["head"].email]})
+        assert refused.status_code == 400
+        assert refused.json()["error"].endswith("and Head does not hold that role.")
+        made = self.post(claims, teamos={**values, "assignee_emails": [claims["handler"].email]})
+        assert made.status_code == 201, made.json()
+        assert self.assigned(made) == {str(claims["handler"].id)}

@@ -395,10 +395,14 @@ function summary(data: TTeamosTemplates, template: TTeamosTemplate): string {
   return parts.join(" · ") || "—";
 }
 
+/** The SWR key of a project's templates, which the API page reads too. */
+export const templatesKey = (workspaceSlug: string, projectId: string) =>
+  `TEAMOS_TEMPLATES_${workspaceSlug}_${projectId}`;
+
 export function TeamosProjectTemplates({ workspaceSlug, projectId }: { workspaceSlug: string; projectId: string }) {
-  const key = `TEAMOS_TEMPLATES_${workspaceSlug}_${projectId}`;
-  const { data, error, mutate } = useSWR(workspaceSlug && projectId ? key : null, () =>
-    service.list(workspaceSlug, projectId)
+  const { data, error, mutate } = useSWR(
+    workspaceSlug && projectId ? templatesKey(workspaceSlug, projectId) : null,
+    () => service.list(workspaceSlug, projectId)
   );
   const [editing, setEditing] = useState<TTeamosTemplate | "new" | null>(null);
 

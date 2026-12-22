@@ -6,6 +6,8 @@ A sender that posts its own JSON, not Plane's, uses an inbound webhook of the pr
 
 The scenario `teamos/e2e/scenarios/public-api.spec.ts` sends the requests below, as a sender would, and checks each answer quoted here.
 
+Each project writes this request out for you, from its own templates: project settings › **API** ([web.md](web.md#api)).
+
 ## What a sender needs
 
 - **A person, and their key.** A Plane API key belongs to a person, not to a workspace or a project. Plane calls them access tokens: Profile settings › Personal Access Tokens (`/settings/profile/api-tokens`), "Add access token", a title, a description and an expiry (1 week, 1 month, 3 months, 1 year, a date of its own, or "Never expires"), then "Generate token". Plane shows the token once and never again; keep it in the sender's own secret store, never in code, a document or a ticket. Whatever the sender creates is the key's person's doing: they are its creator, Plane's activity says so, and the org chart's rules are theirs.
@@ -32,6 +34,7 @@ curl -sS -X POST "https://plane.example.com/api/v1/workspaces/claims-company/pro
     "external_source": "website-form",
     "external_id": "form-48213",
     "teamos": {
+      "assignee_emails": ["hugo@example.com"],
       "values": { "workshop_name": "Harbour Motors", "cover": "Property" }
     }
   }'
@@ -40,6 +43,7 @@ curl -sS -X POST "https://plane.example.com/api/v1/workspaces/claims-company/pro
 - `PLANE_API_KEY` and `PROJECT_ID` are the sender's own; the address is the installation's (`WEB_URL` in its env file). `/issues/` is the same endpoint under Plane's older name.
 - Plane's own fields: `name` (required), `description_html`, `state` (a state's id; none: the project's default state), `priority` (`urgent`, `high`, `medium`, `low`, `none`), `assignees` and `labels` (ids; no assignee: the project's default assignee, if it has one), `start_date` and `target_date` (`YYYY-MM-DD`), `parent` (a work item's id), `external_source` and `external_id`.
 - **`teamos`**, ours: `{"template_id": "<a template of the project>", "values": {"<field key>": <value>, …}}`, the same object Plane's create form sends. No `template_id`: the project's default template applies, as for a quick add; a project with no template has no fields, and values sent to it are refused. Each value as its field's type takes it: text, up to 2000 characters; a number, or a string of one; a date, `YYYY-MM-DD`; a choice, an option's label in any case, or its id; a person, a member's id; a checkbox, `true` or `false`. `""` or `null` leaves a field empty.
+- **`teamos.assignee_emails`**, ours: people to assign by their address, a list such as `["hugo@example.com"]`, in any case, for a sender that knows people by their address rather than by their id. Each must be someone who can be assigned in the project; they join any `assignees` given (each once), before Plane reads them, so the template's assignee rule counts them. An address nobody there has is refused, and nothing is created: `Assignees: nobody who can be assigned in the Claims project has the address nobody@example.com.`; not a list: `"teamos.assignee_emails" must be a list of addresses: ["ana@example.com", …].` Only the create request takes it; a `PATCH` assigns by id.
 - **The answer** is Plane's: `201` with the work item (its `id`, `sequence_id`, `created_by` and the rest). Its fields are kept as data, searchable and shown on the work item ([backend.md](backend.md#a-work-items-fields)).
 
 ## Sending again without making two
