@@ -12,17 +12,51 @@ import { SelectField } from "@makeplane/propel/components/select-field";
 import { setToast } from "@plane/blocks/toast";
 import { ChartCanvas, useCanvasTree } from "@/teamos/components/chart/chart-canvas";
 import type { TCanvasNode } from "@/teamos/components/chart/chart-canvas";
+import { DEPARTMENT_BOX_CLASS, DepartmentBox } from "@/teamos/components/chart/department-box";
 import { useTeamosStructure } from "@/teamos/hooks/use-teamos";
-import type { TTeamosRole, TTeamosStructure } from "@/teamos/types";
+import type { TTeamosDepartment, TTeamosRole, TTeamosStructure } from "@/teamos/types";
 import { StructureDialog } from "./common";
 
 const NONE = "none";
 
 type TMove = { role: TTeamosRole; to: TTeamosRole | null };
 
+/** A box of the role chart: a role, or a department's own box over the roles of it where it starts. */
+type TRoleBox = { kind: "role"; role: TTeamosRole } | { kind: "department"; department: TTeamosDepartment };
+
+/** The id of the box of a department that starts under a role. */
+const departmentBoxId = (departmentId: string, underRoleId: string) => `department:${departmentId}:${underRoleId}`;
+
+/**
+ * The roles as boxes, in the order given, each under the role it reports to. Where a role's department is not that
+ * of the role it reports to, the department starts there: one box of its own stands over the roles of it under that
+ * role, as on My chart. A top reports to no one, so no department starts there.
+ */
+function roleBoxes(roles: TTeamosRole[], departments: TTeamosDepartment[]): TCanvasNode<TRoleBox>[] {
+  const roleById = new Map(roles.map((role) => [role.id, role]));
+  const departmentById = new Map(departments.map((department) => [department.id, department]));
+  const drawn = new Set<string>();
+  const out: TCanvasNode<TRoleBox>[] = [];
+  for (const role of roles) {
+    let parentId = role.reports_to_role_id;
+    const above = parentId ? roleById.get(parentId) : undefined;
+    const department = departmentById.get(role.department_id);
+    if (above && department && above.department_id !== department.id) {
+      parentId = departmentBoxId(department.id, above.id);
+      if (!drawn.has(parentId)) {
+        drawn.add(parentId);
+        out.push({ id: parentId, parentId: above.id, item: { kind: "department", department } });
+      }
+    }
+    out.push({ id: role.id, parentId, item: { kind: "role", role } });
+  }
+  return out;
+}
+
 /**
  * Structure › Roles as reporting lines: the role map as a chart (chart-canvas.tsx), each role under the role it
- * reports to; the tops, and each role's roles, by level and then by name. The instance admin, who alone edits the
+ * reports to, with a department's own box where one starts; the tops, and each role's roles, by level and then by
+ * name. The instance admin, who alone edits the
  * structure, moves a role under another by dragging it there, or from the side panel; a confirmation says what
  * changes before the server checks and saves it (structure.py, RoleDetail).
  */
@@ -35,20 +69,17 @@ export function RoleChart({ workspaceSlug, structure }: { workspaceSlug: string;
 
   const rank = useMemo(() => new Map(structure.levels.map((level) => [level.id, level.rank])), [structure.levels]);
   const rankOf = useCallback((role: TTeamosRole) => rank.get(role.level_id) ?? Number.POSITIVE_INFINITY, [rank]);
-  const nodes = useMemo<TCanvasNode<TTeamosRole>[]>(
-    () =>
-      sortBy(structure.roles, [rankOf, (role) => role.name.toLowerCase()]).map((role) => ({
-        id: role.id,
-        parentId: role.reports_to_role_id,
-        item: role,
-      })),
-    [structure.roles, rankOf]
+  const roleById = useMemo(() => new Map(structure.roles.map((role) => [role.id, role])), [structure.roles]);
+  const nodes = useMemo(
+    () => roleBoxes(sortBy(structure.roles, [rankOf, (role) => role.name.toLowerCase()]), structure.departments),
+    [structure.roles, structure.departments, rankOf]
   );
   const tree = useCanvasTree(nodes);
   const departmentName = (id: string) => structure.departments.find((d) => d.id === id)?.name ?? "";
   const levelName = (id: string) => structure.levels.find((l) => l.id === id)?.name ?? "";
-  const selectedRole = selected ? tree.byId.get(selected)?.item : undefined;
-  const underCount = (id: string) => tree.under(id).length;
+  const selectedRole = selected ? roleById.get(selected) : undefined;
+  /** How many roles are under this one; a department's box is not one. */
+  const underCount = (id: string) => tree.under(id).filter((n) => n.item.kind === "role").length;
 
   /** May `role` report to `target`: a role on a higher level, active, and neither itself nor one under it. */
   const mayReportTo = (role: TTeamosRole, target: TTeamosRole) =>
@@ -61,7 +92,10 @@ export function RoleChart({ workspaceSlug, structure }: { workspaceSlug: string;
     if (!move) return;
     await change(workspaceSlug, "patch", `roles/${move.role.id}/`, { reports_to_role_id: move.to?.id ?? null });
     // Its new branch stays open, so the role is seen where it went.
-    if (move.to) setCollapsed((now) => new Set([...now].filter((id) => id !== move.to?.id)));
+    if (move.to) {
+      const open = new Set([move.to.id, departmentBoxId(move.role.department_id, move.to.id)]);
+      setCollapsed((now) => new Set([...now].filter((id) => !open.has(id))));
+    }
     setSelected(move.role.id);
     setToast({
       type: "success",
@@ -79,33 +113,34 @@ export function RoleChart({ workspaceSlug, structure }: { workspaceSlug: string;
         tree={tree}
         boxWidth={232}
         boxHeight={84}
-        labelOf={(role) => `${role.name}, ${departmentName(role.department_id)}, ${levelName(role.level_id)}`}
-        nameOf={(role) => role.name}
-        boxClass={(role) => !role.is_active && "opacity-60"}
-        box={(role) => (
-          <div className="flex flex-col gap-0.5 px-3 py-2">
-            <span className="flex items-center gap-2 truncate text-body-sm-medium text-primary">
-              <span className="truncate">{role.name}</span>
-              {role.is_lead && <Badge variant="brand" size="sm" label="Lead role" />}
-            </span>
-            <span className="truncate text-body-xs-regular text-secondary">
-              {[departmentName(role.department_id), levelName(role.level_id)].filter(Boolean).join(" · ")}
-            </span>
-            {role.acting_person && (
-              <span className="truncate text-body-xs-regular text-tertiary">
-                Acting: {role.acting_person.full_name}
-              </span>
-            )}
-            {!role.is_active && <span className="text-body-xs-regular text-tertiary">Deactivated</span>}
-          </div>
-        )}
+        labelOf={(b) =>
+          b.kind === "department"
+            ? `${b.department.name}, department`
+            : `${b.role.name}, ${departmentName(b.role.department_id)}, ${levelName(b.role.level_id)}`
+        }
+        nameOf={(b) => (b.kind === "department" ? b.department.name : b.role.name)}
+        counts={(b) => b.kind === "role"}
+        boxClass={(b) => (b.kind === "department" ? DEPARTMENT_BOX_CLASS : !b.role.is_active && "opacity-60")}
+        box={(b) =>
+          b.kind === "department" ? (
+            <DepartmentBox department={b.department} />
+          ) : (
+            <RoleCard
+              role={b.role}
+              line={[departmentName(b.role.department_id), levelName(b.role.level_id)].filter(Boolean).join(" · ")}
+            />
+          )
+        }
         collapsed={collapsed}
         onCollapsedChange={setCollapsed}
         selected={selected}
         onSelect={setSelected}
-        draggable={editor}
-        mayDrop={mayReportTo}
-        onDrop={(role, to) => setMove({ role, to })}
+        draggable={(b) => editor && b.kind === "role"}
+        mayDrop={(b, to) => b.kind === "role" && to.kind === "role" && mayReportTo(b.role, to.role)}
+        onDrop={(b, to) => {
+          if (b.kind !== "role" || to.kind !== "role" || b.role.reports_to_role_id === to.role.id) return;
+          setMove({ role: b.role, to: to.role });
+        }}
         side={
           selectedRole && (
             <RolePanel
@@ -128,9 +163,30 @@ export function RoleChart({ workspaceSlug, structure }: { workspaceSlug: string;
       </p>
       {move && (
         <StructureDialog open title="Move this role?" submitLabel="Move" onClose={() => setMove(null)} onSubmit={save}>
-          <MoveSummary move={move} byId={tree.byId} under={underCount(move.role.id)} />
+          <MoveSummary
+            move={move}
+            from={roleById.get(move.role.reports_to_role_id ?? "")}
+            under={underCount(move.role.id)}
+          />
         </StructureDialog>
       )}
+    </div>
+  );
+}
+
+/** A role's box: its name, its department and level, and its acting holder. */
+function RoleCard({ role, line }: { role: TTeamosRole; line: string }) {
+  return (
+    <div className="flex flex-col gap-0.5 px-3 py-2">
+      <span className="flex items-center gap-2 truncate text-body-sm-medium text-primary">
+        <span className="truncate">{role.name}</span>
+        {role.is_lead && <Badge variant="brand" size="sm" label="Lead role" />}
+      </span>
+      <span className="truncate text-body-xs-regular text-secondary">{line}</span>
+      {role.acting_person && (
+        <span className="truncate text-body-xs-regular text-tertiary">Acting: {role.acting_person.full_name}</span>
+      )}
+      {!role.is_active && <span className="text-body-xs-regular text-tertiary">Deactivated</span>}
     </div>
   );
 }
@@ -140,14 +196,14 @@ const quoted = (role: TTeamosRole | null | undefined) => (role ? `"${role.name}"
 /** What a move changes, said before it is saved. */
 function MoveSummary({
   move,
-  byId,
+  from,
   under,
 }: {
   move: TMove;
-  byId: Map<string, TCanvasNode<TTeamosRole>>;
+  /** The role it reports to now. */
+  from: TTeamosRole | undefined;
   under: number;
 }) {
-  const from = move.role.reports_to_role_id ? byId.get(move.role.reports_to_role_id)?.item : undefined;
   return (
     <div className="flex flex-col gap-2 text-body-sm-regular text-primary">
       <p>

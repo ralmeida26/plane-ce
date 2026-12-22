@@ -19,6 +19,7 @@ import type { TTeamosChartCard, TTeamosChartDepartment, TTeamosPeopleRole, TTeam
 import { ChartCanvas, useCanvasTree } from "./chart-canvas";
 import type { TCanvasNode } from "./chart-canvas";
 import type { ChartModel } from "./chart-model";
+import { DEPARTMENT_BOX_CLASS, DepartmentBox } from "./department-box";
 
 const FOLLOW = "role-map";
 
@@ -197,17 +198,12 @@ function ChartTreeView({ workspaceSlug, model, focus, up, down, meId, canEdit, o
         counts={(b) => b.kind === "person"}
         boxClass={(b) =>
           b.kind === "department"
-            ? "border-transparent bg-accent-subtle"
+            ? DEPARTMENT_BOX_CLASS
             : b.person.id === focus.id && "border-accent-strong bg-accent-subtle"
         }
         box={(b) =>
           b.kind === "department" ? (
-            <div
-              className="flex size-full flex-col items-center justify-center gap-0.5 px-3 text-center"
-              title={b.department.path.join(" › ")}
-            >
-              <span className="truncate text-body-md-medium text-primary">{b.department.name}</span>
-            </div>
+            <DepartmentBox department={b.department} />
           ) : (
             <PersonCard
               person={b.person}

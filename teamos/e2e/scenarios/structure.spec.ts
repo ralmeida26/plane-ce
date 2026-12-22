@@ -62,7 +62,7 @@ for (const key of KEYS) {
 
     const roles = await openStructure(page, scenario);
     const lines = roles.getByRole("tree", { name: "Reporting lines" });
-    const companyRoles = scenario.company.roles as (Named & { reports_to?: string })[];
+    const companyRoles = scenario.company.roles as (Named & { department: string; reports_to?: string })[];
     await Promise.all(companyRoles.map((role) => expect(lines).toContainText(role.name)));
     // A role that reports to another sits under it; its side panel says so.
     const reporting = companyRoles.find((role) => role.reports_to);
@@ -71,6 +71,25 @@ for (const key of KEYS) {
       const panel = roles.getByRole("complementary", { name: `The role ${reporting.name}` });
       await expect(panel).toContainText(`Reports to${reporting.reports_to}`);
       await expect(panel.getByRole("combobox", { name: "Move under" })).toHaveCount(mayEdit(person) ? 1 : 0);
+    }
+    // Where a role's department is not that of the role it reports to, a box of the department's own is over it.
+    const departmentOf = (name?: string) => companyRoles.find((role) => role.name === name)?.department;
+    const starts = companyRoles.find((r) => r.reports_to && r.department !== departmentOf(r.reports_to));
+    const above = companyRoles.find((role) => role.name === starts?.reports_to);
+    if (starts && above) {
+      const level = async (name: string) => Number(await box(lines, name).getAttribute("aria-level"));
+      const department = lines.getByRole("treeitem", { name: `${starts.department}, department`, exact: true });
+      await expect(department).toHaveCount(1);
+      const at = await level(above.name);
+      expect(Number(await department.getAttribute("aria-level"))).toBe(at + 1);
+      expect(await level(starts.name)).toBe(at + 2);
+      // Folding it hides its roles; it is not a role, so clicking it opens no side panel.
+      await lines.getByRole("button", { name: `Collapse the branch under ${starts.department}`, exact: true }).click();
+      await expect(box(lines, starts.name)).toHaveCount(0);
+      await lines.getByRole("button", { name: `Expand the branch under ${starts.department}`, exact: true }).click();
+      await expect(box(lines, starts.name)).toBeVisible();
+      await department.click();
+      await expect(roles.getByRole("complementary")).toHaveCount(0);
     }
     await expect(roles.getByText("Each box is a role, under the role it reports to.", { exact: false })).toBeVisible();
 
