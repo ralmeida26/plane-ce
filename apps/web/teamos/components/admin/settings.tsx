@@ -17,11 +17,6 @@ import type { TTeamosWorkspaceSetting, TTeamosWorkspaceSettingValue } from "@/te
 
 /** The settings by what they are about; a setting of no group is under Other. */
 const GROUPS: [string, string, string[]][] = [
-  [
-    "Members",
-    "What members of the workspace change in projects, cycles, work items and dashboards. Admins change everything.",
-    ["member_access"],
-  ],
   ["Org chart", "What the org chart pages call a step of the ladder.", ["level_term"]],
   [
     "Tasks",

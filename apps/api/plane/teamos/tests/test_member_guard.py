@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """Members of the workspace read projects, cycles, work items and dashboards, and change a work item's status
-(member_guard.py, ADR 0021): the default of member_access."""
+(member_guard.py, ADR 0021) while MEMBERS_ONLY_READ is on; it is off, so they follow the org chart (ADR 0026)."""
 
 import pytest
 from rest_framework.test import APIClient
 
 from plane.db.models import APIToken, Cycle, Issue, IssueComment, Label, Project, ProjectMember, State
-from plane.teamos import member_guard
-from plane.teamos.models import Dashboard, Setting
+from plane.teamos import member_guard, workspace_settings
+from plane.teamos.models import Dashboard, Level, Setting
 
 from .harbour import client_for
 
@@ -37,9 +37,9 @@ def refused(answer, reason):
 
 
 @pytest.fixture
-def harbour(claims):
-    """Claims with the default member_access: members only read, and change a work item's status."""
-    Setting.objects.filter(workspace=claims["ws"], key="member_access").delete()
+def harbour(claims, monkeypatch):
+    """Claims where members only read, and change a work item's status."""
+    monkeypatch.setattr(workspace_settings, "MEMBERS_ONLY_READ", True)
     project = claims["project"]
     doing = State.objects.create(project=project, workspace=claims["ws"], name="Doing", group="started", sequence=2)
     issue = Issue.objects.create(
@@ -203,17 +203,30 @@ class TestAnAdminOfTheWorkspace:
 
 
 @pytest.mark.django_db
-def test_as_plane_gives_them_members_create_again(harbour):
-    Setting.objects.create(workspace=harbour["ws"], key="member_access", value="plane")
-    answer = signed_in(harbour["handler"]).post(f"{harbour['base']}/issues/", {"name": "New"}, format="json")
-    assert answer.status_code == 201, answer.content
+class TestMembersFollowTheOrgChart:
+    """As TeamOS runs (ADR 0026): no workspace can turn the read-only rule on, an old choice of it included."""
 
+    def test_they_create_and_change_work(self, claims):
+        Setting.objects.create(workspace=claims["ws"], key="member_access", value="status_only")
+        handler = signed_in(claims["handler"])
+        base = f"{WS}/projects/{claims['project'].id}"
+        answer = handler.post(f"{base}/issues/", {"name": "New"}, format="json")
+        assert answer.status_code == 201, answer.content
+        answer = handler.patch(f"{base}/issues/{answer.json()['id']}/", {"priority": "high"}, format="json")
+        assert answer.status_code == 204, answer.content
+        me = client_for(claims["handler"]).get("/api/teamos/workspaces/harbour/me/").json()
+        assert me["reads_only"] is False
+        assert me["permissions"]["can_create_projects"] is True
 
-@pytest.mark.django_db
-def test_only_the_super_user_changes_what_members_change(harbour):
-    url = "/api/teamos/workspaces/harbour/settings/"
-    answer = client_for(harbour["admin"]).patch(url, {"member_access": "plane"}, format="json")
-    assert answer.status_code == 403
-    answer = client_for(harbour["hr"]).patch(url, {"member_access": "plane"}, format="json")
-    assert answer.status_code == 200, answer.json()
-    assert Setting.objects.get(workspace=harbour["ws"], key="member_access").value == "plane"
+    def test_a_level_that_says_no_is_obeyed(self, claims):
+        Level.objects.filter(workspace=claims["ws"], name="Staff").update(can_create_projects=False)
+        body = {"name": "Mine", "identifier": "MINE"}
+        answer = signed_in(claims["handler"]).post(f"{WS}/projects/", body, format="json")
+        assert answer.status_code == 403
+        assert "your role, Handler, does not allow it" in answer.json()["error"]
+
+    def test_there_is_no_setting_for_it(self, claims):
+        url = "/api/teamos/workspaces/harbour/settings/"
+        hr = client_for(claims["hr"])
+        assert "member_access" not in [row["key"] for row in hr.get(url).json()["settings"]]
+        assert hr.patch(url, {"member_access": "status_only"}, format="json").status_code == 400

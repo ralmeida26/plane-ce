@@ -14,8 +14,8 @@ trail (settings_log).
 The company's industry and working week, on the General page, are the super user's too
 (workspace_settings.COMPANY_SUPER_USER_ONLY).
 
-A member (or guest) of the workspace changes no project, cycle or work item but for a work item's status
-(member_guard.py), asked here first.
+member_guard.py is asked here first: while members only read (workspace_settings.MEMBERS_ONLY_READ, off since
+ADR 0026), it refuses a member any change of a project, cycle or work item but for a work item's status.
 
 Invitations are the admins'. Plane lets a member (not a guest) invite, and change or cancel an invitation; only an
 admin of the workspace may (`workspace-invitations`): anyone else is refused, but for reading the list, which
@@ -92,7 +92,7 @@ class SettingsGuard:
         match = getattr(request, "resolver_match", None)
         if match is None:
             return None
-        # A member of the workspace reads projects, cycles and work items, and changes a work item's status.
+        # While members only read, they change nothing in projects, cycles and work items but a status.
         refused = member_guard.answer(request, match.url_name, view_kwargs)
         if refused is not None:
             return refused

@@ -1,6 +1,6 @@
 # 0021. Members read projects, cycles and work items, and change a work item's status
 
-- Status: Accepted
+- Status: Superseded by [0026](0026-members-follow-the-org-chart.md)
 - Date: 2026-12-16
 
 ## Context

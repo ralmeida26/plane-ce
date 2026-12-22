@@ -24,7 +24,6 @@
       "can_edit_chart": true
     }
   ],
-  "settings": { "member_access": "plane" },
   "people": [
     {
       "key": "admin",

@@ -24,11 +24,12 @@ Each file here records one decision about TeamOS: what we knew, what we chose, a
 | [0018](0018-god-mode-setup-checks-the-address-first.md)     | God mode's setup checks the address first, with an emailed code                                         | Code replaced by [0023](0023-super-admin-from-plane-env.md) |
 | [0019](0019-passwords-in-the-web-app-too.md)                | Passwords in the web app too, beside the emailed code                                                   | Accepted                                                    |
 | [0020](0020-workspace-admins-place-people.md)               | Workspace admins place people: role, reporting role and manager                                         | Accepted                                                    |
-| [0021](0021-members-read-and-change-a-status.md)            | Members read projects, cycles and work items, and change a work item's status                           | Accepted                                                    |
+| [0021](0021-members-read-and-change-a-status.md)            | Members read projects, cycles and work items, and change a work item's status                           | Superseded by 0026                                          |
 | [0022](0022-invitation-link-is-a-token.md)                  | The invitation link is a token, and sets up the account without a code or name                          | Accepted                                                    |
 | [0024](0024-names-come-from-the-org-chart.md)               | A person's name comes from the org chart                                                                | Accepted                                                    |
 | [0023](0023-super-admin-from-plane-env.md)                  | The super admin is made from plane.env, and only they invite another instance admin                     | Accepted                                                    |
 | [0025](0025-email-through-microsoft-graph.md)               | Email can go through Microsoft 365 with Microsoft Graph, beside SMTP                                    | Accepted                                                    |
+| [0026](0026-members-follow-the-org-chart.md)                | Members create and change work as the org chart allows, in every workspace                              | Accepted                                                    |
 
 ## Adding one
 

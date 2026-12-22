@@ -14,12 +14,6 @@ from .harbour import client_for
 URL = "/api/teamos/workspaces/harbour/settings/"
 
 
-@pytest.fixture(autouse=True)
-def as_it_starts(company):
-    """The workspace with no setting stored, as a new one starts (conftest stores member_access for most tests)."""
-    Setting.objects.filter(workspace=company["ws"], key="member_access").delete()
-
-
 def values(body):
     return {row["key"]: row["value"] for row in body["settings"]}
 
@@ -33,7 +27,6 @@ class TestReading:
         assert values(body) == {
             "industry": "",
             "working_week": {"days": ["mon", "tue", "wed", "thu", "fri"], "start": "09:00", "end": "18:00"},
-            "member_access": "status_only",
             "level_term": "Level",
             "open_task_limit": 10,
             "escalation_days": 2,
@@ -140,7 +133,7 @@ class TestChanging:
             ({"level_term": 3}, "What a step of the ladder is called: type a word."),
             (
                 {"colour": "red"},
-                'There is no setting "colour". The settings are: industry, working_week, member_access, '
+                'There is no setting "colour". The settings are: industry, working_week, '
                 "level_term, open_task_limit, escalation_days, archive_days, notification_days, delivery_days, audit_days.",
             ),
         ],

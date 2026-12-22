@@ -24,29 +24,29 @@ async function call(page: Page, method: string, path: string, body?: object) {
 }
 
 /**
- * Members read, and change a work item's status (apps/api/plane/teamos/member_guard.py,
- * apps/web/teamos/components/permissions/, ADR 0021). The companies keep Plane's rights for the other scenarios
- * (member_access "plane"); the super user switches this workspace to the default for this scenario and back.
- * An admin makes a project with a member in it and one work item. The member is refused a new work item, a change
- * to its priority, a cycle and a dashboard, each with the reason; changes its status; sees no Settings in the
- * project's menu and "not authorized" on its settings page; and the dashboards page offers them no New dashboard.
+ * Members create and change work as Plane and their place on the org chart allow, in every workspace (ADR 0026).
+ * An admin makes a project with a member in it. The member adds a work item if their role lets them create tickets,
+ * changes a work item's priority, and adds a cycle and a dashboard; and Admin › Settings offers no "What members
+ * change", which the server does not take either.
  */
-test("Members read projects and work items and change a work item's status", async ({ scenario, signedIn }) => {
+test("Members work as the org chart allows, and no setting takes it away", async ({ scenario, signedIn }) => {
   const root = scenario.people.find((p) => p.plane_role === "admin" && p.instance_admin);
   const member = scenario.people.find((p) => p.plane_role === "member");
   if (!root || !member) throw new Error(`${scenario.company.id} needs a super user and a member.`);
   const code = `M${Date.now().toString(36).slice(-5).toUpperCase()}`;
-  const settings = `/api/teamos/workspaces/${scenario.slug}/settings/`;
   const admin = await signedIn(root.key);
-  await admin.goto(`/${scenario.slug}/teamos/`);
+  await admin.goto(`/${scenario.slug}/teamos/admin/?tab=settings`);
+  await expect(admin.getByText("What a step of the ladder is called").first()).toBeVisible();
+  await expect(admin.getByText("What members change")).toHaveCount(0);
+  const settings = `/api/teamos/workspaces/${scenario.slug}/settings/`;
+  expect((await call(admin, "PATCH", settings, { member_access: "status_only" })).status).toBe(400);
   const page = await signedIn(member.key);
   await page.goto(`/${scenario.slug}/teamos/`);
   let projectId = "";
 
-  expect((await call(admin, "PATCH", settings, { member_access: "status_only" })).status).toBe(200);
   try {
     const project = await call(admin, "POST", `/api/workspaces/${scenario.slug}/projects/`, {
-      name: `Read ${code}`,
+      name: `Work ${code}`,
       identifier: code,
       network: 0,
     });
@@ -58,36 +58,20 @@ test("Members read projects and work items and change a work item's status", asy
     expect(joined.status).toBe(201);
     const made = await call(admin, "POST", `${base}/issues/`, { name: `Check ${code}` });
     expect(made.status).toBe(201);
-    const issueId = made.body.id as string;
-    const states = (await call(admin, "GET", `${base}/states/`)).body as unknown as { id: string; group: string }[];
-    const started = states.find((state) => state.group === "started");
-    if (!started) throw new Error("The project has no started state.");
 
-    // The server: no new work item, nothing but the status, no cycle, no dashboard.
     const access = await call(page, "GET", `/api/teamos/workspaces/${scenario.slug}/me/`);
-    expect(access.body.reads_only).toBe(true);
-    const refused = await call(page, "POST", `${base}/issues/`, { name: "Not mine to add" });
-    expect(refused.status).toBe(403);
-    expect(refused.body.error).toBe("Work item not created: only an admin of the workspace creates work items.");
-    const priority = await call(page, "PATCH", `${base}/issues/${issueId}/`, { priority: "high" });
-    expect(priority.status).toBe(403);
+    expect(access.body.reads_only).toBe(false);
+    const may = access.body.permissions as Record<string, unknown>;
+    const added = await call(page, "POST", `${base}/issues/`, { name: `Added ${code}` });
+    expect(added.status).toBe(may.can_create_tickets ? 201 : 403);
+    const priority = await call(page, "PATCH", `${base}/issues/${made.body.id as string}/`, { priority: "high" });
+    expect(priority.status).toBe(204);
     const cycle = await call(page, "POST", `${base}/cycles/`, { name: `Week ${code}` });
-    expect(cycle.body.error).toBe(
-      "You may not add or change cycles: only an admin of the workspace does. You read them."
-    );
-    const dashboard = await call(page, "POST", `/api/teamos/workspaces/${scenario.slug}/dashboards/`, { name: code });
-    expect(dashboard.status).toBe(403);
-    const status = await call(page, "PATCH", `${base}/issues/${issueId}/`, { state_id: started.id });
-    expect(status.status).toBe(204);
+    expect(cycle.status).toBe(201);
 
-    // The pages: no Settings for the project, its settings not authorized, no New dashboard.
-    await page.goto(`/${scenario.slug}/settings/projects/${projectId}/`);
-    await expect(page.getByText(/not authorized/i).first()).toBeVisible();
     await page.goto(`/${scenario.slug}/teamos/dashboards/`);
-    await expect(page.getByText("Only an admin of the workspace adds dashboards.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "New dashboard" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "New dashboard" }).first()).toBeVisible();
   } finally {
     if (projectId) await call(admin, "POST", `/api/workspaces/${scenario.slug}/projects/${projectId}/archive/`);
-    await call(admin, "PATCH", settings, { member_access: "plane" });
   }
 });

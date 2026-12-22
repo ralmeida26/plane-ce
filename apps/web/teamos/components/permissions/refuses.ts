@@ -8,8 +8,8 @@ import type { TUserPermissionsLevel } from "@plane/constants";
 import type { ITeamosAccessStore } from "@/teamos/store/access.store";
 
 /**
- * A member (or guest) of the workspace who only reads (`reads_only` from GET …/me/, the workspace's
- * member_access setting, ADR 0021) sees projects, their cycles, modules, views and work items read-only, and
+ * A member (or guest) of the workspace who only reads (`reads_only` from GET …/me/, the backend's
+ * MEMBERS_ONLY_READ, ADR 0021, off since ADR 0026) sees projects, their cycles, modules, views and work items read-only, and
  * changes a work item's status, as the server allows them (member_guard.py).
  *
  * Plane's own checks ask `allowPermissions([ADMIN, MEMBER], PROJECT)` before showing a control that changes

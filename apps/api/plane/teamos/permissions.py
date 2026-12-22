@@ -3,11 +3,11 @@
 
 """Who may do what in a workspace: Plane's own workspace role, plus the role map.
 
-A Plane workspace admin may do everything but edit the org chart. Anyone else is what their place in
-the role map gives them (rolemap.py), but for creating tickets and projects, which only an admin does
-while the workspace's member_access says members only read (ADR 0021); someone who is not in the chart today
-may do what any Plane member may. Only the instance admin edits the org chart (its levels, departments, roles and people), and reads
-what only an editor of the chart reads. A refusal says why, in words the person can act on.
+A Plane workspace admin may do everything but edit the org chart. Anyone else is what their place in the
+role map gives them (rolemap.py), creating tickets and projects included (ADR 0026); someone who is not in
+the chart today may do what any Plane member may. Only the instance admin edits the org chart (its levels,
+departments, roles and people), and reads what only an editor of the chart reads. A refusal says why, in
+words the person can act on.
 """
 
 from zoneinfo import ZoneInfo
@@ -32,7 +32,7 @@ DESIGNATION_ASSIGNERS_ONLY = (
 )
 
 
-# What only an admin of the workspace does: a member or guest reads, and changes a work item's status (ADR 0021).
+# What only an admin of the workspace does: while members only read (workspace_settings.MEMBERS_ONLY_READ, ADR 0021).
 ADMIN_ONLY_PERMISSIONS = ("can_create_tickets", "can_create_projects")
 
 
@@ -56,7 +56,7 @@ class Access:
         self.reads_only = (
             not self.is_admin
             and getattr(user, "bot_type", None) != SYSTEM_BOT_TYPE
-            and workspace_settings.members_read_only(workspace)
+            and workspace_settings.MEMBERS_ONLY_READ
         )
         if self.reads_only:
             # Only an admin of the workspace creates work items and projects, whatever the chart says (ADR 0021).

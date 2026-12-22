@@ -36,7 +36,7 @@ export type Company = {
   levels: object[];
   departments: object[];
   roles: object[];
-  /** The workspace's own settings (teamos_setting), such as member_access. */
+  /** The workspace's own settings (teamos_setting), such as level_term. */
   settings?: Record<string, unknown>;
   people: CompanyPerson[];
 };

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """Projects, their settings, cycles and work items are the workspace admins' to change; a member reads them and
-changes a work item's status (ADR 0021), while the workspace's member_access setting says so (its default).
+changes a work item's status (ADR 0021), while workspace_settings.MEMBERS_ONLY_READ is on. It is off (ADR 0026):
+members create and change work as Plane and the org chart allow, and nothing here refuses them.
 
 Anyone below an admin of the workspace (a member or a guest) is refused, in Plane's own views (the web app's and
 the public API's), anything that adds, changes, archives or deletes:
@@ -28,7 +29,7 @@ from django.http import JsonResponse
 from django.utils import timezone
 
 from . import workspace_settings
-from .plane import ROLE, APIToken, Workspace, WorkspaceMember
+from .plane import ROLE, APIToken, WorkspaceMember
 
 READ_ONLY = "MEMBER_READ_ONLY"
 SAFE = {"GET", "HEAD", "OPTIONS"}
@@ -140,8 +141,8 @@ def caller_id(request):
 
 
 def reads_only(user_id, slug):
-    """True when the user is an active member of the workspace below its admins (a member or a guest), and the
-    workspace's member_access says members only read."""
+    """True when the user is an active member of the workspace below its admins (a member or a guest), and
+    members only read (workspace_settings.MEMBERS_ONLY_READ)."""
     if not slug or user_id is None:
         return False
     role = (
@@ -149,10 +150,7 @@ def reads_only(user_id, slug):
         .values_list("role", flat=True)
         .first()
     )
-    if role is None or role >= ROLE.ADMIN.value:
-        return False
-    workspace = Workspace.objects.filter(slug=slug).first()
-    return workspace is not None and workspace_settings.members_read_only(workspace)
+    return role is not None and role < ROLE.ADMIN.value
 
 
 def status_only(request, view_kwargs, fields, extra):
@@ -199,6 +197,10 @@ def answer(request, url_name, view_kwargs):
     if request.method in SAFE:
         return None
     reason = reason_for(request, url_name, view_kwargs)
-    if reason is None or not reads_only(caller_id(request), view_kwargs.get("slug")):
+    if (
+        not workspace_settings.MEMBERS_ONLY_READ
+        or reason is None
+        or not reads_only(caller_id(request), view_kwargs.get("slug"))
+    ):
         return None
     return JsonResponse({"error": reason, "error_code": READ_ONLY}, status=403)
