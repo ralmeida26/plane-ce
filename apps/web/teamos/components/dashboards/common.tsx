@@ -26,7 +26,17 @@ import type {
   TTeamosWidgetKind,
   TTeamosMeasure,
 } from "@/teamos/types";
-import { BarView, CountView, LeaderboardView, LineView, ListView, MEASURE_WORDS, TableView } from "./widget-views";
+import {
+  BarView,
+  CountView,
+  LeaderboardView,
+  LineView,
+  ListView,
+  MEASURE_WORDS,
+  PeopleView,
+  TableView,
+  TeamView,
+} from "./widget-views";
 
 /** A widget's width, in twelfths of the dashboard, and its height, in rows, in words. */
 export const WIDTH_WORDS: Record<number, string> = {
@@ -80,6 +90,8 @@ const toggled = (list: string[], item: string, on: boolean) =>
 
 /** What a widget counts, in words: "Todo, In progress · High · Last 30 days". Its project is the dashboard's. */
 export function describeFilters(config: TTeamosWidgetFilters, choices: TTeamosDashboardChoices): string {
+  // A kind without the filters (Me and the team) says what it counts by itself.
+  if (!config.state_groups) return "Work items completed in each period";
   const parts: string[] = [];
   const measure = (config as TTeamosWidgetConfig).measure as TTeamosMeasure | undefined;
   if (measure && measure !== "items") parts.push(MEASURE_WORDS[measure] ?? measure);
@@ -128,6 +140,8 @@ export function WidgetBody({
           {data.kind === "table" && <TableView title={widget.title} data={data} workspaceSlug={workspaceSlug} />}
           {data.kind === "list" && <ListView title={widget.title} data={data} workspaceSlug={workspaceSlug} />}
           {data.kind === "leaderboard" && <LeaderboardView title={widget.title} data={data} />}
+          {data.kind === "team" && <TeamView title={widget.title} data={data} />}
+          {data.kind === "people" && <PeopleView title={widget.title} data={data} />}
           {data.note && <p className="text-body-xs-regular text-secondary">{data.note}</p>}
           {!data.note && data.hidden_projects > 0 && (
             <p className="text-body-xs-regular text-secondary">

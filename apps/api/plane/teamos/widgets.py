@@ -862,6 +862,111 @@ def leaderboard_data(access, config):
     }
 
 
+# ---- Me and the team: the viewer's average time in progress beside everyone's ------------------------------
+TEAM_DAYS = (7, 30, 60)
+
+
+def team_data(access, config):
+    """For each of the last 7, 30 and 60 days: the mean time in progress of the work items completed in it that
+    are assigned to the viewer, and of all those completed in it (the team's, the viewer's among them), with how
+    many each is a mean of. A mean of none is None. Lower is faster."""
+    items = visible_work_items(access.user, access.workspace)
+    hidden = 0
+    if config.get("projects"):
+        mine = {str(i) for i in visible_projects(access.user, access.workspace).values_list("id", flat=True)}
+        hidden = sum(1 for project in config["projects"] if project not in mine)
+        items = items.filter(project_id__in=config["projects"])
+    now = timezone.now()
+    # One reading of the longest stretch of time serves the shorter ones: each work item's minutes and its day.
+    longest = now - datetime.timedelta(days=max(TEAM_DAYS))
+    done = completed_within(items, longest, now)
+    minutes = {key: minutes_in(found) for key, found in stretches(done, now).items()}
+    minutes = {key: value for key, value in minutes.items() if value > 0}
+    at = dict(done.filter(id__in=minutes).values_list("id", "completed_at"))
+    own = set(assignments(done).filter(assignee=access.user).values_list("issue_id", flat=True))
+    rows = []
+    for days in TEAM_DAYS:
+        start = now - datetime.timedelta(days=days)
+        team = [value for key, value in minutes.items() if at[key] >= start]
+        me = [value for key, value in minutes.items() if at[key] >= start and key in own]
+        rows.append(
+            {
+                "days": days,
+                "label": f"Last {days} days",
+                "mine": combined(me, "average_time"),
+                "mine_count": len(me),
+                "team": combined(team, "average_time"),
+                "team_count": len(team),
+            }
+        )
+    no_projects = not memberships(access.user, access.workspace).exists()
+    return {"rows": rows, "hidden_projects": hidden, "note": NO_PROJECTS if no_projects else None}
+
+
+# ---- Each person and the team: a row a person, against the team and against themselves ------------------------
+PEOPLE_DAYS = (7, 30, 90)
+PEOPLE_SIZE = Option("limit", "People at most", ((5, "5"), (10, "10"), (20, "20"), (50, "50")), 10)
+
+
+def people_data(access, config):
+    """A row for each member (not a guest) of the projects it counts who has a figure, by name. For each of the
+    last 7, 30 and 90 days: the mean time in progress of the work items completed in it that are assigned to them
+    (mine, of count), the same for the stretch of the same length just before it (before), and the team's mean
+    for the period, everyone's work items among it. A mean of none is None. Lower is faster."""
+    items = visible_work_items(access.user, access.workspace)
+    hidden = 0
+    if config.get("projects"):
+        seen = {str(i) for i in visible_projects(access.user, access.workspace).values_list("id", flat=True)}
+        hidden = sum(1 for project in config["projects"] if project not in seen)
+        items = items.filter(project_id__in=config["projects"])
+    now = timezone.now()
+    # One reading, back to the start of the longest stretch before: each work item's minutes and when it ended.
+    done = completed_within(items, now - datetime.timedelta(days=2 * max(PEOPLE_DAYS)), now)
+    minutes = {key: minutes_in(found) for key, found in stretches(done, now).items()}
+    minutes = {key: value for key, value in minutes.items() if value > 0}
+    at = dict(done.filter(id__in=minutes).values_list("id", "completed_at"))
+    theirs = defaultdict(set)
+    for issue_id, assignee_id in assignments(done).values_list("issue_id", "assignee_id"):
+        theirs[assignee_id].add(issue_id)
+
+    def mean(start, end, only=None):
+        found = [m for key, m in minutes.items() if start <= at[key] < end and (only is None or key in only)]
+        return combined(found, "average_time"), len(found)
+
+    spans = [
+        (days, now - datetime.timedelta(days=days), now - datetime.timedelta(days=2 * days)) for days in PEOPLE_DAYS
+    ]
+    periods = [{"days": days, "label": f"Last {days} days", "team": mean(start, now)[0]} for days, start, _ in spans]
+    members = (
+        ProjectMember.objects.filter(
+            project_id__in=projects_in_scope(access, config).values("id"),
+            is_active=True,
+            role__gte=ROLE.MEMBER.value,
+            member__is_bot=False,
+        )
+        .values_list("member_id", flat=True)
+        .distinct()
+    )
+    rows = []
+    for key, name in names_of(set(members)).items():
+        cells = []
+        for days, start, earlier in spans:
+            mine, count = mean(start, now, theirs[key])
+            cells.append({"days": days, "mine": mine, "count": count, "before": mean(earlier, start, theirs[key])[0]})
+        if any(cell["mine"] is not None or cell["before"] is not None for cell in cells):
+            rows.append({"id": key, "name": name, "periods": cells})
+    rows.sort(key=lambda row: row["name"].lower())
+    limit = config["limit"]
+    no_projects = not memberships(access.user, access.workspace).exists()
+    return {
+        "periods": periods,
+        "people": rows[:limit],
+        "more": max(0, len(rows) - limit),
+        "hidden_projects": hidden,
+        "note": NO_PROJECTS if no_projects else None,
+    }
+
+
 KINDS = {}
 
 
@@ -939,6 +1044,27 @@ for _kind in (
         data=leaderboard_data,
         options=(MEASURE, LEADER_ORDER, LEADER_SIZE),
     ),
+    Kind(
+        key="team",
+        label="Me and the team",
+        description="Your average time in progress beside the team's, over the last 7, 30 and 60 days, and whether "
+        "you are faster or slower: of the work items completed in each, yours are those assigned to you.",
+        width=6,
+        height=2,
+        data=team_data,
+        filters=False,
+    ),
+    Kind(
+        key="people",
+        label="Each person and the team",
+        description="A row for each person: their average time in progress over the last 7, 30 and 90 days, "
+        "against the team's and against their own in the stretch just before, faster or slower.",
+        width=12,
+        height=3,
+        data=people_data,
+        options=(PEOPLE_SIZE,),
+        filters=False,
+    ),
 ):
     register(_kind)
 
@@ -986,7 +1112,7 @@ def data(access, widget):
             status=409,
         )
     config = kind.clean(access.workspace, widget.config or {}, strict=False)
-    if kind.filters:
-        project_id = widget.dashboard.project_id
-        config["projects"] = [str(project_id)] if project_id else []
+    # Every kind counts its dashboard's project, with or without the filters.
+    project_id = widget.dashboard.project_id
+    config["projects"] = [str(project_id)] if project_id else []
     return {"widget": widget.id, "kind": kind.key, **kind.data(access, config)}

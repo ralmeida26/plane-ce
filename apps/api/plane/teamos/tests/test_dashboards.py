@@ -17,6 +17,8 @@ from .harbour import client_for
 
 LIST = "/api/teamos/workspaces/harbour/dashboards/"
 
+KINDS_SAID = "The kinds are: count, bar, line, table, list, leaderboard, team, people."
+
 
 def one(dashboard_id):
     return f"{LIST}{dashboard_id}/"
@@ -232,7 +234,7 @@ class TestWidgets:
         [
             (
                 {"kind": "pie"},
-                'There is no widget kind "pie". The kinds are: count, bar, line, table, list, leaderboard.',
+                'There is no widget kind "pie". ' + KINDS_SAID,
             ),
             ({"title": ""}, "The widget's title: type it."),
             ({"width": 5}, "Width: choose 3, 4, 6, 8, 12."),
@@ -242,7 +244,7 @@ class TestWidgets:
             ({"config": {"assignee": {"me": True}}}, "Assignee: choose one of anyone, me, nobody."),
             (
                 {"kind": ["bar"]},
-                "There is no widget kind \"['bar']\". The kinds are: count, bar, line, table, list, leaderboard.",
+                "There is no widget kind \"['bar']\". " + KINDS_SAID,
             ),
             ({"config": {"state_groups": ["open"]}}, "State groups: choose from " + ", ".join(widgets.GROUPS) + "."),
             ({"config": {"assignee": "boss"}}, "Assignee: choose one of anyone, me, nobody."),
@@ -402,7 +404,9 @@ def item_key(name):
 class TestKinds:
     def test_each_kind_and_its_options(self, board):
         kinds = client_for(board["head"]).get(LIST).json()["kinds"]
-        assert [k["kind"] for k in kinds] == ["count", "bar", "line", "table", "list", "leaderboard"]
+        assert [k["kind"] for k in kinds] == ["count", "bar", "line", "table", "list", "leaderboard", "team", "people"]
+        team = next(k for k in kinds if k["kind"] == "team")
+        assert (team["label"], team["filters"], team["options"]) == ("Me and the team", False, [])
         bar = next(k for k in kinds if k["kind"] == "bar")
         assert [o["key"] for o in bar["options"]] == ["by", "stack", "limit"]
         assert bar["options"][0]["choices"][0] == {"id": "state_group", "label": "State"}
@@ -785,3 +789,76 @@ class TestMeasures:
         assert table["average_time"] == {"key": "columns", "value": "measures"}
         assert [o["key"] for o in kinds["count"]["options"]] == ["measure", "compare"]
         assert kinds["count"]["figures"] == [] and kinds["leaderboard"]["options"][0]["key"] == "measure"
+
+
+@pytest.mark.django_db
+class TestMeAndTheTeam:
+    def rows(self, someone, jobs, name):
+        answer = figures(someone, "team", name=name, project=jobs["project"])
+        return answer, {row["days"]: row for row in answer["rows"]}
+
+    def test_my_average_beside_the_teams_for_each_stretch_of_days(self, jobs):
+        answer, rows = self.rows(jobs["handler"], jobs, "Mine")
+        assert [row["label"] for row in answer["rows"]] == ["Last 7 days", "Last 30 days", "Last 60 days"]
+        # A (60m) and B (90m) are the handler's, C (120m) the head's; D is not completed.
+        assert (rows[7]["mine"], rows[7]["mine_count"], rows[7]["team"], rows[7]["team_count"]) == (75, 2, 90, 3)
+        assert rows[30] == {**rows[7], "days": 30, "label": "Last 30 days"}
+        # E (30m), completed 40 days ago, counts in the last 60 only.
+        assert (rows[60]["mine"], rows[60]["mine_count"], rows[60]["team"], rows[60]["team_count"]) == (60, 3, 75, 4)
+
+    def test_each_viewer_reads_their_own(self, jobs):
+        _, rows = self.rows(jobs["head"], jobs, "The head's")
+        assert (rows[7]["mine"], rows[7]["mine_count"], rows[7]["team"]) == (120, 1, 90)
+
+    def test_someone_with_none_completed_has_no_figure(self, jobs):
+        ProjectMember.objects.create(project=jobs["project"], workspace=jobs["ws"], member=jobs["admin"], role=20)
+        _, rows = self.rows(jobs["admin"], jobs, "The admin's")
+        assert (rows[60]["mine"], rows[60]["mine_count"], rows[60]["team"]) == (None, 0, 75)
+
+    def test_it_counts_the_dashboards_project_only(self, jobs):
+        made = make(jobs["handler"], name="Elsewhere")
+        widget = add(jobs["handler"], made["id"], kind="team", title="T", config={"period": "7d", "assignee": "me"})
+        assert widget["config"] == {}  # it takes no filters
+        other = make_project(jobs, name="Other", identifier="OTH")
+        ProjectMember.objects.create(project=other, workspace=jobs["ws"], member=jobs["handler"], role=15)
+        client_for(jobs["handler"]).patch(f"{LIST}{made['id']}/", {"project": str(other.id)}, format="json")
+        answer = value(jobs["handler"], made["id"], widget["id"])
+        assert [(row["mine"], row["team"]) for row in answer["rows"]] == [(None, None)] * 3
+
+
+@pytest.mark.django_db
+class TestEachPersonAndTheTeam:
+    def test_a_row_a_person_against_the_team_and_themselves(self, jobs):
+        answer = figures(jobs["head"], "people", project=jobs["project"])
+        assert [(p["days"], p["label"]) for p in answer["periods"]] == [
+            (7, "Last 7 days"),
+            (30, "Last 30 days"),
+            (90, "Last 90 days"),
+        ]
+        # A (60m), B (90m) and C (120m) ended in the last 7 days; E (30m), 40 days ago.
+        assert [p["team"] for p in answer["periods"]] == [90, 90, 75]
+        rows = {row["name"]: {cell["days"]: cell for cell in row["periods"]} for row in answer["people"]}
+        assert len(rows) == 2 and answer["more"] == 0
+        handler, head = (rows[name] for name in sorted(rows, key=lambda n: rows[n][7]["mine"]))
+        assert (handler[7]["mine"], handler[7]["count"], handler[7]["before"]) == (75, 2, None)
+        # E is in the 30 days before the last 30, and within the last 90.
+        assert (handler[30]["mine"], handler[30]["before"]) == (75, 30)
+        assert (handler[90]["mine"], handler[90]["count"], handler[90]["before"]) == (60, 3, None)
+        assert (head[7]["mine"], head[7]["count"], head[30]["before"], head[90]["mine"]) == (120, 1, None, 120)
+
+    def test_by_name_and_no_more_than_its_limit(self, jobs):
+        made = make(jobs["head"], name="Few", project=str(jobs["project"].id))
+        assert add(jobs["head"], made["id"], kind="people", title="P", config={})["config"] == {"limit": 10}
+        answer = figures(jobs["head"], "people", {"limit": 5}, name="Five", project=jobs["project"])
+        names = [row["name"] for row in answer["people"]]
+        assert names == sorted(names, key=str.lower)
+        client = client_for(jobs["head"])
+        refused = client.post(
+            widget_url(made["id"]), {"kind": "people", "title": "P", "config": {"limit": 3}}, format="json"
+        )
+        assert refused.json()["fields"]["limit"] == "People at most: choose one of 5, 10, 20, 50."
+
+    def test_someone_with_nothing_completed_has_no_row(self, jobs):
+        ProjectMember.objects.create(project=jobs["project"], workspace=jobs["ws"], member=jobs["newcomer"], role=15)
+        answer = figures(jobs["head"], "people", project=jobs["project"])
+        assert len(answer["people"]) == 2

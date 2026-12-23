@@ -469,3 +469,168 @@ export function LeaderboardView({ title, data }: { title: string; data: TData<"l
     </div>
   );
 }
+
+/** How the viewer's mean time stands against the team's: faster is good. */
+function againstTeam(mine: number | null, team: number | null): { words: string; tone: string } {
+  if (mine == null) return { words: "None of yours completed", tone: "text-tertiary" };
+  if (team == null) return { words: "—", tone: "text-tertiary" };
+  if (mine === team) return { words: "Same as the team", tone: "text-tertiary" };
+  const faster = mine < team;
+  return {
+    words: `${faster ? "▼" : "▲"} ${duration(Math.abs(mine - team))} ${faster ? "faster" : "slower"}`,
+    tone: toneFor(faster),
+  };
+}
+
+/** Me and the team: the viewer's average time in progress beside the team's, for each stretch of days. */
+export function TeamView({ title, data }: { title: string; data: TData<"team"> }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-1">
+      <div className="min-h-0 flex-1 overflow-auto">
+        <table aria-label={`${title}: your average time in progress and the team's`} className="w-full border-collapse">
+          <thead>
+            <tr>
+              {["Period", "You", "Team", "You against the team"].map((h, k) => (
+                <th key={h} scope="col" className={`${th} ${k ? "text-right" : ""}`}>
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {data.rows.map((row) => {
+              const against = againstTeam(row.mine, row.team);
+              return (
+                <tr key={row.days}>
+                  <th scope="row" className={`${td} font-normal text-left`}>
+                    {row.label}
+                  </th>
+                  <td className={`${td} text-right tabular-nums`} title={`Of ${plural(row.mine_count, "work item")}`}>
+                    {figure(row.mine, "average_time")}
+                  </td>
+                  <td className={`${td} text-right tabular-nums`} title={`Of ${plural(row.team_count, "work item")}`}>
+                    {figure(row.team, "average_time")}
+                  </td>
+                  {/* Not `td`: its text colour would win over the tone's. */}
+                  <td className={`border-b border-subtle px-2 py-1 text-right text-body-xs-regular ${against.tone}`}>
+                    {against.words}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className={small}>
+        Average time in progress of the work items completed in each period: yours are those assigned to you, the team's
+        are everyone's, yours among them.
+      </p>
+    </div>
+  );
+}
+
+/** A mean time against another, in a cell: "▼ 2m faster", "▲ 3m slower", "Same", or a dash with nothing to compare. */
+function compared(mine: number | null, other: number | null): { words: string; tone: string } {
+  if (mine == null || other == null) return { words: "—", tone: "text-tertiary" };
+  if (mine === other) return { words: "Same", tone: "text-tertiary" };
+  const faster = mine < other;
+  return {
+    words: `${faster ? "▼" : "▲"} ${duration(Math.abs(mine - other))} ${faster ? "faster" : "slower"}`,
+    tone: toneFor(faster),
+  };
+}
+
+const PEOPLE_COLUMNS = ["Average", "Against the team", "Against themselves"];
+
+/** Each person and the team: a row a person, with their average time in progress in each stretch of days, against
+ * the team's in it and against their own in the stretch just before. */
+export function PeopleView({ title, data }: { title: string; data: TData<"people"> }) {
+  const cellClass = "border-b border-subtle px-2 py-1 text-right text-body-xs-regular";
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-1">
+      {data.people.length === 0 ? (
+        <p className={small}>Nobody has a work item completed in the last {data.periods.at(-1)?.days ?? 90} days.</p>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-auto">
+          <table
+            aria-label={`${title}: each person's average time in progress, against the team and themselves`}
+            className="w-full border-collapse"
+          >
+            <thead>
+              <tr>
+                <th scope="col" rowSpan={2} className={`${th} align-bottom`}>
+                  Person
+                </th>
+                {data.periods.map((period) => (
+                  <th
+                    key={period.days}
+                    scope="colgroup"
+                    colSpan={PEOPLE_COLUMNS.length}
+                    className={`${th} border-l text-center`}
+                  >
+                    {period.label} · team {figure(period.team, "average_time")}
+                  </th>
+                ))}
+              </tr>
+              <tr>
+                {data.periods.flatMap((period) =>
+                  PEOPLE_COLUMNS.map((column, k) => (
+                    <th
+                      key={`${period.days}-${column}`}
+                      scope="col"
+                      className={`${th} text-right ${k === 0 ? "border-l" : ""}`}
+                    >
+                      {column}
+                    </th>
+                  ))
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {data.people.map((person) => (
+                <tr key={person.id}>
+                  <th scope="row" className={`${td} font-normal text-left whitespace-nowrap`}>
+                    {person.name}
+                  </th>
+                  {person.periods.flatMap((cell, k) => {
+                    const team = compared(cell.mine, data.periods[k]?.team ?? null);
+                    const self = compared(cell.mine, cell.before);
+                    return [
+                      <td
+                        key={`${cell.days}-mine`}
+                        className={`${td} border-l text-right tabular-nums`}
+                        title={`Of ${plural(cell.count, "work item")}`}
+                      >
+                        {figure(cell.mine, "average_time")}
+                      </td>,
+                      <td key={`${cell.days}-team`} className={`${cellClass} ${team.tone}`}>
+                        {team.words}
+                      </td>,
+                      <td
+                        key={`${cell.days}-self`}
+                        className={`${cellClass} ${self.tone}`}
+                        title={
+                          cell.before == null
+                            ? `None completed in the ${cell.days} days before`
+                            : `${duration(cell.before)} in the ${cell.days} days before`
+                        }
+                      >
+                        {self.words}
+                      </td>,
+                    ];
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <Notes
+        lines={[
+          data.more > 0 && `${plural(data.more, "person", "people")} more not shown.`,
+          "Average time in progress of the work items completed in each period and assigned to the person. Against themselves: their average in the same number of days just before.",
+        ]}
+      />
+    </div>
+  );
+}

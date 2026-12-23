@@ -1049,6 +1049,30 @@ export type TTeamosWidgetData = {
     }
   | { kind: "list"; items: TTeamosListedItem[]; total: number }
   | {
+      kind: "people";
+      /** The stretches of days, each with the team's mean time in progress (minutes). */
+      periods: { days: number; label: string; team: number | null }[];
+      /** A row a person: for each stretch their mean, of how many, and their mean in the stretch just before. */
+      people: {
+        id: string;
+        name: string;
+        periods: { days: number; mine: number | null; count: number; before: number | null }[];
+      }[];
+      more: number;
+    }
+  | {
+      kind: "team";
+      /** For each stretch of days: the viewer's mean time in progress (minutes) and the team's, and of how many. */
+      rows: {
+        days: number;
+        label: string;
+        mine: number | null;
+        mine_count: number;
+        team: number | null;
+        team_count: number;
+      }[];
+    }
+  | {
       kind: "leaderboard";
       order: "most" | "least";
       measure: TTeamosMeasure;
