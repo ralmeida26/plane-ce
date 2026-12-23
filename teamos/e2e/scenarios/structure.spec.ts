@@ -284,9 +284,11 @@ test("Org structure, a chart of 50 roles", async ({ scenario, signedIn }) => {
   await roles.getByRole("button", { name: "Zoom out" }).click();
   await expect(zoom).toHaveText(before!);
   const was = (await head.boundingBox())!;
-  await page.mouse.move(frame.x + 8, frame.y + frame.height - 8);
+  // From the frame's top left corner, which no box is in: its bottom may be below the window.
+  const corner = (await tree.boundingBox())!;
+  await page.mouse.move(corner.x + 8, corner.y + 8);
   await page.mouse.down();
-  await page.mouse.move(frame.x + 128, frame.y + frame.height - 68, { steps: 5 });
+  await page.mouse.move(corner.x + 128, corner.y + 68, { steps: 5 });
   await page.mouse.up();
   const now = (await head.boundingBox())!;
   expect(Math.round(now.x - was.x)).toBe(120);
