@@ -4,8 +4,9 @@
  */
 
 /**
- * One hook's page: its address and secret, template and mapping, its buttons, and its delivery log, newest first,
- * each delivery with its result; a refused one with the reason the sender got, and what was sent when it was kept.
+ * One hook's page, plainest first: what it does, its address and secret, what goes where, an example to copy
+ * (example.tsx), and what was sent to it, newest first, each with its result; a refused one with the reason the
+ * sender got, and what was sent when it was kept. What few hooks need is under Advanced settings (source.tsx).
  */
 
 import { useState } from "react";
@@ -29,25 +30,11 @@ import { SelectField } from "@makeplane/propel/components/select-field";
 import { setToast } from "@plane/blocks/toast";
 import { renderFormattedDate } from "@plane/utils";
 import { PageError } from "@/teamos/components/page-error";
-import { StructureTable, cell, plural } from "@/teamos/components/structure/common";
+import { StructureTable, cell } from "@/teamos/components/structure/common";
 import { toTeamosError } from "@/teamos/services/api.service";
-import type {
-  TTeamosDeliveries,
-  TTeamosDelivery,
-  TTeamosDeliveryDetail,
-  TTeamosDeliveryResult,
-  TTeamosHooks,
-} from "@/teamos/types";
-import {
-  RESULT_BADGES,
-  RESULT_LABELS,
-  copy,
-  hooksService,
-  templateWords,
-  useHookActions,
-  useHooks,
-  when,
-} from "./hooks";
+import type { TTeamosDeliveries, TTeamosDelivery, TTeamosDeliveryDetail, TTeamosDeliveryResult } from "@/teamos/types";
+import { HookExample, WhatGoesWhere, whatItDoes } from "./example";
+import { RESULT_BADGES, RESULT_LABELS, copy, hooksService, useHookActions, useHooks, when } from "./hooks";
 import { HookSource } from "./source";
 
 const ALL = "all";
@@ -87,11 +74,11 @@ function DeliveryFacts({ delivery: last }: { delivery: TTeamosDelivery | null })
     ? [
         ["When", when(last.at)],
         ["Result", `${RESULT_LABELS[last.result]} (${last.status})`],
-        ["Came", last.channel === "pull" ? "Pulled by the hook" : "Delivered to the hook"],
+        ["Came", last.channel === "pull" ? "Pulled by the hook" : "Sent to the hook"],
         ...(last.reason ? ([["Reason", last.reason]] as [string, string][]) : []),
         ...(last.code ? ([["Code", last.code]] as [string, string][]) : []),
         ["Work item", <WorkItemLink key="item" delivery={last} />],
-        ["External id", last.external_id ?? "—"],
+        ["Sender's id", last.external_id ?? "—"],
         ["From", last.sender ?? "—"],
         ["Size", sizeOf(last.size)],
       ]
@@ -162,7 +149,7 @@ function DeliveryDialog({
         <DialogMain>
           <DialogHeader>
             <DialogHeading>
-              <DialogTitle>{last ? `The delivery of ${when(last.at)}` : "The delivery"}</DialogTitle>
+              <DialogTitle>{last ? `The submission of ${when(last.at)}` : "The submission"}</DialogTitle>
             </DialogHeading>
           </DialogHeader>
           <DialogBody tabIndex={0}>
@@ -179,6 +166,14 @@ function DeliveryDialog({
     </Dialog>
   );
 }
+
+/** How many of each result there are: "3 created, 1 refused." */
+const countWords = (counts: TTeamosDeliveries["counts"]) => {
+  const said = (["created", "updated", "refused", "ignored"] as const)
+    .filter((result) => counts[result])
+    .map((result) => `${counts[result]} ${result}`);
+  return said.length ? `${said.join(", ")}.` : "Everything sent to this hook, newest first.";
+};
 
 // ---- the log ---------------------------------------------------------------------------------------------------
 export function DeliveryLog({
@@ -205,6 +200,9 @@ export function DeliveryLog({
   );
   const continued = data && older?.after === data ? older : null;
   const shown = [...(data?.deliveries ?? []), ...(continued?.deliveries ?? [])];
+  // A column nothing shown has a value for is left out.
+  const ids = shown.some((delivery) => delivery.external_id);
+  const reasons = shown.some((delivery) => delivery.reason);
   const hasMore = continued ? continued.more : (data?.more ?? false);
 
   const choose = (value: TTeamosDeliveryResult | typeof ALL) => {
@@ -245,13 +243,10 @@ export function DeliveryLog({
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div className="flex flex-col gap-1">
           <h3 id="teamos-hook-log" className="text-body-md-medium text-primary">
-            Delivery log
+            Recent submissions
           </h3>
           <p className="text-body-sm-regular text-secondary">
-            {data
-              ? `${plural(data.counts.created, "work item")} created, ${data.counts.updated} updated, ${plural(data.counts.refused, "record")} refused, ${data.counts.ignored} ignored.`
-              : "Each delivery, and each pulled record, with its result, newest first."}{" "}
-            Deliveries the rate limit turned away are not logged.
+            {data ? countWords(data.counts) : "Everything sent to this hook, newest first."}
           </p>
         </div>
         <div className="flex items-end gap-2">
@@ -261,7 +256,7 @@ export function DeliveryLog({
             value={result}
             onValueChange={(value) => choose((value as TTeamosDeliveryResult) ?? ALL)}
             options={[
-              { value: ALL, label: "Every delivery" },
+              { value: ALL, label: "Everything" },
               { value: "created", label: "Created" },
               { value: "updated", label: "Updated" },
               { value: "refused", label: "Refused" },
@@ -272,14 +267,14 @@ export function DeliveryLog({
         </div>
       </div>
       {error && <PageError error={error} />}
-      {!error && !data && <p className="text-body-sm-regular text-tertiary">Loading the log…</p>}
+      {!error && !data && <p className="text-body-sm-regular text-tertiary">Loading…</p>}
       {data && (
         <StructureTable
-          head={["When", "Result", "Work item", "External id", "Reason", ""]}
+          head={["When", "Result", "Work item", ...(ids ? ["Sender's id"] : []), ...(reasons ? ["Why"] : []), ""]}
           empty={
             result === ALL
-              ? "Nothing yet: send a delivery to the hook's address, or pull its source."
-              : `No ${RESULT_LABELS[result].toLowerCase()} records.`
+              ? "Nothing has been sent yet. Try the example above."
+              : `Nothing ${RESULT_LABELS[result].toLowerCase()}.`
           }
         >
           {shown.map((delivery) => (
@@ -288,22 +283,25 @@ export function DeliveryLog({
               <td className={cell}>
                 <span className="flex items-center gap-2 whitespace-nowrap">
                   <Badge variant={RESULT_BADGES[delivery.result]} size="sm" label={RESULT_LABELS[delivery.result]} />
-                  <span className="text-tertiary">{delivery.status}</span>
                   {delivery.channel === "pull" && <Badge variant="neutral" size="sm" label="Pulled" />}
                 </span>
               </td>
               <td className={cell}>
                 <WorkItemLink delivery={delivery} />
               </td>
-              <td className={`${cell} break-words`}>{delivery.external_id ?? "—"}</td>
-              <td className={`${cell} ${delivery.reason ? "text-danger-primary" : ""}`}>{delivery.reason ?? "—"}</td>
+              {ids && <td className={`${cell} break-words`}>{delivery.external_id ?? "—"}</td>}
+              {reasons && (
+                <td className={`${cell} ${delivery.result === "refused" ? "text-danger-primary" : ""}`}>
+                  {delivery.reason ?? "—"}
+                </td>
+              )}
               <td className={cell}>
                 <Button
                   variant="ghost"
                   size="sm"
                   stretch="auto"
                   label="Details"
-                  aria-label={`The delivery of ${when(delivery.at)}`}
+                  aria-label={`The submission of ${when(delivery.at)}`}
                   onClick={() => setOpen(delivery)}
                 />
               </td>
@@ -317,7 +315,7 @@ export function DeliveryLog({
             variant="secondary"
             size="sm"
             stretch="auto"
-            label="Show older deliveries"
+            label="Show older"
             loading={loading}
             onClick={() => void loadMore()}
           />
@@ -335,30 +333,6 @@ export function DeliveryLog({
 }
 
 // ---- the page --------------------------------------------------------------------------------------------------
-function Mapping({ data, hookId }: { data: TTeamosHooks; hookId: string }) {
-  const hook = data.hooks.find((h) => h.id === hookId)!;
-  const { fields, ...parts } = hook.mapping;
-  const template = hook.template ?? data.templates.find((t) => t.is_default) ?? null;
-  const fieldLabels = new Map(
-    (data.templates.find((t) => t.id === template?.id)?.fields ?? []).map((f) => [f.key, f.label])
-  );
-  const rows: [string, string][] = [
-    ...data.targets.filter((t) => parts[t.key]).map((t) => [t.label, parts[t.key]!] as [string, string]),
-    ...Object.entries(fields ?? {}).map(([key, pattern]) => [fieldLabels.get(key) ?? key, pattern] as [string, string]),
-  ];
-  if (!rows.length) return <p className="text-body-sm-regular text-tertiary">Nothing is mapped.</p>;
-  return (
-    <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-body-sm-regular">
-      {rows.map(([label, pattern]) => (
-        <div key={label} className="contents">
-          <dt className="text-tertiary">{label}</dt>
-          <dd className="font-mono text-primary">{pattern}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
 export function TeamosHookPage({
   workspaceSlug,
   projectId,
@@ -388,7 +362,7 @@ export function TeamosHookPage({
         error={`There is no such hook in the ${data.project.name} project: it may have been removed. The project's hooks are under Hooks in its settings.`}
       />
     );
-  const rate = data.limits.rate.split("/")[0];
+  const signed = hook.adapter === "notion" || "header" in hook.signature;
 
   return (
     <div className="flex flex-col gap-6">
@@ -402,10 +376,16 @@ export function TeamosHookPage({
               {hook.name}
               {hook.paused && <Badge variant="warning" size="sm" label="Paused" />}
             </h2>
-            {hook.about && <p className="text-body-sm-regular text-secondary">{hook.about}</p>}
+            <p className="text-body-sm-regular text-primary">{whatItDoes(data, hook)}</p>
+            {hook.about && <p className="text-body-sm-regular text-tertiary">{hook.about}</p>}
+            {hook.template_removed && (
+              <p role="alert" className="text-body-sm-regular text-danger-primary">
+                The template this hook filled was removed, so it takes nothing: choose another with Edit.
+              </p>
+            )}
             {hook.paused && (
               <p className="text-body-sm-regular text-secondary">
-                Paused: deliveries are refused, with the reason, until it is turned back on.
+                Paused: anything sent is refused until it is turned back on.
               </p>
             )}
           </div>
@@ -429,7 +409,7 @@ export function TeamosHookPage({
           </div>
         </div>
         <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-body-sm-regular">
-          <dt className="text-tertiary">Address</dt>
+          <dt className="text-tertiary">Send to</dt>
           <dd className="flex flex-wrap items-center gap-2 text-primary">
             <code className="break-all">{hook.url}</code>
             <Button
@@ -443,31 +423,20 @@ export function TeamosHookPage({
           </dd>
           <dt className="text-tertiary">Secret</dt>
           <dd className="text-primary">
-            Ends in …{hook.secret_hint}, made {renderFormattedDate(hook.secret_made_at)}.{" "}
-            {hook.adapter === "notion" || "header" in hook.signature
-              ? "Not used: this hook checks a signature instead (Source, below)."
-              : 'Sent as "Authorization: Bearer" or in X-TeamOS-Secret; it was shown once, when it was made.'}
-          </dd>
-          <dt className="text-tertiary">Template</dt>
-          <dd className={hook.template_removed ? "text-danger-primary" : "text-primary"}>
-            {templateWords(data, hook)}
-          </dd>
-          <dt className="text-tertiary">Limits</dt>
-          <dd className="text-primary">
-            {rate} deliveries a minute from one sender, each a JSON object of up to{" "}
-            {Math.round(data.limits.max_delivery_bytes / 1024)} KB.
-          </dd>
-          <dt className="text-tertiary">Changed</dt>
-          <dd className="text-primary">
-            {renderFormattedDate(hook.updated_at)}
-            {hook.updated_by_name ? ` · ${hook.updated_by_name}` : ""}
+            {signed
+              ? "Not needed: the sender signs what it sends (Advanced settings, below)."
+              : `Ends in …${hook.secret_hint}, made ${renderFormattedDate(hook.secret_made_at)}. It works as this hook's password, and is shown only when it is made. Lost it? Make a new one with New secret.`}
           </dd>
         </dl>
-        <div className="flex flex-col gap-2">
-          <h3 className="text-body-sm-medium text-primary">Where each part is in the sender's JSON</h3>
-          <Mapping data={data} hookId={hook.id} />
-        </div>
       </section>
+      <section aria-labelledby="teamos-hook-parts" className="flex flex-col gap-2">
+        <h3 id="teamos-hook-parts" className="text-body-md-medium text-primary">
+          What goes where
+        </h3>
+        <WhatGoesWhere data={data} hook={hook} />
+      </section>
+      <HookExample data={data} hook={hook} />
+      <DeliveryLog workspaceSlug={workspaceSlug} projectId={projectId} hookId={hook.id} />
       <HookSource
         workspaceSlug={workspaceSlug}
         projectId={projectId}
@@ -475,7 +444,6 @@ export function TeamosHookPage({
         hook={hook}
         refresh={() => mutate()}
       />
-      <DeliveryLog workspaceSlug={workspaceSlug} projectId={projectId} hookId={hook.id} />
       {actions.dialogs}
     </div>
   );

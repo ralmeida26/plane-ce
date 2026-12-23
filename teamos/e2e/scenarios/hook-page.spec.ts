@@ -127,10 +127,18 @@ test("An admin adds a hook in Plane's project settings and reads its delivery lo
     await expect(row.getByText("Refused")).toBeVisible();
     await row.getByRole("link", { name: "Monitoring" }).click();
     await expect(admin.getByRole("heading", { name: "Monitoring" })).toBeVisible();
-    const log = admin.getByRole("region", { name: "Delivery log" });
-    await expect(log.getByText("1 work item created, 1 updated, 2 deliveries refused.")).toBeVisible();
+    const log = admin.getByRole("region", { name: "Recent submissions" });
+    await expect(
+      admin.getByText(`a work item is created in Hook page ${code}, or updated if the same id came before.`)
+    ).toBeVisible();
+    await expect(admin.getByRole("region", { name: "Example to copy" })).toContainText('"title": "Example title"');
+    // What few hooks need is folded away.
+    await expect(admin.getByRole("button", { name: "Edit advanced settings" })).toHaveCount(0);
+    await admin.getByRole("button", { name: "Advanced settings" }).click();
+    await expect(admin.getByRole("button", { name: "Edit advanced settings" })).toBeVisible();
+    await expect(log.getByText("1 created, 1 updated, 2 refused.")).toBeVisible();
     await expect(log.getByRole("row")).toHaveCount(5);
-    const wrong = log.getByRole("row").filter({ hasText: "403" });
+    const wrong = log.getByRole("row").filter({ hasText: "This is not the hook's secret" });
     await expect(
       wrong.getByText(
         "This is not the hook's secret: it may have been replaced by a new one. Ask an admin of the project for it."
@@ -142,11 +150,11 @@ test("An admin adds a hook in Plane's project settings and reads its delivery lo
     await expect(createdRow.getByRole("link", { name: `${code}-1` })).toBeVisible();
     await expect(createdRow.getByText("Disk still full")).toBeVisible();
 
-    await wrong.getByRole("button", { name: /^The delivery of / }).click();
+    await wrong.getByRole("button", { name: /^The submission of / }).click();
     const details = admin.getByRole("dialog");
     await expect(details.getByText("Not kept: it did not carry the hook's secret.")).toBeVisible();
     await details.getByRole("button", { name: "Close" }).click();
-    await createdRow.getByRole("button", { name: /^The delivery of / }).click();
+    await createdRow.getByRole("button", { name: /^The submission of / }).click();
     await expect(details.getByText('"title": "Disk full"')).toBeVisible();
     await expect(details.getByText(`A-${code}`).first()).toBeVisible();
     await details.getByRole("button", { name: "Close" }).click();

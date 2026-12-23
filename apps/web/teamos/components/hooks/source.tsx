@@ -4,7 +4,7 @@
  */
 
 /**
- * A hook's source, on the hook's page: how it reads what comes (JSON or Notion), how a sender proves itself (the
+ * A hook's advanced settings, folded on the hook's page unless the hook uses them: how it reads what comes (JSON or Notion), how a sender proves itself (the
  * secret or a signature), the credentials it fetches with, and what it pulls on a schedule, with "Pull now" and
  * Notion's verification token. The settings are apps/api/plane/teamos/intake_sources.py's; keys and credentials
  * are write-only: the page says whether they are set, never what they are.
@@ -15,14 +15,16 @@ import { useSWRConfig } from "swr";
 import { Badge } from "@makeplane/propel/components/badge";
 import { Button } from "@makeplane/propel/components/button";
 import { CheckboxField } from "@makeplane/propel/components/checkbox-field";
+import { Collapsible } from "@makeplane/propel/components/collapsible";
 import { InputField } from "@makeplane/propel/components/input-field";
 import { SelectField } from "@makeplane/propel/components/select-field";
 import { TextAreaField } from "@makeplane/propel/components/text-area-field";
 import { setToast } from "@plane/blocks/toast";
+import { renderFormattedDate } from "@plane/utils";
 import { StructureDialog } from "@/teamos/components/structure/common";
 import { toTeamosError } from "@/teamos/services/api.service";
 import type { TTeamosHook, TTeamosHookAdapter, TTeamosHookInput, TTeamosHookPull, TTeamosHooks } from "@/teamos/types";
-import { MODE_HELP, copy, hooksService, when } from "./hooks";
+import { MODE_HELP, copy, hooksService, templateWords, when } from "./hooks";
 
 type TJsonPull = Extract<TTeamosHookPull, { url: string }>;
 type TNotionPull = Extract<TTeamosHookPull, { database_id: string }>;
@@ -459,8 +461,8 @@ export function SourceDialog({
   return (
     <StructureDialog
       open={open}
-      title={`The source of "${hook.name}"`}
-      submitLabel="Save the source"
+      title={`Advanced settings of "${hook.name}"`}
+      submitLabel="Save"
       onClose={onClose}
       onSubmit={() => save(inputOf(form, hook))}
     >
@@ -507,7 +509,7 @@ function adapterWords(data: TTeamosHooks, hook: TTeamosHook) {
 function proofWords(hook: TTeamosHook) {
   if (hook.adapter === "notion") return "Notion's signature (X-Notion-Signature)";
   if ("header" in hook.signature) return `A signature of the body in ${hook.signature.header}`;
-  return 'The hook\'s secret, as "Authorization: Bearer" or in X-TeamOS-Secret';
+  return 'The secret, sent as "Authorization: Bearer", in X-TeamOS-Secret, or in a form\'s hidden "teamos_secret" box';
 }
 
 function pullWords(hook: TTeamosHook) {
@@ -531,6 +533,7 @@ export function HookSource({
   refresh: () => Promise<unknown>;
 }) {
   const [editing, setEditing] = useState(false);
+  const [opened, setOpened] = useState<boolean | null>(null);
   const [pulling, setPulling] = useState(false);
   const { mutate } = useSWRConfig();
   const reloadLog = () =>
@@ -538,7 +541,7 @@ export function HookSource({
 
   const save = async (input: TTeamosHookInput) => {
     await hooksService.change(workspaceSlug, projectId, hook.id, input);
-    setToast({ type: "success", title: `Saved the source of "${hook.name}"` });
+    setToast({ type: "success", title: `Saved the advanced settings of "${hook.name}"` });
     await refresh();
   };
 
@@ -574,114 +577,134 @@ export function HookSource({
   const pulls = "every_minutes" in hook.pull;
   const modeLabel = data.modes.find((m) => m.key === hook.mode)?.label ?? hook.mode;
 
-  return (
-    <section aria-labelledby="teamos-hook-source" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex max-w-3xl flex-col gap-1">
-          <h3 id="teamos-hook-source" className="text-body-md-medium text-primary">
-            Source
-          </h3>
-          <p className="text-body-sm-regular text-secondary">
-            Where the hook's records come from: delivered to its address, or fetched by the hook on a schedule.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {pulls && (
-            <Button
-              variant="secondary"
-              size="sm"
-              stretch="auto"
-              label="Pull now"
-              loading={pulling}
-              disabled={hook.paused}
-              onClick={() => void pullNow()}
-            />
-          )}
-          <Button
-            variant="secondary"
-            size="sm"
-            stretch="auto"
-            label="Edit the source"
-            onClick={() => setEditing(true)}
-          />
-        </div>
-      </div>
+  const signs = hook.adapter === "notion" || "header" in hook.signature;
+  // Open by itself for a hook that uses them, or that waits for the admin (Notion's token, a pull that stopped).
+  const used = pulls || signs || Boolean(hook.pending_verification_token);
 
-      {hook.pending_verification_token && (
-        <div role="status" className="flex flex-col gap-2 rounded-md border border-subtle bg-layer-1 p-3">
-          <p className="text-body-sm-medium text-primary">Notion sent a verification token</p>
-          <p className="text-body-sm-regular text-secondary">
-            Paste it into Notion, where the subscription was made, to verify the hook's address. The hook keeps it as
-            its signing key; it is shown here until you say it is done.
+  return (
+    <Collapsible open={opened ?? used} onOpenChange={(isOpen) => setOpened(isOpen)} trigger="Advanced settings" hug>
+      <div className="flex flex-col gap-3 pt-2">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <p className="max-w-3xl text-body-sm-regular text-secondary">
+            Most hooks need none of this. It is for Notion, for senders that sign what they send, and for a hook that
+            fetches records by itself.
           </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <code className="text-body-sm-regular break-all text-primary">{hook.pending_verification_token}</code>
+          <div className="flex flex-wrap gap-2">
+            {pulls && (
+              <Button
+                variant="secondary"
+                size="sm"
+                stretch="auto"
+                label="Pull now"
+                loading={pulling}
+                disabled={hook.paused}
+                onClick={() => void pullNow()}
+              />
+            )}
             <Button
               variant="secondary"
               size="sm"
               stretch="auto"
-              label="Copy"
-              aria-label="Copy Notion's verification token"
-              onClick={() => void copy(hook.pending_verification_token!, "verification token")}
-            />
-            <Button
-              variant="primary"
-              size="sm"
-              stretch="auto"
-              label="Done: it is in Notion"
-              onClick={() => void verified()}
+              label="Edit advanced settings"
+              onClick={() => setEditing(true)}
             />
           </div>
         </div>
-      )}
 
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-body-sm-regular">
-        <dt className="text-tertiary">A record</dt>
-        <dd className="text-primary">
-          {modeLabel}. {MODE_HELP[hook.mode]}
-        </dd>
-        <dt className="text-tertiary">Match key</dt>
-        <dd className="text-primary">
-          {hook.match_key ? (
-            <>
-              <code>{hook.match_key}</code>: shared with the project's other hooks that have it.
-            </>
-          ) : (
-            "None: the hook finds only the work items it made."
-          )}
-        </dd>
-        <dt className="text-tertiary">It reads</dt>
-        <dd className="text-primary">
-          {adapterWords(data, hook)}
-          {hook.records_path ? `; each item of "${hook.records_path}" is one record` : ""}
-        </dd>
-        <dt className="text-tertiary">A sender proves itself by</dt>
-        <dd className="flex flex-wrap items-center gap-2 text-primary">
-          {proofWords(hook)}
-          {(hook.adapter === "notion" || "header" in hook.signature) && (
-            <SetOrNot set={hook.has_signing_key} what="Signing key" />
-          )}
-        </dd>
-        <dt className="text-tertiary">Credentials</dt>
-        <dd>
-          <SetOrNot set={hook.has_credentials} what="Credentials" />
-        </dd>
-        <dt className="text-tertiary">Pulls</dt>
-        <dd className="text-primary">{pullWords(hook)}</dd>
-        {pulls && (
-          <>
-            <dt className="text-tertiary">Last pull</dt>
-            <dd className="flex flex-col gap-1 text-primary">
-              <span>
-                {hook.pulled_at ? when(hook.pulled_at) : "Not yet"}
-                {hook.pull_since ? ` · read up to ${when(hook.pull_since)}` : ""}
-              </span>
-              {hook.pull_error && <span className="text-danger-primary">{hook.pull_error}</span>}
-            </dd>
-          </>
+        {hook.pending_verification_token && (
+          <div role="status" className="flex flex-col gap-2 rounded-md border border-subtle bg-layer-1 p-3">
+            <p className="text-body-sm-medium text-primary">Notion sent a verification token</p>
+            <p className="text-body-sm-regular text-secondary">
+              Paste it into Notion, where the subscription was made, to verify the hook's address. The hook keeps it as
+              its signing key; it is shown here until you say it is done.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="text-body-sm-regular break-all text-primary">{hook.pending_verification_token}</code>
+              <Button
+                variant="secondary"
+                size="sm"
+                stretch="auto"
+                label="Copy"
+                aria-label="Copy Notion's verification token"
+                onClick={() => void copy(hook.pending_verification_token!, "verification token")}
+              />
+              <Button
+                variant="primary"
+                size="sm"
+                stretch="auto"
+                label="Done: it is in Notion"
+                onClick={() => void verified()}
+              />
+            </div>
+          </div>
         )}
-      </dl>
-      <SourceDialog data={data} hook={hook} open={editing} onClose={() => setEditing(false)} save={save} />
-    </section>
+
+        <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-body-sm-regular">
+          <dt className="text-tertiary">What it does</dt>
+          <dd className="text-primary">
+            {modeLabel}. {MODE_HELP[hook.mode]}
+          </dd>
+          <dt className="text-tertiary">Template</dt>
+          <dd className={hook.template_removed ? "text-danger-primary" : "text-primary"}>
+            {templateWords(data, hook)}
+          </dd>
+          {hook.match_key && (
+            <>
+              <dt className="text-tertiary">Works with</dt>
+              <dd className="text-primary">
+                The project's other hooks with the match key <code>{hook.match_key}</code>.
+              </dd>
+            </>
+          )}
+          <dt className="text-tertiary">It takes</dt>
+          <dd className="text-primary">
+            {signs ? adapterWords(data, hook) : "A web form, with or without files, or JSON"}
+            {hook.records_path ? `; in JSON, each item of "${hook.records_path}" is one record` : ""}
+          </dd>
+          <dt className="text-tertiary">Checked by</dt>
+          <dd className="flex flex-wrap items-center gap-2 text-primary">
+            {proofWords(hook)}
+            {signs && <SetOrNot set={hook.has_signing_key} what="Signing key" />}
+          </dd>
+          {(pulls || hook.has_credentials) && (
+            <>
+              <dt className="text-tertiary">Credentials</dt>
+              <dd>
+                <SetOrNot set={hook.has_credentials} what="Credentials" />
+              </dd>
+            </>
+          )}
+          <dt className="text-tertiary">Limits</dt>
+          <dd className="text-primary">
+            {data.limits.rate.split("/")[0]} a minute from one sender. JSON up to{" "}
+            {Math.round(data.limits.max_delivery_bytes / 1024)} KB.
+          </dd>
+          <dt className="text-tertiary">Last changed</dt>
+          <dd className="text-primary">
+            {renderFormattedDate(hook.updated_at)}
+            {hook.updated_by_name ? ` · ${hook.updated_by_name}` : ""}
+          </dd>
+          {pulls && (
+            <>
+              <dt className="text-tertiary">Fetches</dt>
+              <dd className="text-primary">{pullWords(hook)}</dd>
+            </>
+          )}
+          {pulls && (
+            <>
+              <dt className="text-tertiary">Last pull</dt>
+              <dd className="flex flex-col gap-1 text-primary">
+                <span>
+                  {hook.pulled_at ? when(hook.pulled_at) : "Not yet"}
+                  {hook.pull_since ? ` · read up to ${when(hook.pull_since)}` : ""}
+                </span>
+                {hook.pull_error && <span className="text-danger-primary">{hook.pull_error}</span>}
+              </dd>
+            </>
+          )}
+        </dl>
+        <SourceDialog data={data} hook={hook} open={editing} onClose={() => setEditing(false)} save={save} />
+      </div>
+    </Collapsible>
   );
 }
