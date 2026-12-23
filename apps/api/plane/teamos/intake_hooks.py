@@ -290,10 +290,16 @@ def assignee_ids(project, raw):
         addresses = [as_text(item).strip() for item in raw]
     else:
         addresses = [part.strip() for part in re.split(r"[,;\s]+", as_text(raw))]
-    ids, unknown = work_items.members_with_addresses(project, [a for a in addresses if a])
+    addresses = [a for a in addresses if a]
+    members = {m.member.email.lower(): str(m.member_id) for m in work_item_templates.assignable(project)}
+    unknown = [a for a in addresses if a.lower() not in members]
     if unknown:
-        raise invalid("mapping", work_items.nobody_with(project, unknown))
-    return ids
+        raise invalid(
+            "mapping",
+            f"Assignees: nobody who can be assigned in the {project.name} project has the address "
+            f"{', '.join(unknown)}.",
+        )
+    return list(dict.fromkeys(members[a.lower()] for a in addresses))
 
 
 # ---- hooks, for an admin --------------------------------------------------------------------------
