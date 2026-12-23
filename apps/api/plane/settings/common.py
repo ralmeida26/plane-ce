@@ -135,6 +135,7 @@ MIDDLEWARE = [
     "plane.middleware.logger.APITokenLogMiddleware",
     "plane.middleware.logger.RequestLoggerMiddleware",
     "plane.teamos.settings_guard.SettingsGuard",  # TEAMOS: workspace settings but Members are the super user's
+    "plane.teamos.two_factor.SecondStep",  # TEAMOS: a sign-in that waits for its code goes to the page that asks it
 ]
 
 # Rest Framework settings

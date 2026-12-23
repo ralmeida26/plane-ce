@@ -12,6 +12,7 @@ from .invitations import InstanceAdminInvitation, InvitationLink, InvitationName
 from .org import Department, Level, ManagerSnapshot, Person, PersonHistory, Role
 from .tasks import IntakeTemplate, IntakeTemplateField, IntakeTemplateFirstType, Task, TaskType, TaskTypeField
 from .templates import WorkItemTemplate, WorkItemTemplateField
+from .two_factor import RememberedBrowser, TwoFactor
 
 __all__ = [
     "Audit",
@@ -35,6 +36,7 @@ __all__ = [
     "NotificationPref",
     "Person",
     "PersonHistory",
+    "RememberedBrowser",
     "Role",
     "Setting",
     "Task",
@@ -42,6 +44,7 @@ __all__ = [
     "TaskType",
     "TaskTypeField",
     "TaskTypeTransition",
+    "TwoFactor",
     "Widget",
     "WorkItemTemplate",
     "WorkItemTemplateField",

@@ -27,6 +27,8 @@ const OURS = "../teamos/app";
 export const teamosRoutes: RouteConfigEntry[] = [
   // The link in an invitation email, outside every workspace: whoever opens it may not have an account yet.
   layout(`${OURS}/invite/layout.tsx`, [route("invite/:token", `${OURS}/invite/page.tsx`)]),
+  // The second step of sign-in (ADR 0028): nobody is signed in yet.
+  layout(`${OURS}/second-step/layout.tsx`, [route("accounts/second-step", `${OURS}/second-step/page.tsx`)]),
   layout(PLANE_APP, [
     layout(PLANE_WORKSPACE, [
       layout(PLANE_WORKSPACE_PAGES, [

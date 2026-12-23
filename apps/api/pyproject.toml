@@ -69,6 +69,7 @@ dependencies = [
     "pytz==2024.1",
     # jwt
     "PyJWT==2.15.1",
+    "segno==1.6.6", # TEAMOS: the QR code of two-factor sign-in
     # OpenTelemetry
     "opentelemetry-api==1.45.2",
     "opentelemetry-sdk==1.45.2",

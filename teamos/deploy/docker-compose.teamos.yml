@@ -32,6 +32,8 @@ services:
       ENABLE_SIGNUP: ${ENABLE_SIGNUP:-0}
       ENABLE_EMAIL_PASSWORD: ${ENABLE_EMAIL_PASSWORD:-1}
       ENABLE_MAGIC_LINK_LOGIN: ${ENABLE_MAGIC_LINK_LOGIN:-1}
+      # Two-factor sign-in required of everyone (ADR 0028, plane/teamos/two_factor.py), set the same way.
+      TEAMOS_REQUIRE_TWO_FACTOR: ${TEAMOS_REQUIRE_TWO_FACTOR:-0}
       # The super admin, the service provider's instance admin, made at the api's start from these (ADR 0023,
       # plane/teamos/super_admin.py); the password is only the first one. With either missing, none is made, and only
       # TEAMOS_ADMIN_EMAIL may then use God mode's setup form. See teamos/deploy/README.md.

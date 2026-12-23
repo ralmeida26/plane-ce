@@ -32,7 +32,7 @@ import secrets
 from django.db import transaction
 from django.utils import timezone
 
-from . import audit, invitations, super_admin
+from . import audit, invitations, super_admin, two_factor
 from .errors import TeamosError
 from .models import InstanceAdminInvitation, InvitationLink
 from .plane import (
@@ -296,4 +296,7 @@ def set_up(request, token, data):
             delattr(request, REQUEST_ATTRIBUTE)
         answer = accept(request, invitation, user)
     user_login(request=request, user=user, is_app=True)
+    if two_factor.held(request):
+        # The account is made and has joined; its first sign-in still sets up the second step.
+        answer["redirect"] = two_factor.page(request, answer["redirect"])
     return answer

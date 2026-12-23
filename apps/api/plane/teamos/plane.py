@@ -35,7 +35,7 @@ from plane.db.models import (
     WorkspaceMemberInvite,
 )
 from plane.db.models.session import SessionStore
-from plane.license.models import Instance, InstanceAdmin
+from plane.license.models import Instance, InstanceAdmin, InstanceConfiguration
 from plane.license.utils.encryption import decrypt_data, encrypt_data
 from plane.license.utils.instance_value import get_configuration_value, get_email_configuration
 from plane.settings.storage import S3Storage
@@ -50,11 +50,11 @@ __all__ = [
     "AUTHENTICATION_ERROR_CODES",
     "AuthenticationException",
     "CredentialAdapter",
-    "ROLE",
     "FileAsset",
-    "Issue",
     "Instance",
     "InstanceAdmin",
+    "InstanceConfiguration",
+    "Issue",
     "IssueActivity",
     "IssueAssignee",
     "Label",
@@ -62,6 +62,7 @@ __all__ = [
     "Project",
     "ProjectMember",
     "ProjectUserProperty",
+    "ROLE",
     "S3Storage",
     "SessionStore",
     "State",
@@ -71,27 +72,27 @@ __all__ = [
     "Workspace",
     "WorkspaceMember",
     "WorkspaceMemberInvite",
-    "add_project_member",
-    "auth_base_host",
-    "base_host",
     "add_comment",
+    "add_project_member",
     "archive_work_item",
     "attach_file",
+    "auth_base_host",
+    "base_host",
     "create_work_item",
     "decrypt_data",
     "encrypt_data",
-    "pinned_fetch",
-    "update_work_item",
     "get_configuration_value",
+    "get_email_configuration",
     "invalidate_cache_directly",
     "is_password_strong",
     "log_exception",
+    "pinned_fetch",
     "post_user_auth_workflow",
     "sanitize_filename",
+    "update_work_item",
     "user_login",
     "validate_html_content",
     "workspace_invitation",
-    "get_email_configuration",
 ]
 
 

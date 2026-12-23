@@ -35,6 +35,7 @@ from .views import (
     WorkItemFieldsEndpoint,
 )
 from .instance import CompanyChoices, InstanceDepartments, InstanceLevels, InstancePeople, InstanceRoles, WorkspaceLimit
+from .two_factor_views import InstanceSecondStep, InstanceTwoFactor, MyTwoFactor, SecondStepView
 from .structure import (
     DepartmentDetail,
     DepartmentList,
@@ -57,6 +58,11 @@ urlpatterns = [
     path("invite/", InviteLinkDetail.as_view(), name="teamos-invite-link"),
     path("invite/set-up/", InviteLinkSetUp.as_view(), name="teamos-invite-link-set-up"),
     path("invite/join/", InviteLinkJoin.as_view(), name="teamos-invite-link-join"),
+    # Two-factor sign-in (two_factor.py, ADR 0028)
+    path("second-step/", SecondStepView.as_view(), name="teamos-second-step"),
+    path("two-factor/", MyTwoFactor.as_view(), name="teamos-two-factor"),
+    path("instances/second-step/", InstanceSecondStep.as_view(), name="teamos-instance-second-step"),
+    path("instances/two-factor/", InstanceTwoFactor.as_view(), name="teamos-instance-two-factor"),
     # God mode (instance.py): Plane reads God mode's session for an address with "instances" in it
     path("instances/company-choices/", CompanyChoices.as_view(), name="teamos-company-choices"),
     path("instances/workspace-limit/", WorkspaceLimit.as_view(), name="teamos-workspace-limit"),

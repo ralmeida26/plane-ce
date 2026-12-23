@@ -30,6 +30,7 @@ Each file here records one decision about TeamOS: what we knew, what we chose, a
 | [0023](0023-super-admin-from-plane-env.md)                  | The super admin is made from plane.env, and only they invite another instance admin                     | Accepted                                                    |
 | [0025](0025-email-through-microsoft-graph.md)               | Email can go through Microsoft 365 with Microsoft Graph, beside SMTP                                    | Accepted                                                    |
 | [0026](0026-members-follow-the-org-chart.md)                | Members create and change work as the org chart allows, in every workspace                              | Accepted                                                    |
+| [0028](0028-two-factor-sign-in.md)                          | Two-factor sign-in with an authenticator app, held in the one function that makes sessions              | Accepted                                                    |
 
 ## Adding one
 
