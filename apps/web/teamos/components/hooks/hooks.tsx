@@ -319,7 +319,7 @@ export function HookDialog({
         <p className="text-body-xs-regular text-tertiary">
           Name a field of the sender's JSON in braces, by its path: {"{alert.title}"}, or {"{alert.tags.0}"} for the
           first of a list. Text around it is kept: "Disk full on {"{alert.host}"}". A part left empty, or empty in a
-          delivery, keeps the template's. {"{$now}"} is when the record came.
+          delivery, keeps the template's. {"{$now}"} is when the record came, {"{$today}"} its day.
         </p>
         {data.targets.map((target) => (
           <InputField

@@ -35,7 +35,8 @@ One standard way in for any source (intake_sources.py, intake_pull.py; teamos/do
 - A form (intake_forms.py): the same address takes an HTML form's fields and files, and attaches the files.
 - signature: a sender that signs its body (Notion, GitHub, …) instead of sending the bearer secret.
 - pull: the hook fetches records from the source on a schedule (intake_pull.py), through the same mapping.
-- A mapping may name {$now}, the time the record was taken (ISO 8601, UTC), for a sender that sends no time.
+- A mapping may name {$now}, the time the record was taken (ISO 8601, UTC), for a sender that sends no time, and
+  {$today}, its day in the workspace's time zone: "{email} {$today}" is one work item a day for each address.
   Dates take a date or a date and time: a time is moved to the workspace's time zone before its day is kept.
 
 The delivery log (teamos_intake_delivery, record): every delivery to a hook that exists gets a row with its answer,
@@ -951,9 +952,10 @@ def context_of(hook):
     return actor, Access.of(actor, project.workspace.slug), template_in_use(project, hook.template)
 
 
-def with_builtins(record, now):
-    """The record with what any mapping may name besides the sender's own: {$now}."""
-    return {**record, "$now": now.isoformat().replace("+00:00", "Z")}
+def with_builtins(record, now, workspace):
+    """The record with what any mapping may name besides the sender's own: {$now} and {$today}."""
+    today = now.astimezone(zone_of(workspace)).date().isoformat()
+    return {**record, "$now": now.isoformat().replace("+00:00", "Z"), "$today": today}
 
 
 def apply_record(hook, context, record, seen, now=None):
@@ -961,7 +963,7 @@ def apply_record(hook, context, record, seen, now=None):
     raises a refusal with its reason. seen.issue and seen.external_id say how far it got."""
     actor, access, template = context
     project = hook.project
-    record = with_builtins(record, now or timezone.now())
+    record = with_builtins(record, now or timezone.now(), project.workspace)
     external_id = external_id_of(hook, record)
     seen.external_id = external_id
     if hook.mode == HookMode.UPDATE and not external_id:
