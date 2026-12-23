@@ -1077,3 +1077,46 @@ export type TTeamosInviteLink = {
 };
 
 export type TTeamosInviteJoined = { workspace: { name: string; slug: string }; redirect: string };
+
+/** A run of the Linear import of a project's settings, or a preview of one (apps/api/plane/teamos/linear_runs.py). */
+export type TTeamosLinearRun = {
+  id: string;
+  status: "queued" | "running" | "done" | "failed";
+  /** A preview kept nothing: its result is what an import would do. */
+  preview: boolean;
+  overwrite: boolean;
+  team: TTeamosLinearTeam;
+  /** What a running one is doing, in words. */
+  stage: string;
+  result: {
+    /** What Linear holds for the team: {issues: 95, cycles: 13, …}. */
+    read: Record<string, number>;
+    added: Record<string, number>;
+    changed: Record<string, number>;
+    notes: string[];
+    more_notes: number;
+  } | null;
+  /** Why a failed one failed. */
+  error: string | null;
+  started_by: string | null;
+  created_at: string;
+  finished_at: string | null;
+};
+
+export type TTeamosLinearTeam = { id: string; key: string; name: string };
+
+export type TTeamosLinearImport = {
+  project: { id: string; name: string; identifier: string };
+  /** The Linear team the project is tied to by its first import. */
+  team: TTeamosLinearTeam | null;
+  /** The project holds an import from somewhere else, so Linear's cannot come into it. */
+  other_import: boolean;
+  work_items: number;
+  /** The run waiting or working. */
+  active: TTeamosLinearRun | null;
+  /** The runs that ended, newest first. */
+  runs: TTeamosLinearRun[];
+};
+
+/** What starts a run. The key is sent, used and never read back. */
+export type TTeamosLinearStart = { key: string; team_id: string; preview: boolean; overwrite: boolean };

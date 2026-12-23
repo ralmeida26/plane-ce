@@ -17,14 +17,30 @@ from plane.authentication.utils.user_auth_workflow import post_user_auth_workflo
 from plane.bgtasks.workspace_invitation_task import workspace_invitation
 from plane.db.models import (
     APIToken,
+    Cycle,
+    CycleIssue,
+    Estimate,
+    EstimatePoint,
     FileAsset,
     Issue,
     IssueActivity,
     IssueAssignee,
+    IssueComment,
+    IssueLabel,
+    IssueLink,
+    IssueRelation,
+    IssueSequence,
+    IssueSubscriber,
     Label,
+    Module,
+    ModuleIssue,
+    ModuleLink,
+    ModuleMember,
+    Page,
     Profile,
     Project,
     ProjectMember,
+    ProjectPage,
     ProjectUserProperty,
     State,
     User,
@@ -50,6 +66,10 @@ __all__ = [
     "AUTHENTICATION_ERROR_CODES",
     "AuthenticationException",
     "CredentialAdapter",
+    "Cycle",
+    "CycleIssue",
+    "Estimate",
+    "EstimatePoint",
     "FileAsset",
     "Instance",
     "InstanceAdmin",
@@ -57,10 +77,22 @@ __all__ = [
     "Issue",
     "IssueActivity",
     "IssueAssignee",
+    "IssueComment",
+    "IssueLabel",
+    "IssueLink",
+    "IssueRelation",
+    "IssueSequence",
+    "IssueSubscriber",
     "Label",
+    "Module",
+    "ModuleIssue",
+    "ModuleLink",
+    "ModuleMember",
+    "Page",
     "Profile",
     "Project",
     "ProjectMember",
+    "ProjectPage",
     "ProjectUserProperty",
     "ROLE",
     "S3Storage",
@@ -78,6 +110,7 @@ __all__ = [
     "attach_file",
     "auth_base_host",
     "base_host",
+    "create_project",
     "create_work_item",
     "decrypt_data",
     "encrypt_data",
@@ -163,6 +196,22 @@ def create_work_item(actor, project, data, origin=None):
         is_creating=True,
     )
     return issue
+
+
+def create_project(actor, workspace, data):
+    """A project made as Plane's own create request makes it (ProjectViewSet.create in app/views/project/base.py):
+    its serializer, which also keeps the identifier, and the actor as its admin. The states are the caller's to
+    make: Plane's view makes its default ones."""
+    from crum import impersonate
+
+    from plane.app.serializers import ProjectSerializer
+
+    serializer = ProjectSerializer(data=data, context={"workspace_id": workspace.id})
+    serializer.is_valid(raise_exception=True)
+    with impersonate(actor):
+        serializer.save()
+    add_project_member(serializer.instance, actor, ROLE.ADMIN.value)
+    return serializer.instance
 
 
 def add_project_member(project, user, role):

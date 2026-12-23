@@ -14,6 +14,7 @@ from .admin import AdminSetup
 from .dashboards import DashboardDetail, DashboardList, WidgetData, WidgetDetail, WidgetList
 from .intake_hooks import HookDeliveries, HookDelivery, HookDeliveryDetail, HookDetail, HookList, HookSecret
 from .intake_pull import HookPull
+from .linear_runs import LinearImportState, LinearTeams
 from .notify import NotificationPrefs, Notifications, NotificationsRead
 from .task_rules import RunRules
 from . import task_notices  # noqa: F401  (its jobs join "Run the rules now" in this process too)
@@ -153,6 +154,17 @@ urlpatterns = [
         name="teamos-hook-delivery-detail",
     ),
     path("hooks/<uuid:hook_id>/", HookDelivery.as_view(), name="teamos-hook-delivery"),
+    # The Linear import of a project's settings (linear_runs.py).
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/linear/",
+        LinearImportState.as_view(),
+        name="teamos-linear",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/linear/teams/",
+        LinearTeams.as_view(),
+        name="teamos-linear-teams",
+    ),
     # A work item's template fields (work_items.py)
     path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/work-items/<uuid:issue_id>/fields/",

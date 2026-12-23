@@ -58,6 +58,7 @@ How the tables are made:
 | Invitation links (`invitations.py`)            | `teamos_invitation_link`, `teamos_invitation_name`, `teamos_instance_admin_invitation`                                                                                                     |
 | Two-factor sign-in (`two_factor.py`)           | `teamos_two_factor`, `teamos_remembered_browser`                                                                                                                                           |
 | Inbound webhooks (`intake.py`)                 | `teamos_intake_hook`, `teamos_intake_delivery`                                                                                                                                             |
+| The Linear import (`linear.py`)                | `teamos_linear_run`                                                                                                                                                                        |
 
 The join tables:
 
@@ -478,6 +479,37 @@ The Staff project has a template "Shift" with the fields `clock_in` and `clock_o
 ```
 
 The time clock posts `{"shift_id": "S-81", "employee": {"name": "Ana", "email": "ana@example.com"}, "at": "2026-12-14T08:02:00+04:00"}` to the clock-in hook (`201`, a work item In Progress with its clock-in time), and `{"shift_id": "S-81", "at": "2026-12-14T17:31:00+04:00"}` to the clock-out hook (`200`, the same work item Done with its clock-out time). A clock-out with no clock-in is `404` `no_match`; a second clock-in for S-81 is `409` `already_made`. A clock that sends no time maps `{$now}` instead of `{at}`. One that sends only an address maps `external_id` to `{email} {$today}` in both hooks: one shift a day for each person, `{$today}` being the day the record came in the workspace's time zone (so not for shifts that pass midnight). The same pair works from a Notion "Shifts" database: an `adapter` `notion` hook with `mode` `upsert`, `external_id` `{id}`, and `{props.Clock in.start}`, `{props.Clock out.start}`, pulled every 15 minutes or kept current by Notion's webhooks.
+
+## The Linear import
+
+A Linear team is copied into a workspace as one project, and what changed since comes when it is done again ([ADR 0029](adr/0029-linear-import.md)): from a project's settings, into that project, or with `manage.py teamos_import_linear`, into a project it makes. `linear.py` reads the team through Linear's GraphQL API into one JSON document and makes Linear's Markdown Plane's HTML; `linear_import.py` writes the document, in one transaction, and its docstring says what each thing in Linear becomes here.
+
+```bash
+python manage.py teamos_import_linear --workspace <slug> --dry-run
+```
+
+- **The key.** A personal API key from Linear (Settings › Security & access), read-only is enough. The command asks for it, or reads `LINEAR_API_KEY`; it is not stored, and is sent only to Linear.
+- **What to import.** `--team` when the key reads more than one team, `--identifier` when the team's key is another project's identifier, `--as` for an admin other than the workspace's owner.
+- **Trying it.** `--dry-run` says what would be added and changed, and keeps nothing (it fetches no files, so it notes each as still a link).
+- **Again.** A work item, comment, module or page changes only when Linear's edit is the later one; `--overwrite` takes Linear's always. What was deleted here stays deleted.
+- **People** are matched by email with the workspace's active members, who become members of the project. Work items of anyone else come without an assignee and their comments with their name in the text; the command names them. After they join, run it with `--overwrite`.
+- **Files** uploaded to Linear are stored here, up to 5 MB each; a larger one stays a link to Linear, and the command says so.
+- **A copy.** `--save <file>` writes the document to a file (without `--workspace`, it does only that), and `--from-file <file>` imports one without a key.
+
+### From a project's settings
+
+"Import from Linear" in a project's settings ([web.md](web.md#import-from-linear)) does the same into the project that is open, for an admin of the project or of the workspace (`linear_runs.py`).
+
+| Request                                                   | What it does                                                                                                                                      |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/teamos/workspaces/<slug>/projects/<id>/linear/` | The team the project is tied to, the run in progress (`active`) and the last 20 that ended (`runs`)                                               |
+| `POST …/linear/teams/` `{key}`                            | The Linear teams the key reads. The key is used and not kept                                                                                      |
+| `POST …/linear/` `{key, team_id, preview, overwrite}`     | Queues a run (202). A wrong key or team, a project tied to another team, and a run already in progress (409) are refused at once, with the reason |
+
+- **A run** is a row of `teamos_linear_run` (migration `0012_linear_run`), done by the Celery task `plane.teamos.tasks.import_linear` in Plane's worker: `queued`, `running`, then `done` with what Linear held, what was added and changed and the notes, or `failed` with the reason. One run at a time for a project (a database rule).
+- **A preview** is a run that keeps nothing: the same reading and writing, rolled back, so what it says would come is what comes. It fetches no files.
+- **The project** keeps its name, identifier, states and work items. A state of Linear with the name of one here is that state, and the others are added; Cycles, Modules and Pages are turned on when the team has any. An issue takes its number when it is free, else the next one, and the run says which. The first import ties the project to the team (Plane's `external_source` and `external_id` of the project): another team is refused there, and the team is refused in another project.
+- **The key** is kept encrypted (as a hook's credentials are) only while its run waits and works, and is emptied when the run ends, however it ends. It is in no answer, log or audit row. A run that never ended, because the worker stopped, is failed after 2 hours by the page and by the scheduled job "expire linear imports", which empties its key too.
 
 ## Settings
 
