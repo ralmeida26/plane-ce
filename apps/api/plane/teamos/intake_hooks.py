@@ -32,6 +32,7 @@ One standard way in for any source (intake_sources.py, intake_pull.py; teamos/do
   (external_source "teamos-hook:<match key>"); without one a hook finds only its own ("teamos-hook:<its id>").
 - adapter: json (the body as it is) or notion (a Notion page made plain: {props.<property name>}).
 - records_path: a delivery holding a list of records makes or updates a work item for each, in one answer.
+- A form (intake_forms.py): the same address takes an HTML form's fields and files, and attaches the files.
 - signature: a sender that signs its body (Notion, GitHub, …) instead of sending the bearer secret.
 - pull: the hook fetches records from the source on a schedule (intake_pull.py), through the same mapping.
 - A mapping may name {$now}, the time the record was taken (ISO 8601, UTC), for a sender that sends no time.
@@ -63,14 +64,14 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 
-from . import intake_sources, system, work_item_templates, work_items
+from . import intake_forms, intake_sources, system, work_item_templates, work_items
 from .errors import TeamosError, describe
 from .field_values import person_name, zone_of
 from .intake_sources import Ignored, SourceError, Verification
 from .models import IntakeDelivery, IntakeHook, WorkItemTemplate
 from .models.intake import DeliveryChannel, DeliveryResult, HookAdapter, HookMode
 from .permissions import Access
-from .plane import Issue, State, base_host, create_work_item, log_exception, update_work_item
+from .plane import Issue, State, attach_file, base_host, create_work_item, log_exception, update_work_item
 from .views import TeamosView, WorkspaceEndpoint
 from .work_tasks import a_text, invalid
 
@@ -664,7 +665,9 @@ class Seen:
         self.channel = channel
         self.trusted = False  # it carried the hook's secret, or its signature
         self.secret_body = False  # what was sent is itself a secret (Notion's verification token): never kept
-        self.raw = None  # the body, once read
+        self.raw = None  # the body, once read; a form's, as JSON without its secret
+        self.size = None  # a form's size as sent, its files included
+        self.form = None  # (record, files) of a form
         self.external_id = None
         self.issue = None
         self.outcomes = []  # a row each, for a delivery of several records; none: one row from the answer
@@ -679,10 +682,22 @@ def hook_for_delivery(hook_id, request, seen):
             "not_found",
             status.HTTP_404_NOT_FOUND,
         )
+    form = intake_forms.is_form(request)
     if intake_sources.signed(hook):
+        if form:
+            raise refused("This hook checks signatures, so it takes JSON only, not a form.", "no_forms")
         signed_by_sender(hook, request, seen)
+    elif form:
+        seen.size = size_of(request)
+        given = secret_of(request)
+        if given:  # a wrong one is refused before the files are read
+            bearer(hook, given)
+        seen.form = intake_forms.read(request, seen.size, MAX_DELIVERY)
+        hidden = seen.form[0].pop(intake_forms.SECRET_FIELD, "")
+        if not given:
+            bearer(hook, hidden.strip() if isinstance(hidden, str) else "", form=True)
     else:
-        bearer(hook, request)
+        bearer(hook, secret_of(request))
     seen.trusted = True
     project = hook.project
     if hook.paused:
@@ -732,11 +747,11 @@ def signed_by_sender(hook, request, seen):
     )
 
 
-def bearer(hook, request):
-    given = secret_of(request)
+def bearer(hook, given, form=False):
     if not given:
         raise refused(
-            'This hook needs its secret: send it as "Authorization: Bearer <secret>" or in the header X-TeamOS-Secret.',
+            'This hook needs its secret: send it as "Authorization: Bearer <secret>" or in the header X-TeamOS-Secret'
+            + (f', or in the form\'s hidden field "{intake_forms.SECRET_FIELD}".' if form else "."),
             "no_secret",
             status.HTTP_401_UNAUTHORIZED,
         )
@@ -1035,8 +1050,36 @@ def counts_of(outcomes):
     return counts
 
 
+def deliver_form(request, hook, seen):
+    """A form is one record, whatever the hook's records path: its work item, with its files attached."""
+    record, files = seen.form
+    record["files"] = intake_forms.described(files)
+    seen.raw = json.dumps(record, ensure_ascii=False).encode("utf-8")
+    intake_forms.check(files)
+    context = context_of(hook)
+    stored = intake_forms.store(hook.project.workspace, files)
+    unused = stored
+    try:
+        with transaction.atomic():
+            issue, created = apply_record(hook, context, record, seen)
+            attached = [
+                (item, *attach_file(context[0], issue, item, source_of(hook), origin="teamos-hook")) for item in stored
+            ]
+        unused = [item for item, _, added in attached if not added]
+    finally:
+        intake_forms.discard(unused)
+    answer = answer_for(request, hook, issue, created=created)
+    answer["files"] = [
+        {"id": asset.id, "name": item["name"], "size": item["size"], "attached": added}
+        for item, asset, added in attached
+    ]
+    return Response(answer, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+
+
 def deliver(request, hook_id, seen):
     hook = hook_for_delivery(hook_id, request, seen)
+    if seen.form is not None:
+        return deliver_form(request, hook, seen)
     payload = payload_of(request, seen)
     try:
         records = intake_sources.push_records(hook, payload)
@@ -1130,7 +1173,7 @@ def record(request, seen, response):
             outcomes,
             seen.channel,
             sender=(DeliveryRate().get_ident(request) or "")[:100] or None,
-            size=len(raw) if raw is not None else size_of(request),
+            size=seen.size or (len(raw) if raw is not None else size_of(request)),
             body=raw.decode("utf-8", errors="replace") if keep else None,
         )
     except Exception as problem:  # the hook removed meanwhile, or the database: the sender still gets its answer

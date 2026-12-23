@@ -67,6 +67,30 @@ Plane's refusals say why in `detail`; ours in `error`, with `error_code`. Nothin
 | `409`  | The same `external_source` and `external_id` again                                                                                          | `error`, with the existing work item's `id` ([above](#sending-again-without-making-two))                                                                                            |
 | `429`  | More than the key's rate (`API_KEY_RATE_LIMIT` in the env file; Plane's default is 60 a minute)                                             | Plane's own; wait and send again                                                                                                                                                    |
 
+## A form with a file
+
+A form that takes a name and a file sends both in one request to an inbound webhook of the project ([backend.md](backend.md#forms)), which makes the work item and attaches the file. Add the hook in project settings › **Hooks** with **Name** mapped to `{name}` and "What a record does" set to Only make, and keep its address and secret.
+
+```bash
+curl -sS -X POST "https://plane.example.com/api/teamos/hooks/HOOK_ID/" \
+  -H "X-TeamOS-Secret: YOUR_SECRET" \
+  -F "name=Broken windscreen" \
+  -F "file=@claim.pdf"
+```
+
+On a page of your own, with the secret in a hidden field:
+
+```html
+<form action="https://plane.example.com/api/teamos/hooks/HOOK_ID/" method="post" enctype="multipart/form-data">
+  <input type="hidden" name="teamos_secret" value="YOUR_SECRET" />
+  <input name="name" required />
+  <input name="file" type="file" required />
+  <button>Send</button>
+</form>
+```
+
+Whoever can open such a page can read its secret, and so can send to that hook. On a public website, send the form to the site's own server, which adds the secret as a header, and checks for spam.
+
 ## Keys over time
 
 - **Rotate** by adding a new key for the sender's person, moving the sender to it, then deleting the old one (Profile settings › Personal Access Tokens). A deleted or expired key is refused at once (`403`).

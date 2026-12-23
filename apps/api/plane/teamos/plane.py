@@ -17,6 +17,7 @@ from plane.authentication.utils.user_auth_workflow import post_user_auth_workflo
 from plane.bgtasks.workspace_invitation_task import workspace_invitation
 from plane.db.models import (
     APIToken,
+    FileAsset,
     Issue,
     IssueActivity,
     IssueAssignee,
@@ -37,10 +38,12 @@ from plane.db.models.session import SessionStore
 from plane.license.models import Instance, InstanceAdmin
 from plane.license.utils.encryption import decrypt_data, encrypt_data
 from plane.license.utils.instance_value import get_configuration_value, get_email_configuration
+from plane.settings.storage import S3Storage
 from plane.utils.cache import invalidate_cache_directly
 from plane.utils.content_validator import validate_html_content
 from plane.utils.host import base_host
 from plane.utils.exception_logger import log_exception
+from plane.utils.path_validator import sanitize_filename
 from plane.utils.url_security import pinned_fetch
 
 __all__ = [
@@ -48,6 +51,7 @@ __all__ = [
     "AuthenticationException",
     "CredentialAdapter",
     "ROLE",
+    "FileAsset",
     "Issue",
     "Instance",
     "InstanceAdmin",
@@ -58,6 +62,7 @@ __all__ = [
     "Project",
     "ProjectMember",
     "ProjectUserProperty",
+    "S3Storage",
     "SessionStore",
     "State",
     "User",
@@ -71,6 +76,7 @@ __all__ = [
     "base_host",
     "add_comment",
     "archive_work_item",
+    "attach_file",
     "create_work_item",
     "decrypt_data",
     "encrypt_data",
@@ -81,6 +87,7 @@ __all__ = [
     "is_password_strong",
     "log_exception",
     "post_user_auth_workflow",
+    "sanitize_filename",
     "user_login",
     "validate_html_content",
     "workspace_invitation",
@@ -301,6 +308,56 @@ def add_comment(actor, issue, comment_html, origin=None):
         origin=origin,
     )
     return serializer.instance
+
+
+def attach_file(actor, issue, stored, source, origin=None):
+    """A file already in Plane's storage (intake_forms.store) attached to the work item, as the end of Plane's own
+    upload does it (IssueAttachmentV2Endpoint): the FileAsset row, then the activity and metadata tasks. Returns
+    (attachment, added): the one the work item has already when the same source sent the same content before."""
+    import json
+
+    from crum import impersonate
+    from django.core.serializers.json import DjangoJSONEncoder
+    from django.utils import timezone
+
+    from plane.app.serializers import IssueAttachmentSerializer
+    from plane.bgtasks.issue_activities_task import issue_activity
+    from plane.bgtasks.storage_metadata_task import get_asset_object_metadata
+
+    kind = FileAsset.EntityTypeContext.ISSUE_ATTACHMENT
+    before = FileAsset.objects.filter(
+        issue=issue, entity_type=kind, external_source=source, external_id=stored["digest"], is_deleted=False
+    ).first()
+    if before is not None:
+        return before, False
+    with impersonate(actor):
+        asset = FileAsset.objects.create(
+            attributes={"name": stored["name"], "type": stored["type"], "size": stored["size"]},
+            asset=stored["key"],
+            size=stored["size"],
+            workspace_id=issue.workspace_id,
+            project_id=issue.project_id,
+            issue=issue,
+            created_by=actor,
+            entity_type=kind,
+            external_source=source,
+            external_id=stored["digest"],
+            is_uploaded=True,
+        )
+    after_commit(
+        issue_activity,
+        type="attachment.activity.created",
+        requested_data=None,
+        actor_id=str(actor.id),
+        issue_id=str(issue.id),
+        project_id=str(issue.project_id),
+        current_instance=json.dumps(IssueAttachmentSerializer(asset).data, cls=DjangoJSONEncoder),
+        epoch=int(timezone.now().timestamp()),
+        notification=True,
+        origin=origin,
+    )
+    after_commit(get_asset_object_metadata, asset_id=str(asset.id))
+    return asset, True
 
 
 def archive_work_item(actor, issue, origin=None, automation=False):
