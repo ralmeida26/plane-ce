@@ -8,7 +8,17 @@ import datetime
 import pytest
 from django.utils import timezone
 
-from plane.db.models import Issue, IssueActivity, IssueAssignee, Project, ProjectMember, State, Workspace
+from plane.db.models import (
+    Issue,
+    IssueActivity,
+    IssueAssignee,
+    Module,
+    ModuleIssue,
+    Project,
+    ProjectMember,
+    State,
+    Workspace,
+)
 from plane.teamos import dashboards, widgets
 from plane.teamos.models import Dashboard, Widget
 
@@ -17,7 +27,7 @@ from .harbour import client_for
 
 LIST = "/api/teamos/workspaces/harbour/dashboards/"
 
-KINDS_SAID = "The kinds are: count, bar, line, table, list, leaderboard, team, people."
+KINDS_SAID = "The kinds are: count, bar, line, table, list, leaderboard, team, people, modules."
 
 
 def one(dashboard_id):
@@ -404,7 +414,17 @@ def item_key(name):
 class TestKinds:
     def test_each_kind_and_its_options(self, board):
         kinds = client_for(board["head"]).get(LIST).json()["kinds"]
-        assert [k["kind"] for k in kinds] == ["count", "bar", "line", "table", "list", "leaderboard", "team", "people"]
+        assert [k["kind"] for k in kinds] == [
+            "count",
+            "bar",
+            "line",
+            "table",
+            "list",
+            "leaderboard",
+            "team",
+            "people",
+            "modules",
+        ]
         team = next(k for k in kinds if k["kind"] == "team")
         assert (team["label"], team["filters"], team["options"]) == ("Me and the team", False, [])
         bar = next(k for k in kinds if k["kind"] == "bar")
@@ -862,3 +882,56 @@ class TestEachPersonAndTheTeam:
         ProjectMember.objects.create(project=jobs["project"], workspace=jobs["ws"], member=jobs["newcomer"], role=15)
         answer = figures(jobs["head"], "people", project=jobs["project"])
         assert len(answer["people"]) == 2
+
+
+@pytest.mark.django_db
+class TestModulesByAssignee:
+    def test_each_module_and_each_persons_share_of_it(self, board):
+        ws, project = board["ws"], board["project"]
+        dropped = State.objects.create(project=project, workspace=ws, name="Dropped", group="cancelled", sequence=3)
+        intake = Module.objects.create(name="Intake", project=project, workspace=ws)
+        Module.objects.create(name="Empty", project=project, workspace=ws)
+        Module.objects.create(name="Old", project=project, workspace=ws, archived_at=timezone.now())
+        closed = Issue.objects.get(name="Closed")
+        both = Issue.objects.create(name="Both", project=project, workspace=ws, state=closed.state)
+        gone = Issue.objects.create(name="Gone", project=project, workspace=ws, state=dropped)
+        for issue, who in ((closed, "handler"), (both, "handler"), (both, "head"), (gone, "head")):
+            IssueAssignee.objects.create(issue=issue, assignee=board[who], project=project, workspace=ws)
+        for name in ("Late", "Guest's", "Closed", "Both", "Gone", "Archived"):
+            ModuleIssue.objects.create(
+                module=intake, issue=Issue.all_objects.get(name=name), project=project, workspace=ws
+            )
+
+        answer = figures(board["head"], "modules", project=project)
+        empty, module = answer["modules"]
+        assert (empty["name"], empty["total"], empty["percent"], empty["people"]) == ("Empty", 0, None, [])
+        # Late (Hugo's, open), Guest's (nobody's, open), Closed (Hugo's) and Both (Hugo's and Lena's) count; the
+        # cancelled and the archived ones do not. Both counts once for the module and for each of its two people.
+        assert (module["name"], module["total"], module["completed"], module["percent"]) == ("Intake", 4, 2, 50)
+        assert [(p["name"], p["total"], p["completed"], p["percent"]) for p in module["people"]] == [
+            ("Handler", 3, 2, 67),
+            ("Head", 1, 1, 100),
+            ("Unassigned", 1, 0, 0),
+        ]
+        assert module["people"][-1]["id"] is None and answer["more"] == 0
+        assert answer["notes"] == ["Cancelled work items are not counted.", widgets.TWICE]
+
+    def test_no_more_than_its_limit_and_only_the_viewers_work_items(self, board):
+        project = board["project"]
+        for name in ("A", "B", "C", "D", "E", "F"):
+            Module.objects.create(name=name, project=project, workspace=board["ws"])
+        made = make(board["head"], name="Few", project=str(project.id))
+        assert add(board["head"], made["id"], kind="modules", title="M", config={})["config"]["limit"] == 20
+        answer = figures(board["head"], "modules", {"limit": 5}, name="Five", project=project)
+        assert [m["name"] for m in answer["modules"]] == ["A", "B", "C", "D", "E"] and answer["more"] == 1
+        # A guest who sees only their own work items in Plane counts only those.
+        module = Module.objects.get(name="A")
+        for name in ("Late", "Guest's"):
+            ModuleIssue.objects.create(
+                module=module, issue=Issue.objects.get(name=name), project=project, workspace=board["ws"]
+            )
+        project.guest_view_all_features = False
+        project.save()
+        seen = figures(board["hr"], "modules", name="Guest", project=project)["modules"][0]
+        assert (seen["name"], seen["total"]) == ("A", 1)
+        assert figures(board["head"], "modules", name="Head", project=project)["modules"][0]["total"] == 2

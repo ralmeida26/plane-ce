@@ -13,7 +13,8 @@ A widget's kind (KINDS) says which settings it takes (its options, each a list o
 checks them (Kind.clean) and counts (data). Every kind that counts work items takes the same filters
 (clean_filters, filtered). The kinds are the Number (a tile), the Bar chart (shares by state and priority, workload
 by assignee), the Line chart (created and completed, completed by project, per day, week or month), the Table (by
-project), the Work item list (the work items behind a tile) and the Leaderboard (who has the most, or the fewest).
+project), the Work item list (the work items behind a tile), the Leaderboard (who has the most, or the fewest) and
+Modules by assignee (how far each module is, and each person's share of it).
 
 A figure is a measure of the work items (MEASURES): how many there are, how many were completed, and the time they
 spent in progress, read from Plane's own record of state changes. So a KPI is an ordinary dashboard of these
@@ -39,7 +40,18 @@ from django.utils import timezone
 from .errors import TeamosError
 from .permissions import workspace_today
 from .field_values import person_name
-from .plane import ROLE, Issue, IssueActivity, IssueAssignee, Project, ProjectMember, State, User
+from .plane import (
+    ROLE,
+    Issue,
+    IssueActivity,
+    IssueAssignee,
+    Module,
+    ModuleIssue,
+    Project,
+    ProjectMember,
+    State,
+    User,
+)
 
 GROUPS = ("backlog", "unstarted", "started", "completed", "cancelled")
 OPEN_GROUPS = ("backlog", "unstarted", "started")
@@ -967,6 +979,57 @@ def people_data(access, config):
     }
 
 
+# ---- Modules by assignee: how far each module is, and each person's share of it --------------------------------
+MODULE_SIZE = Option("limit", "Modules at most", ((5, "5"), (10, "10"), (20, "20"), (50, "50")), 20)
+MODULE_NOTES = ["Cancelled work items are not counted.", TWICE]
+
+
+def share(completed, total):
+    """{total, completed, percent}: the whole percent completed; None with nothing to complete."""
+    return {"total": total, "completed": completed, "percent": round(100 * completed / total) if total else None}
+
+
+def modules_data(access, config):
+    """A row for each module (not archived) of the projects it counts, by name: its work items that are not
+    cancelled, how many of them are completed, and the same for each person they are assigned to (the most work
+    items first; those assigned to nobody last). A module's own figures count each work item once."""
+    items, extra = scoped(access, {**config, "period": "all"})
+    groups = dict(items.exclude(state__group="cancelled").values_list("id", "state__group"))
+    modules = Module.objects.filter(project_id__in=projects_in_scope(access, config).values("id"))
+    modules = modules.filter(archived_at__isnull=True).order_by("name", "created_at")
+    inside = defaultdict(set)
+    for module_id, issue_id in ModuleIssue.objects.filter(module__in=modules, issue_id__in=groups).values_list(
+        "module_id", "issue_id"
+    ):
+        inside[module_id].add(issue_id)
+    theirs = defaultdict(set)
+    for issue_id, assignee_id in assignments(items).values_list("issue_id", "assignee_id"):
+        theirs[issue_id].add(assignee_id)
+    names = names_of({person for people in theirs.values() for person in people})
+
+    def figures(found):
+        return share(sum(1 for i in found if groups[i] == "completed"), len(found))
+
+    rows = []
+    for module in modules:
+        found = inside[module.id]
+        mine = defaultdict(set)
+        for issue_id in found:
+            for person in theirs.get(issue_id) or {None}:
+                mine[person].add(issue_id)
+        people = [
+            {"id": person, "name": names.get(person, "Former member"), **figures(got)}
+            for person, got in mine.items()
+            if person is not None
+        ]
+        people.sort(key=lambda row: (-row["total"], row["name"].lower()))
+        if None in mine:
+            people.append({"id": None, "name": "Unassigned", **figures(mine[None])})
+        rows.append({"id": module.id, "name": module.name, **figures(found), "people": people})
+    limit = config["limit"]
+    return {"modules": rows[:limit], "more": max(0, len(rows) - limit), "notes": MODULE_NOTES, **extra}
+
+
 KINDS = {}
 
 
@@ -1064,6 +1127,16 @@ for _kind in (
         data=people_data,
         options=(PEOPLE_SIZE,),
         filters=False,
+    ),
+    Kind(
+        key="modules",
+        label="Modules by assignee",
+        description="A row for each module: how many of its work items are completed, and under it each person "
+        "they are assigned to with their own share completed.",
+        width=12,
+        height=3,
+        data=modules_data,
+        options=(MODULE_SIZE,),
     ),
 ):
     register(_kind)

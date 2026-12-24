@@ -10,7 +10,7 @@ import { LineChart } from "@plane/blocks/charts/line-chart";
 import { CHART_COLOR_PALETTES, STATE_GROUPS } from "@plane/constants";
 import { renderFormattedDate } from "@plane/utils";
 import { PRIORITY_LABELS, plural } from "@/teamos/components/format";
-import type { TTeamosGroupCounts, TTeamosMeasure, TTeamosWidgetData } from "@/teamos/types";
+import type { TTeamosGroupCounts, TTeamosMeasure, TTeamosModuleShare, TTeamosWidgetData } from "@/teamos/types";
 
 /** How each kind of widget draws its figures (widgets.py computes them, for the person looking). A chart can be
  * turned into the table of its figures, which is also what a screen reader is offered. */
@@ -631,6 +631,83 @@ export function PeopleView({ title, data }: { title: string; data: TData<"people
           "Average time in progress of the work items completed in each period and assigned to the person. Against themselves: their average in the same number of days just before.",
         ]}
       />
+    </div>
+  );
+}
+
+/** "7 of 10" beside a bar of the share completed and its percent; a dash with nothing to complete. */
+function Completion({ share }: { share: TTeamosModuleShare }) {
+  if (share.percent == null) return <div className="text-right text-tertiary">—</div>;
+  return (
+    <div className="flex items-center justify-end gap-2">
+      <div className="h-1.5 w-24 overflow-hidden rounded-full bg-layer-2" aria-hidden="true">
+        <div
+          className="h-full rounded-full"
+          style={{ width: `${share.percent}%`, backgroundColor: groupColor("completed") }}
+        />
+      </div>
+      <span className="w-10 text-right tabular-nums">{share.percent}%</span>
+    </div>
+  );
+}
+
+/** Modules by assignee: a row a module with how far it is, and under it a row for each person its work items are
+ * assigned to. */
+export function ModulesView({ title, data }: { title: string; data: TData<"modules"> }) {
+  const number = `${td} text-right tabular-nums`;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-1">
+      {data.modules.length === 0 ? (
+        <p className={small}>There are no modules to show.</p>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-auto">
+          <table aria-label={`${title}: each module's completion, by assignee`} className="w-full border-collapse">
+            <thead>
+              <tr>
+                <th scope="col" className={th}>
+                  Module and assignee
+                </th>
+                <th scope="col" className={`${th} text-right`}>
+                  Completed
+                </th>
+                <th scope="col" className={`${th} text-right`}>
+                  Work items
+                </th>
+                <th scope="col" className={`${th} text-right`}>
+                  Completion
+                </th>
+              </tr>
+            </thead>
+            {data.modules.map((module) => (
+              <tbody key={module.id}>
+                <tr className="bg-layer-1">
+                  <th scope="rowgroup" className={`${td} text-left font-medium`}>
+                    {module.name}
+                  </th>
+                  <td className={`${number} font-medium`}>{fmt(module.completed)}</td>
+                  <td className={`${number} font-medium`}>{fmt(module.total)}</td>
+                  <td className={`${td} font-medium`}>
+                    <Completion share={module} />
+                  </td>
+                </tr>
+                {module.people.map((person) => (
+                  <tr key={person.id ?? "nobody"}>
+                    <th scope="row" className={`${td} font-normal pl-6 text-left ${person.id ? "" : "text-tertiary"}`}>
+                      {person.name}
+                    </th>
+                    <td className={number}>{fmt(person.completed)}</td>
+                    <td className={number}>{fmt(person.total)}</td>
+                    <td className={td}>
+                      <Completion share={person} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            ))}
+          </table>
+        </div>
+      )}
+      <Notes lines={[data.more > 0 && `${plural(data.more, "module")} more not shown.`, ...data.notes]} />
     </div>
   );
 }

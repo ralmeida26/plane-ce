@@ -33,6 +33,7 @@ import {
   LineView,
   ListView,
   MEASURE_WORDS,
+  ModulesView,
   PeopleView,
   TableView,
   TeamView,
@@ -142,6 +143,7 @@ export function WidgetBody({
           {data.kind === "leaderboard" && <LeaderboardView title={widget.title} data={data} />}
           {data.kind === "team" && <TeamView title={widget.title} data={data} />}
           {data.kind === "people" && <PeopleView title={widget.title} data={data} />}
+          {data.kind === "modules" && <ModulesView title={widget.title} data={data} />}
           {data.note && <p className="text-body-xs-regular text-secondary">{data.note}</p>}
           {!data.note && data.hidden_projects > 0 && (
             <p className="text-body-xs-regular text-secondary">

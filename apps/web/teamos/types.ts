@@ -982,6 +982,9 @@ export type TTeamosWidgetInput = {
   height?: number;
 };
 
+/** How far a module, or a person's part of it, is: of `total` work items, `completed` are done. */
+export type TTeamosModuleShare = { name: string; total: number; completed: number; percent: number | null };
+
 /** A count by state group, every group named. */
 export type TTeamosGroupCounts = Record<"backlog" | "unstarted" | "started" | "completed" | "cancelled", number>;
 
@@ -1063,6 +1066,14 @@ export type TTeamosWidgetData = {
         periods: { days: number; mine: number | null; count: number; before: number | null }[];
       }[];
       more: number;
+    }
+  | {
+      kind: "modules";
+      /** A row a module, by name: its work items that are not cancelled, how many are completed, and the same for
+       * each person they are assigned to (id null: those assigned to nobody). percent is null with none. */
+      modules: (TTeamosModuleShare & { id: string; people: (TTeamosModuleShare & { id: string | null })[] })[];
+      more: number;
+      notes: string[];
     }
   | {
       kind: "team";
