@@ -113,7 +113,7 @@ class TestHooks:
             (
                 {"title": "{x}"},
                 'The mapping has no "title": it fills name, description, priority, start_date, '
-                "target_date, assignees, state, external_id and fields.",
+                "target_date, created_at, assignees, state, external_id and fields.",
             ),
             ({"name": "{alert.title"}, 'Name: a brace is not closed in "{alert.title".'),
             ({"name": "{ }"}, "Name: name a field of the sender's JSON between the braces, such as {alert.title}."),
@@ -210,6 +210,55 @@ class TestDeliveries:
         assert Issue.objects.count() == 1
         assert send(hook, again(ALERT, id="A-18"), secret).status_code == 201
         assert Issue.objects.count() == 2
+
+    def test_someone_who_is_not_a_member_is_left_out_when_a_field_keeps_them(self, claims):
+        keeps = {**MAPPING, "fields": {**MAPPING["fields"], "workshop_name": "{alert.owner}"}}
+        hook, secret = made(claims, mapping=keeps)
+
+        def arrives(owner, item_id):
+            answer = send(hook, again(ALERT, owner=owner, id=item_id), secret)
+            assert answer.status_code == 201, answer.json()
+            issue = Issue.objects.get(id=answer.json()["work_item"]["id"])
+            kept = FieldValue.objects.get(issue=issue, field__key="workshop_name").value_text
+            return list(issue.assignees.values_list("email", flat=True)), kept
+
+        assert arrives("nobody@example.com", "B-1") == ([], "nobody@example.com")
+        # Several people: the members are assigned, and the field keeps everyone.
+        both = ["nobody@example.com", "handler@example.com"]
+        assert arrives(both, "B-2") == (["handler@example.com"], "nobody@example.com, handler@example.com")
+
+    def test_the_created_date_is_the_senders(self, claims):
+        hook, secret = made(claims, mapping={**MAPPING, "created_at": "{alert.made}"})
+        item = send(hook, again(ALERT, made="2025-09-17T08:30:00.000Z"), secret).json()["work_item"]
+
+        def created():
+            return Issue.objects.get(id=item["id"]).created_at.isoformat()
+
+        assert created() == "2025-09-17T08:30:00+00:00"
+        # A delivery without one keeps it, and one with another corrects it.
+        assert send(hook, ALERT, secret).status_code == 200
+        assert created() == "2025-09-17T08:30:00+00:00"
+        assert send(hook, again(ALERT, made="2025-09-16"), secret).status_code == 200
+        assert created() == "2025-09-16T00:00:00+00:00"
+        # One that is not a date is refused, and changes nothing.
+        answer = send(hook, again(ALERT, made="soon", title="Other"), secret)
+        assert answer.status_code == 400
+        assert answer.json()["error"] == (
+            'Created date: "soon" is not a date; send it as YYYY-MM-DD, or a date and time.'
+        )
+        assert Issue.objects.get(id=item["id"]).name == "Disk full on web-1"
+
+    def test_the_created_date_corrects_one_made_before_it_was_mapped(self, claims):
+        hook, secret = made(claims)
+        sent = again(ALERT, made="2025-09-17T08:30:00Z")
+        item = send(hook, sent, secret).json()["work_item"]
+        assert Issue.objects.get(id=item["id"]).created_at.year > 2025
+        changed = client_for(claims["head"]).patch(
+            f"{url(claims)}{hook['id']}/", {"mapping": {**MAPPING, "created_at": "{alert.made}"}}, format="json"
+        )
+        assert changed.status_code == 200, changed.json()
+        assert send(hook, sent, secret).status_code == 200
+        assert Issue.objects.get(id=item["id"]).created_at.isoformat() == "2025-09-17T08:30:00+00:00"
 
     def test_a_field_the_update_does_not_carry_keeps_its_value(self, claims):
         hook, secret = made(claims)

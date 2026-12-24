@@ -68,9 +68,13 @@ export const TARGET_HELP: Record<TTeamosHookTarget, { example: string; hint?: st
     example: "{alert.due}",
     hint: "YYYY-MM-DD, or a date and time whose day in the workspace's time zone is taken. {$now}: when it came.",
   },
+  created_at: {
+    example: "{alert.created}",
+    hint: "When the sender made it: a date, or a date and time. Empty: when it came. For Notion: {created_time}.",
+  },
   assignees: {
     example: "{alert.owner}",
-    hint: "Addresses of people who can be assigned in the project: one, a list, or several with commas.",
+    hint: "Addresses of people who can be assigned in the project: one, a list, or several with commas. Anyone else is refused, unless a field below keeps the same value: then they are left out.",
   },
   state: { example: "{alert.status}", hint: "The name of one of the project's states, in any case, such as Done." },
   external_id: {

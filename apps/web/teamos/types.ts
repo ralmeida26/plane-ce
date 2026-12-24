@@ -443,7 +443,8 @@ export type TTeamosHookTarget =
   | "target_date"
   | "assignees"
   | "state"
-  | "external_id";
+  | "external_id"
+  | "created_at";
 
 export type TTeamosDeliveryResult = "created" | "updated" | "refused" | "ignored";
 

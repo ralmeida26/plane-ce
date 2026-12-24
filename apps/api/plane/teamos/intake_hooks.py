@@ -5,9 +5,9 @@
 any project.
 
 Any project gets hooks, as many as it needs (MAX_HOOKS): each has its own address and secret, and a mapping
-that says where the work item's name, description, priority, dates, assignees and external id, and the
-company's fields, are in the sender's JSON, so a monitoring tool's alert or a form service's submission becomes
-a work item as it is sent. A sender that can shape its request as Plane's API
+that says where the work item's name, description, priority, dates (its created date too), assignees and
+external id, and the company's fields, are in the sender's JSON, so a monitoring tool's alert or a form
+service's submission becomes a work item as it is sent. A sender that can shape its request as Plane's API
 takes it uses that instead (teamos/docs/api.md).
 
 A delivery: POST /api/teamos/hooks/<id>/, a JSON object, with the secret as "Authorization: Bearer <secret>"
@@ -67,6 +67,7 @@ from rest_framework.throttling import SimpleRateThrottle
 
 from . import intake_forms, intake_sources, system, work_item_templates, work_items
 from .errors import TeamosError, describe
+from .field_values import a_moment as moment_of
 from .field_values import person_name, zone_of
 from .intake_sources import Ignored, SourceError, Verification
 from .models import IntakeDelivery, IntakeHook, WorkItemTemplate
@@ -93,6 +94,7 @@ TARGETS = {
     "priority": "Priority",
     "start_date": "Start date",
     "target_date": "Due date",
+    "created_at": "Created date",
     "assignees": "Assignees",
     "state": "State",
     "external_id": "External id",
@@ -274,6 +276,28 @@ def a_day(what, text, workspace):
         ) from None
 
 
+def created_moment(hook, payload):
+    """When the source says the record was made, or None: not mapped, or not in this record."""
+    pattern = hook.mapping.get("created_at")
+    text = render(pattern, payload) if pattern else ""
+    if not text:
+        return None
+    try:
+        return moment_of(text, hook.project.workspace, TARGETS["created_at"])
+    except ValueError:
+        raise invalid(
+            "mapping",
+            f'{TARGETS["created_at"]}: "{text}" is not a date; send it as YYYY-MM-DD, or a date and time.',
+        ) from None
+
+
+def keep_created(issue, moment):
+    """The work item's created date as the source's: Django sets created_at itself on save, so it is written after."""
+    if moment is not None and issue.created_at != moment:
+        Issue.objects.filter(pk=issue.pk).update(created_at=moment)
+        issue.created_at = moment
+
+
 def state_id_of(project, text):
     """The project's state with this name (any case) or id."""
     states = State.objects.filter(project=project).exclude(group="triage")
@@ -284,8 +308,17 @@ def state_id_of(project, text):
     return str(found.id)
 
 
-def assignee_ids(project, raw):
-    """The members of the project with these addresses (a list, or text with commas): Plane's ids."""
+def keeps_assignees(mapping):
+    """Whether a field of the work item also keeps who the sender names as assignees: then someone who cannot be
+    assigned in the project is left out, since the field still says who it was, instead of refusing the record."""
+    paths = {path.strip() for path in PLACEHOLDER.findall(mapping.get("assignees") or "")}
+    kept = {path.strip() for pattern in (mapping.get("fields") or {}).values() for path in PLACEHOLDER.findall(pattern)}
+    return bool(paths) and paths <= kept
+
+
+def assignee_ids(project, raw, leave_out=False):
+    """The members of the project with these addresses (a list, or text with commas): Plane's ids. An address that
+    is nobody's refuses the record, or with leave_out is left out."""
     if isinstance(raw, list):
         addresses = [as_text(item).strip() for item in raw]
     else:
@@ -293,13 +326,13 @@ def assignee_ids(project, raw):
     addresses = [a for a in addresses if a]
     members = {m.member.email.lower(): str(m.member_id) for m in work_item_templates.assignable(project)}
     unknown = [a for a in addresses if a.lower() not in members]
-    if unknown:
+    if unknown and not leave_out:
         raise invalid(
             "mapping",
             f"Assignees: nobody who can be assigned in the {project.name} project has the address "
             f"{', '.join(unknown)}.",
         )
-    return list(dict.fromkeys(members[a.lower()] for a in addresses))
+    return list(dict.fromkeys(members[a.lower()] for a in addresses if a.lower() in members))
 
 
 # ---- hooks, for an admin --------------------------------------------------------------------------
@@ -827,14 +860,18 @@ def plane_values(hook, payload):
     if "state" in mapping and (text := render(mapping["state"], payload)):
         out["state_id"] = state_id_of(project, text)
     if "assignees" in mapping:
-        ids = assignee_ids(project, render(mapping["assignees"], payload, keep_type=True))
+        named = render(mapping["assignees"], payload, keep_type=True)
+        ids = assignee_ids(project, named, leave_out=keeps_assignees(mapping))
         if ids:
             out["assignee_ids"] = ids
     return out
 
 
 def field_values_of(hook, payload):
-    return {key: render(pattern, payload, keep_type=True) for key, pattern in hook.mapping.get("fields", {}).items()}
+    """What the mapping finds for the template's fields. No field holds a list: one (several people, or a
+    multi-select) is its items with commas."""
+    found = {key: render(pattern, payload, keep_type=True) for key, pattern in hook.mapping.get("fields", {}).items()}
+    return {key: as_text(value) if isinstance(value, list) else value for key, value in found.items()}
 
 
 def external_id_of(hook, payload):
@@ -873,6 +910,7 @@ def fill_from(hook, missing):
 def make(hook, actor, access, template, payload, external_id):
     project = hook.project
     data = plane_values(hook, payload)
+    made_at = created_moment(hook, payload)
     values = field_values_of(hook, payload)
     if template is not None:
         data.setdefault("description_html", template.description_html or "<p></p>")
@@ -912,6 +950,7 @@ def make(hook, actor, access, template, payload, external_id):
         raise refused(refusal_.data["error"], refusal_.data["error_code"], refusal_.status_code)
     issue = create_work_item(actor, project, data, origin="teamos-hook")
     work_items.store(found, issue)
+    keep_created(issue, made_at)
     return issue
 
 
@@ -919,6 +958,7 @@ def update(hook, actor, access, issue, payload):
     project = hook.project
     data = plane_values(hook, payload)
     data.pop("assignee_ids", None)  # people's own changes to who has it are kept
+    made_at = created_moment(hook, payload)
     if data:
         issue = update_work_item(actor, issue, data, origin="teamos-hook")
     values = field_values_of(hook, payload)
@@ -936,6 +976,7 @@ def update(hook, actor, access, issue, payload):
     kept = {key: value for key, value in values.items() if key in rows and value not in (None, "")}
     if kept:
         work_items.change(access, project, issue, {"values": kept})
+    keep_created(issue, made_at)
     return issue
 
 
