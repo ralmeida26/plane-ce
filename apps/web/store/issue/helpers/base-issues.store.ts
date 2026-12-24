@@ -1764,6 +1764,9 @@ export abstract class BaseIssuesStore implements IBaseIssuesStore {
   }
 
   issuesSortWithOrderBy = (issueIds: string[], key: TIssueOrderByOptions | undefined): string[] => {
+    // TEAMOS: begin (a template field's order is the server's: the ids stay as they came)
+    if (key?.replace(/^-/, "").startsWith("teamos_field__")) return issueIds;
+    // TEAMOS: end
     const issues = this.rootIssueStore.issues.getIssuesByIds(issueIds, this.isArchived ? "archived" : "un-archived");
     const array = orderBy(issues, (issue) => convertToISODateString(issue["created_at"]), ["desc"]);
 

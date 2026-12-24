@@ -11,7 +11,7 @@
  */
 
 import { useState } from "react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import {
   CalendarOutline,
   DropdownOutline,
@@ -27,6 +27,7 @@ import { toTeamosError } from "@/teamos/services/api.service";
 import { TeamosWorkItemsService } from "@/teamos/services/work-items.service";
 import type { TTeamosWorkItemField } from "@/teamos/types";
 import { inputType } from "@/teamos/components/field-input";
+import { cellKey } from "@/teamos/components/work-items/table-columns";
 
 const service = new TeamosWorkItemsService();
 const ICONS = {
@@ -118,12 +119,14 @@ export function TeamosWorkItemFields({
 }) {
   const key = workspaceSlug && projectId && issueId ? `TEAMOS_FIELDS_${workspaceSlug}_${projectId}_${issueId}` : null;
   const { data, mutate } = useSWR(key, () => service.fields(workspaceSlug, projectId, issueId));
+  const { mutate: refresh } = useSWRConfig();
   if (!data || data.length === 0) return null;
 
   const save = async (field: TTeamosWorkItemField, value: string | boolean | null) => {
     try {
       const fields = await service.change(workspaceSlug, projectId, issueId, { [field.key]: value });
       await mutate(fields, { revalidate: false });
+      void refresh(cellKey(workspaceSlug, projectId, issueId)); // its row in the table
     } catch (failure) {
       setToast({ type: "error", title: `${field.label} not saved`, message: toTeamosError(failure).message });
       await mutate();

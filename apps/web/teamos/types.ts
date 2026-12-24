@@ -634,6 +634,9 @@ export type TTeamosWorkItemField = {
   text: string;
 };
 
+/** A template field the project's table of work items may show as a column, and whether this person shows it. */
+export type TTeamosFieldColumn = Pick<TTeamosWorkItemField, "field_id" | "key" | "label" | "type"> & { shown: boolean };
+
 /** What Plane's create request carries for a new work item's template fields ("teamos" in its body). */
 export type TTeamosCreateFields = {
   template_id: string | null;

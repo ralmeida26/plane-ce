@@ -51,6 +51,7 @@ from .structure import (
     StructureRead,
     StructureTree,
 )
+from .table_columns import TableColumnList, TableColumnValues
 
 urlpatterns = [
     path("", TeamosEndpoint.as_view(), name="teamos"),
@@ -170,6 +171,17 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/work-items/<uuid:issue_id>/fields/",
         WorkItemFieldsEndpoint.as_view(),
         name="teamos-work-item-fields",
+    ),
+    # The template fields as columns of the table of work items (table_columns.py)
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/table-columns/",
+        TableColumnList.as_view(),
+        name="teamos-table-columns",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/table-columns/values/",
+        TableColumnValues.as_view(),
+        name="teamos-table-column-values",
     ),
     # Task types and intake templates (task_types.py, intake_templates.py)
     path("workspaces/<str:slug>/task-types/", TaskTypeList.as_view(), name="teamos-task-types"),
