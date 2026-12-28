@@ -10,7 +10,10 @@ intake_sources.MAX_PAGES pages; where it stopped is kept (pull_state), so the ne
 Each record is logged (channel "pull") with its result, as a delivery's are. A source that cannot be read is
 kept as pull_error, shown on the hook's page, and tried again at the next due pull.
 
-An admin of the project pulls at once with POST …/hooks/<id>/pull/.
+An admin of the project pulls at once with POST …/hooks/<id>/pull/. With {"from_start": true} the pull forgets
+where the last one stopped and reads the source from its beginning: every record again, not only those changed
+since. Each record updates the work item made for it, or makes one where there is none (one that was refused
+before, or whose work item was deleted). A long source takes several pulls, as a first pull does.
 """
 
 from django.db import transaction
@@ -82,10 +85,12 @@ def pull_due(workspace, today):
     return results
 
 
-def pull_now(access, project_id, hook_id):
+def pull_now(access, project_id, hook_id, from_start=False):
     project = project_of(access, project_id)
     intake_hooks.require_admin(access, project)
     hook = intake_hooks.hook_of(project, hook_id)
+    if not isinstance(from_start, bool):
+        raise intake_hooks.invalid("from_start", "From the start: true or false.")
     if not hook.pull:
         raise TeamosError(
             f'The hook "{hook.name}" does not pull: set what it pulls from first.', code="no_pull", status=409
@@ -93,20 +98,25 @@ def pull_now(access, project_id, hook_id):
     if hook.paused:
         raise TeamosError(f'The hook "{hook.name}" is paused: turn it back on to pull.', code="paused", status=409)
     with transaction.atomic():
+        if from_start:
+            hook.pull_state = {}  # where the last pull stopped: without it the source is read from its beginning
         result = pull_hook(hook)
     access.record(
         "project",
         "hook_pulled",
         "intake_hook",
         hook.id,
-        f'Pulled the hook "{hook.name}" of the {project.name} project: '
+        f'Pulled the hook "{hook.name}" of the {project.name} project{" from its start" if from_start else ""}: '
         + (result["error"] or ", ".join(f"{n} {key}" for key, n in result["counts"].items() if n) or "nothing new"),
     )
     return result
 
 
 class HookPull(WorkspaceEndpoint):
-    """POST /api/teamos/workspaces/<slug>/projects/<project_id>/hooks/<id>/pull/: pull the hook's source now."""
+    """POST /api/teamos/workspaces/<slug>/projects/<project_id>/hooks/<id>/pull/: pull the hook's source now,
+    from its beginning with {"from_start": true}."""
 
     def post(self, request, slug, project_id, hook_id):
-        return Response(pull_now(self.access, project_id, hook_id), status=status.HTTP_200_OK)
+        body = request.data if isinstance(request.data, dict) else {}
+        result = pull_now(self.access, project_id, hook_id, from_start=body.get("from_start", False))
+        return Response(result, status=status.HTTP_200_OK)

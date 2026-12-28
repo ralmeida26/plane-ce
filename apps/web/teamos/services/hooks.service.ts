@@ -42,9 +42,21 @@ export class TeamosHooksService extends TeamosAPIService {
     return this.send<TTeamosHookWithSecret>("post", `${this.base(workspaceSlug, projectId)}${hookId}/secret/`);
   }
 
-  /** Pull the hook's source now (apps/api/plane/teamos/intake_pull.py). */
-  async pull(workspaceSlug: string, projectId: string, hookId: string): Promise<TTeamosHookPullResult> {
-    return this.send<TTeamosHookPullResult>("post", `${this.base(workspaceSlug, projectId)}${hookId}/pull/`);
+  /**
+   * Pull the hook's source now (apps/api/plane/teamos/intake_pull.py). fromStart reads every record again, not only
+   * those changed since the last pull.
+   */
+  async pull(
+    workspaceSlug: string,
+    projectId: string,
+    hookId: string,
+    fromStart = false
+  ): Promise<TTeamosHookPullResult> {
+    return this.send<TTeamosHookPullResult>(
+      "post",
+      `${this.base(workspaceSlug, projectId)}${hookId}/pull/`,
+      fromStart ? { from_start: true } : {}
+    );
   }
 
   async remove(

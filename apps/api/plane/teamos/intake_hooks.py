@@ -20,7 +20,9 @@ template's fields and rules (work_items.check_fields, create_rules.py). It start
 (title, description, state, priority, labels, assignees); what the mapping finds is put over them. With no
 assignee, Plane's default assignee of the project applies, as in Plane's API. With an external id, a delivery
 naming one this hook made before updates that work item (its mapped name, description, priority, dates and
-fields; people's own changes to its state and assignees are kept) instead of making another.
+fields; people's own changes to its state and assignees are kept) instead of making another. Who it is assigned
+to follows the sender too, as long as nobody here has changed it: the people the sender names who can be assigned
+in the project take the place of whoever had it. Once a person changes the assignees, theirs are kept.
 
 Who: an admin of the project, or of the workspace, as for templates, sees, adds, changes and removes a project's
 hooks and makes a new secret; each change is in the audit trail (area "project").
@@ -73,7 +75,17 @@ from .intake_sources import Ignored, SourceError, Verification
 from .models import IntakeDelivery, IntakeHook, WorkItemTemplate
 from .models.intake import DeliveryChannel, DeliveryResult, HookAdapter, HookMode
 from .permissions import Access
-from .plane import Issue, State, attach_file, base_host, create_work_item, log_exception, update_work_item
+from .plane import (
+    Issue,
+    State,
+    assignee_ids_of,
+    attach_file,
+    base_host,
+    create_work_item,
+    log_exception,
+    others_changed_assignees,
+    update_work_item,
+)
 from .views import TeamosView, WorkspaceEndpoint
 from .work_tasks import a_text, invalid
 
@@ -977,7 +989,11 @@ def make(hook, actor, access, template, payload, external_id):
 def update(hook, actor, access, issue, payload):
     project = hook.project
     data = plane_values(hook, payload)
-    data.pop("assignee_ids", None)  # people's own changes to who has it are kept
+    # Who has it follows the sender until someone here changes it: from then on people's own choice is kept.
+    # A delivery that names nobody who can be assigned leaves it as it is.
+    named = data.pop("assignee_ids", None)
+    if named and set(named) != assignee_ids_of(issue) and not others_changed_assignees(issue, actor):
+        data["assignee_ids"] = named
     made_at, done_at = created_moment(hook, payload), source_moment(hook, payload, "completed_at")
     if data:
         issue = update_work_item(actor, issue, data, origin="teamos-hook")

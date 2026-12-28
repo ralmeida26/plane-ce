@@ -5,8 +5,8 @@
 
 /**
  * A hook's advanced settings, folded on the hook's page unless the hook uses them: how it reads what comes (JSON or Notion), how a sender proves itself (the
- * secret or a signature), the credentials it fetches with, and what it pulls on a schedule, with "Pull now" and
- * Notion's verification token. The settings are apps/api/plane/teamos/intake_sources.py's; keys and credentials
+ * secret or a signature), the credentials it fetches with, and what it pulls on a schedule, with "Pull now",
+ * "Pull everything again" (the source from its beginning) and Notion's verification token. The settings are apps/api/plane/teamos/intake_sources.py's; keys and credentials
  * are write-only: the page says whether they are set, never what they are.
  */
 
@@ -23,7 +23,14 @@ import { setToast } from "@plane/blocks/toast";
 import { renderFormattedDate } from "@plane/utils";
 import { StructureDialog } from "@/teamos/components/structure/common";
 import { toTeamosError } from "@/teamos/services/api.service";
-import type { TTeamosHook, TTeamosHookAdapter, TTeamosHookInput, TTeamosHookPull, TTeamosHooks } from "@/teamos/types";
+import type {
+  TTeamosHook,
+  TTeamosHookAdapter,
+  TTeamosHookInput,
+  TTeamosHookPull,
+  TTeamosHookPullResult,
+  TTeamosHooks,
+} from "@/teamos/types";
 import { MODE_HELP, copy, hooksService, templateWords, when } from "./hooks";
 
 type TJsonPull = Extract<TTeamosHookPull, { url: string }>;
@@ -535,6 +542,7 @@ export function HookSource({
   const [editing, setEditing] = useState(false);
   const [opened, setOpened] = useState<boolean | null>(null);
   const [pulling, setPulling] = useState(false);
+  const [startingOver, setStartingOver] = useState(false);
   const { mutate } = useSWRConfig();
   const reloadLog = () =>
     mutate((key) => typeof key === "string" && key.startsWith(`TEAMOS_HOOK_DELIVERIES_${hook.id}_`));
@@ -545,24 +553,32 @@ export function HookSource({
     await refresh();
   };
 
+  /** What a pull did, as a toast. A source that could not be read is the pull's own answer, not a refusal. */
+  const say = (result: TTeamosHookPullResult) => {
+    if (result.error) return setToast({ type: "error", title: "The pull stopped", message: result.error });
+    const done = Object.entries(result.counts)
+      .filter(([, n]) => n)
+      .map(([key, n]) => `${n} ${key}`)
+      .join(", ");
+    setToast({ type: "success", title: "Pulled", message: done || "Nothing new." });
+  };
+
   const pullNow = async () => {
     setPulling(true);
     try {
-      const result = await hooksService.pull(workspaceSlug, projectId, hook.id);
-      if (result.error) setToast({ type: "error", title: "The pull stopped", message: result.error });
-      else {
-        const done = Object.entries(result.counts)
-          .filter(([, n]) => n)
-          .map(([key, n]) => `${n} ${key}`)
-          .join(", ");
-        setToast({ type: "success", title: "Pulled", message: done || "Nothing new." });
-      }
+      say(await hooksService.pull(workspaceSlug, projectId, hook.id));
     } catch (failure) {
       setToast({ type: "error", title: "Not pulled", message: toTeamosError(failure).message });
     } finally {
       setPulling(false);
     }
     await Promise.all([refresh(), reloadLog()]);
+  };
+
+  // A refusal is thrown to the dialog, which shows the reason and stays open.
+  const pullEverything = async () => {
+    say(await hooksService.pull(workspaceSlug, projectId, hook.id, true));
+    void Promise.all([refresh(), reloadLog()]);
   };
 
   const verified = async () => {
@@ -599,6 +615,16 @@ export function HookSource({
                 loading={pulling}
                 disabled={hook.paused}
                 onClick={() => void pullNow()}
+              />
+            )}
+            {pulls && (
+              <Button
+                variant="secondary"
+                size="sm"
+                stretch="auto"
+                label="Pull everything again"
+                disabled={hook.paused || pulling}
+                onClick={() => setStartingOver(true)}
               />
             )}
             <Button
@@ -704,6 +730,23 @@ export function HookSource({
           )}
         </dl>
         <SourceDialog data={data} hook={hook} open={editing} onClose={() => setEditing(false)} save={save} />
+        <StructureDialog
+          open={startingOver}
+          title={`Pull everything of "${hook.name}" again?`}
+          submitLabel="Pull everything"
+          onClose={() => setStartingOver(false)}
+          onSubmit={pullEverything}
+        >
+          <p className="text-body-sm-regular text-secondary">
+            A pull reads only what changed in the source since the last one. This one reads every record again, from the
+            beginning.
+          </p>
+          <p className="text-body-sm-regular text-secondary">
+            Each record updates the work item made for it, or makes one where there is none: a record that was refused
+            before, or one whose work item was deleted. A long source takes several pulls: this one reads the first
+            part, and the next pulls go on from there.
+          </p>
+        </StructureDialog>
       </div>
     </Collapsible>
   );

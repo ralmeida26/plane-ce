@@ -317,6 +317,17 @@ def update_work_item(actor, issue, data, origin=None):
     return serializer.instance
 
 
+def assignee_ids_of(issue):
+    """Who a work item is assigned to today: the users' ids, as text."""
+    return {str(i) for i in IssueAssignee.objects.filter(issue=issue).values_list("assignee_id", flat=True)}
+
+
+def others_changed_assignees(issue, actor):
+    """Whether anyone but actor has changed who a work item is assigned to since it was made. Plane's history
+    has a row for each such change (field "assignees"), written by its activity task just after the change."""
+    return IssueActivity.objects.filter(issue=issue, field="assignees").exclude(actor=actor).exists()
+
+
 def add_comment(actor, issue, comment_html, origin=None):
     """A comment as Plane's own comment request makes one (IssueCommentViewSet.create): the serializer, then
     the activity and webhook tasks, so it is in the work item's Activity and notifies its subscribers."""

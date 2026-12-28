@@ -5,11 +5,13 @@
 system, which make or update a work item as the System user through the template's rules, and the delivery log."""
 
 import json
+import time
 
 import pytest
 from rest_framework.test import APIClient
 
-from plane.db.models import Issue, State
+from plane.bgtasks.issue_activities_task import issue_activity
+from plane.db.models import Issue, IssueAssignee, ProjectMember, State
 from plane.teamos import intake_hooks
 from plane.teamos.models import Audit, FieldValue, IntakeDelivery, IntakeHook
 from plane.teamos.system import USERNAME
@@ -76,6 +78,32 @@ def again(payload, **changes):
     out = json.loads(json.dumps(payload))
     out["alert"].update(changes)
     return out
+
+
+def assigned(item):
+    """Who has the work item today. Plane keeps the rows of those taken off, marked deleted, and its
+    issue.assignees still lists them: the rows that are left say who has it."""
+    rows = IssueAssignee.objects.filter(issue_id=item["id"]).order_by("assignee__email")
+    return list(rows.values_list("assignee__email", flat=True))
+
+
+def reassign(item, actor, people):
+    """A person changes who has a work item, as Plane's own update request does it: the rows, then Plane's
+    activity task, which writes the change into the work item's history."""
+    issue = Issue.objects.get(id=item["id"])
+    before = [str(i) for i in IssueAssignee.objects.filter(issue=issue).values_list("assignee_id", flat=True)]
+    IssueAssignee.objects.filter(issue=issue).delete()
+    for person in people:
+        IssueAssignee.objects.create(issue=issue, assignee=person, project=issue.project, workspace=issue.workspace)
+    issue_activity(
+        type="issue.activity.updated",
+        requested_data=json.dumps({"assignee_ids": [str(person.id) for person in people]}),
+        current_instance=json.dumps({"assignee_ids": before}),
+        issue_id=str(issue.id),
+        actor_id=str(actor.id),
+        project_id=str(issue.project_id),
+        epoch=int(time.time()),
+    )
 
 
 @pytest.mark.django_db
@@ -205,7 +233,8 @@ class TestDeliveries:
         assert answer.json()["created"] is False and answer.json()["work_item"]["id"] == first["id"]
         issue = Issue.objects.get(id=first["id"])
         assert issue.name == "Disk full on web-2"
-        assert list(issue.assignees.values_list("email", flat=True)) == ["handler@example.com"]
+        # Nobody here changed who has it, so it goes to whom the sender names now.
+        assert assigned(first) == ["head@example.com"]
         assert FieldValue.objects.get(issue=issue, field__key="workshop_name").value_text == "Pier"
         assert Issue.objects.count() == 1
         assert send(hook, again(ALERT, id="A-18"), secret).status_code == 201
@@ -226,6 +255,51 @@ class TestDeliveries:
         # Several people: the members are assigned, and the field keeps everyone.
         both = ["nobody@example.com", "handler@example.com"]
         assert arrives(both, "B-2") == (["handler@example.com"], "nobody@example.com, handler@example.com")
+
+    def test_a_later_delivery_assigns_someone_who_can_be_assigned_by_then(self, claims):
+        """The sender's person had no place in the project when the work item was made: the field kept who it
+        was. Once they are a member, the next delivery for the record assigns them."""
+        keeps = {**MAPPING, "fields": {**MAPPING["fields"], "workshop_name": "{alert.owner}"}}
+        hook, secret = made(claims, mapping=keeps)
+        newcomer = again(ALERT, owner="newcomer@example.com")
+        item = send(hook, newcomer, secret).json()["work_item"]
+        assert assigned(item) == []
+        assert send(hook, newcomer, secret).status_code == 200
+        assert assigned(item) == []
+        ProjectMember.objects.create(
+            project=claims["project"], workspace=claims["ws"], member=claims["newcomer"], role=15
+        )
+        assert send(hook, newcomer, secret).status_code == 200
+        assert assigned(item) == ["newcomer@example.com"]
+        # Of several people, those who can be assigned; a delivery that names nobody who can leaves it as it is.
+        assert send(hook, again(ALERT, owner=["nobody@example.com", "handler@example.com"]), secret).status_code == 200
+        assert assigned(item) == ["handler@example.com"]
+        assert send(hook, again(ALERT, owner="nobody@example.com"), secret).status_code == 200
+        assert send(hook, again(ALERT, owner=""), secret).status_code == 200
+        assert assigned(item) == ["handler@example.com"]
+        kept = FieldValue.objects.get(issue_id=item["id"], field__key="workshop_name").value_text
+        assert kept == "nobody@example.com"
+
+    def test_the_same_assignees_again_are_not_written_again(self, claims):
+        hook, secret = made(claims)
+        item = send(hook, ALERT, secret).json()["work_item"]
+        rows = set(IssueAssignee.objects.filter(issue_id=item["id"]).values_list("id", flat=True))
+        assert send(hook, again(ALERT, title="Disk full on web-2"), secret).status_code == 200
+        assert set(IssueAssignee.objects.filter(issue_id=item["id"]).values_list("id", flat=True)) == rows
+
+    def test_assignees_a_person_changed_are_kept(self, claims):
+        hook, secret = made(claims)
+        item = send(hook, ALERT, secret).json()["work_item"]
+        assert assigned(item) == ["handler@example.com"]
+        reassign(item, claims["head"], [claims["head"]])
+        answer = send(hook, again(ALERT, title="Disk full on web-2"), secret)
+        assert answer.status_code == 200, answer.json()
+        assert Issue.objects.get(id=item["id"]).name == "Disk full on web-2"
+        assert assigned(item) == ["head@example.com"]
+        # Taking everyone off is a person's choice too: the sender's person does not come back.
+        reassign(item, claims["head"], [])
+        assert send(hook, ALERT, secret).status_code == 200
+        assert assigned(item) == []
 
     def test_the_created_date_is_the_senders(self, claims):
         hook, secret = made(claims, mapping={**MAPPING, "created_at": "{alert.made}"})
