@@ -15,7 +15,9 @@ What a company sets up (its fields, work item templates, dashboards and hooks) i
 - **The import only adds.** What is there already (a project by identifier, a field by key, a template or hook by name in its project, a dashboard by name among the importer's) is left as it is, so the import can be run again.
 - **Each thing is made as its page makes it**, with the same checks and audit trail, by an admin of the workspace (the owner, or `--as <email>`). One that cannot be made is left out, and the answer says which and why.
 
-- **The pages export and import their own part** of the same file: a project's Templates page and Hooks page, and a dashboard. A project's page imports into that project, whichever project the file came from, so a template or a hook can be taken from one project to another. Whoever may add the thing on that page may import it.
+- **The pages export and import their own part** of the same file: a project's States page, Templates page and Hooks page, and a dashboard. A project's page imports into that project, whichever project the file came from, so a template or a hook can be taken from one project to another. Whoever may add the thing on that page may import it.
+
+A project's states can be exported and imported by themselves (added 28 December 2026). States came only inside a project of the whole file, read by the command, so a project made by hand got another project's states one at a time on Plane's States page; a hook that names states the project lacks refuses those records until they are there. The file can now hold `states`, each naming its project, and Plane's States page has the two buttons. Like every import it only adds: a state by name, after the project's own, never replacing its default. It is the one kind of Plane's own that a page imports, and it is written as the whole file's import writes a project's states.
 
 ## Consequences
 

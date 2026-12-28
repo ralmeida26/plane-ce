@@ -5,6 +5,7 @@
 database or into another installation (manage.py teamos_setup export | import).
 
     projects    of the rest: identifier, name, description, their states and the labels the templates use
+    states      states by themselves, each naming its project: what a project's States page exports and imports
     fields      the workspace's fields: key, label, type, help text, options
     templates   the work item templates of each project, with their fields
     dashboards  every dashboard with its widgets
@@ -15,7 +16,7 @@ signing key nor its credentials. Things are named, not numbered: a project by it
 key, a state, a label and a role by name, a person by email, so the document means the same in any database.
 
 applied() adds what is missing and changes nothing that is there: a project by its identifier, a field by its
-key, a template and a hook by name in their project, a dashboard by name among the importer's. So it can be run
+key, a state, a template and a hook by name in their project, a dashboard by name among the importer's. So it can be run
 twice. Each thing is made as its own page makes it (the same checks, the same audit trail), by the person the
 import runs as; one that cannot be made is left out and the answer says why. An imported hook keeps its address
 and has a secret nobody was shown: an admin replaces it on the Hooks page to get one, and gives back its key or
@@ -25,7 +26,7 @@ credentials there.
 import uuid
 
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Max
 from django.db.models.functions import Lower
 from django.utils import timezone
 
@@ -62,9 +63,11 @@ VERSION = 1
 # The org structure, then what is set up in projects, then the goals, which name roles and projects.
 ORG = ("departments", "levels", "roles")
 GOALS = ("company_goals", "department_goals", "goals")
-KINDS = (*ORG, "projects", "fields", "templates", "dashboards", "hooks", *GOALS)
+KINDS = (*ORG, "projects", "states", "fields", "templates", "dashboards", "hooks", *GOALS)
 SETTINGS = (*PERMISSIONS, "assign_scope", "visibility_scope")
 HOOK_KEYS = ("mode", "match_key", "adapter", "records_path", "signature", "pull")
+STATE_NAME_LIMIT = 255  # Plane's own
+STATE_COLOR = "#60646C"  # for a state the file gives no colour
 
 
 # ---- export -----------------------------------------------------------------------------------------
@@ -144,6 +147,16 @@ def fields_out(fields):
     ]
 
 
+def state_out(state):
+    return {"name": state.name, "group": state.group, "color": state.color, "default": state.default}
+
+
+def states_of(project):
+    """A project's states in the five groups a company orders, as its States page lists them. Triage is Plane's
+    own state of every project and is in no file."""
+    return live(State.objects.filter(project=project, group__in=widgets.GROUPS)).order_by("sequence")
+
+
 def a_file(**parts):
     return {"teamos_setup": VERSION, "exported_at": timezone.now().isoformat(timespec="seconds"), **parts}
 
@@ -162,6 +175,23 @@ def templates_file(access, project):
     work_item_templates.require_edit(access, project)
     templates = list(work_item_templates.templates_of(project).select_related("project", "state"))
     return a_file(**templates_with_fields(templates))
+
+
+def require_states(access, project):
+    """Who exports and imports a project's states: an admin of the project, who adds one on Plane's States page,
+    or an admin of the workspace."""
+    if not work_item_templates.can_edit(access, project):
+        raise TeamosError(
+            f"Only an admin of the {project.name} project, or of the workspace, exports and imports its states.",
+            code="not_allowed",
+            status=403,
+        )
+
+
+def states_file(access, project):
+    """What the States page of a project exports: its states, in their order."""
+    require_states(access, project)
+    return a_file(states=[{"project": project.identifier, **state_out(s)} for s in states_of(project)])
 
 
 def hooks_file(access, project):
@@ -330,10 +360,7 @@ def exported(workspace):
                 "network": project.network,
                 "cycle_view": project.cycle_view,
                 "module_view": project.module_view,
-                "states": [
-                    {"name": s.name, "group": s.group, "color": s.color, "default": s.default}
-                    for s in live(State.objects.filter(project=project, group__in=widgets.GROUPS)).order_by("sequence")
-                ],
+                "states": [state_out(s) for s in states_of(project)],
                 "labels": [{"name": n, "color": c} for n, c in sorted(labels.get(project.id, {}).items())],
             }
             for project in projects
@@ -651,6 +678,42 @@ class Import:
                 names.add(name.lower())
         return made
 
+    # -- states by themselves, as a project's States page adds one: after the project's last, never its default
+    #    where it has one
+    def a_state(self, row):
+        project = self.project(row.get("project"))
+        require_states(self.access, project)
+        name = " ".join(str(row.get("name") or "").split())
+        if not name:
+            raise Skipped("it has no name")
+        if len(name) > STATE_NAME_LIMIT:
+            raise Skipped(f"its name is longer than {STATE_NAME_LIMIT} characters")
+        if live(State.objects.filter(project=project, name__iexact=name)).exists():
+            return False
+        group = row.get("group")
+        if group not in widgets.GROUPS:
+            raise Skipped(f'its group, "{group}", is not one of {", ".join(widgets.GROUPS)}')
+        last = State.objects.filter(project=project).aggregate(last=Max("sequence"))["last"] or 0
+        has_default = live(State.objects.filter(project=project, default=True)).exists()
+        state = State.objects.create(
+            project=project,
+            workspace=self.workspace,
+            name=name,
+            group=group,
+            color=str(row.get("color") or STATE_COLOR)[:255],
+            default=bool(row.get("default")) and not has_default,
+            sequence=last + 15000,
+        )
+        self.access.record(
+            "project",
+            "state_added",
+            "state",
+            state.id,
+            f'Added the state "{state.name}" to the {project.name} project, from a setup file',
+            after=state_out(state),
+        )
+        return True
+
     # -- fields, with the keys they had: a hook's mapping and a dashboard's times name them
     def a_field(self, row):
         key, label, kind = row.get("key"), " ".join(str(row.get("label") or "").split()), row.get("type")
@@ -839,6 +902,7 @@ class Import:
             "department_goals": (lambda r: f'The department goal "{r.get("name")}"', self.a_department_goal),
             "goals": (lambda r: f'The goal "{r.get("name")}" of {r.get("role")}', self.a_goal),
             "projects": (lambda r: f'The project "{r.get("identifier")}"', self.a_project),
+            "states": (lambda r: f'The state "{r.get("name")}"', self.a_state),
             "fields": (lambda r: f'The field "{r.get("key")}"', self.a_field),
             "templates": (lambda r: f'The template "{r.get("name")}"', self.a_template),
             "dashboards": (lambda r: f'The dashboard "{r.get("name")}"', self.a_dashboard),
@@ -876,6 +940,7 @@ class Import:
 PARTS = {
     "org": ORG,
     "goals": GOALS,
+    "states": ("states",),
     "templates": ("fields", "templates"),
     "hooks": ("fields", "templates", "hooks"),
     "dashboards": ("dashboards",),
@@ -892,10 +957,12 @@ def checked(document):
 
 
 def applied_part(access, document, part, project=None):
-    """What one page imports: the templates or the hooks of the file into this project (whichever project they
-    were of), or its dashboards. Whoever may add them on that page may import them."""
+    """What one page imports: the states, the templates or the hooks of the file into this project (whichever
+    project they were of), or its dashboards. Whoever may add them on that page may import them."""
     checked(document)
-    if part == "templates":
+    if part == "states":
+        require_states(access, project)
+    elif part == "templates":
         work_item_templates.require_edit(access, project)
     elif part == "hooks":
         intake_hooks.require_admin(access, project)
@@ -940,6 +1007,18 @@ class TemplatesFile(WorkspaceEndpoint):
     def post(self, request, slug, project_id):
         project = work_items.project_of(self.access, project_id)
         return Response(applied_part(self.access, request.data, "templates", project), status=status.HTTP_200_OK)
+
+
+class StatesFile(WorkspaceEndpoint):
+    """GET, POST …/projects/<project_id>/states/file/: the project's states as a setup file, and such a file's
+    states added to the project: those it lacks, by name, after its own."""
+
+    def get(self, request, slug, project_id):
+        return Response(states_file(self.access, work_items.project_of(self.access, project_id)))
+
+    def post(self, request, slug, project_id):
+        project = work_items.project_of(self.access, project_id)
+        return Response(applied_part(self.access, request.data, "states", project), status=status.HTTP_200_OK)
 
 
 class HooksFile(WorkspaceEndpoint):

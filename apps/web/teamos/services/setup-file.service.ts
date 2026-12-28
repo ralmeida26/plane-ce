@@ -6,6 +6,9 @@
 import type { TTeamosSetupFile, TTeamosSetupResult } from "@/teamos/types";
 import { TeamosAPIService } from "./api.service";
 
+/** The parts of a setup file a project's own pages export and import. */
+type TProjectPart = "states" | "templates" | "hooks";
+
 /** A page's Export and Import (apps/api/plane/teamos/setup_file.py): what the page shows as a JSON file, and
  * such a file added back. */
 export class TeamosSetupFileService extends TeamosAPIService {
@@ -13,16 +16,17 @@ export class TeamosSetupFileService extends TeamosAPIService {
     return `/api/teamos/workspaces/${workspaceSlug}/`;
   }
 
-  /** A project's templates ("templates") or hooks ("hooks"), with the fields and templates they need. */
-  async ofProject(workspaceSlug: string, projectId: string, part: "templates" | "hooks"): Promise<TTeamosSetupFile> {
+  /** A project's states ("states"), or its templates ("templates") or hooks ("hooks") with the fields and templates
+   * they need. */
+  async ofProject(workspaceSlug: string, projectId: string, part: TProjectPart): Promise<TTeamosSetupFile> {
     return this.read<TTeamosSetupFile>(`${this.base(workspaceSlug)}projects/${projectId}/${part}/file/`);
   }
 
-  /** The file's templates or hooks, added to this project. */
+  /** The file's states, templates or hooks, added to this project. */
   async intoProject(
     workspaceSlug: string,
     projectId: string,
-    part: "templates" | "hooks",
+    part: TProjectPart,
     file: TTeamosSetupFile
   ): Promise<TTeamosSetupResult> {
     return this.send<TTeamosSetupResult>(

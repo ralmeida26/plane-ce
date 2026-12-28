@@ -11,7 +11,7 @@ from .intake_templates import IntakeTemplateDetail, IntakeTemplateList
 from .task_types import TaskTypeDetail, TaskTypeList
 from .tasks_project import TasksProjectEndpoint
 from .admin import AdminSetup
-from .setup_file import DashboardFile, DashboardsFile, GoalsFile, HooksFile, OrgFile, TemplatesFile
+from .setup_file import DashboardFile, DashboardsFile, GoalsFile, HooksFile, OrgFile, StatesFile, TemplatesFile
 from .dashboards import DashboardDetail, DashboardList, WidgetData, WidgetDetail, WidgetItems, WidgetList
 from .intake_hooks import HookDeliveries, HookDelivery, HookDeliveryDetail, HookDetail, HookList, HookSecret
 from .intake_pull import HookPull
@@ -150,6 +150,11 @@ urlpatterns = [
     # A page's Export and Import (setup_file.py)
     path("workspaces/<str:slug>/structure/file/", OrgFile.as_view(), name="teamos-structure-file"),
     path("workspaces/<str:slug>/kpis/file/", GoalsFile.as_view(), name="teamos-kpis-file"),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/states/file/",
+        StatesFile.as_view(),
+        name="teamos-states-file",
+    ),
     path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/templates/file/",
         TemplatesFile.as_view(),

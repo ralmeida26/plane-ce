@@ -18,6 +18,7 @@ const KIND_WORDS: Record<string, string> = {
   department_goals: "Department goals",
   goals: "Goals of a role",
   projects: "Projects",
+  states: "States",
   fields: "Fields",
   templates: "Templates",
   dashboards: "Dashboards",

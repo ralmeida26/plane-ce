@@ -7,11 +7,11 @@ import json
 
 import pytest
 
-from plane.db.models import Label, Project, ProjectMember, Workspace, WorkspaceMember
+from plane.db.models import Label, Project, ProjectMember, State, Workspace, WorkspaceMember
 from plane.teamos import setup_file
 from plane.teamos.create_rules import access_of
 from plane.teamos.errors import TeamosError
-from plane.teamos.models import Dashboard, Field, IntakeHook, KpiScore, Person, WorkItemTemplate
+from plane.teamos.models import Audit, Dashboard, Field, IntakeHook, KpiScore, Person, WorkItemTemplate
 
 from .conftest import make_project
 from .harbour import client_for
@@ -176,8 +176,94 @@ def test_only_an_admin_imports_and_only_a_setup_file(setup):
     assert "This is not a TeamOS setup file of version 1" in str(refused.value.detail)
 
 
+def test_states_by_themselves_go_to_the_project_they_name(setup):
+    """A States page's file through the command: each state goes to the project it names."""
+    document = {
+        "teamos_setup": 1,
+        "states": [
+            {"project": "CLM", "name": "Killed", "group": "cancelled"},
+            {"project": "NOPE", "name": "Killed", "group": "cancelled"},
+        ],
+    }
+    answer = setup_file.applied(access_of(setup["admin"], setup["ws"]), document)
+    assert answer["made"] == {**NONE, "states": 1}
+    assert answer["notes"] == ['The state "Killed" was left out: its project, "NOPE", is not in the workspace']
+    made = State.objects.get(project=setup["project"], name="Killed")
+    assert (made.group, made.color, made.default) == ("cancelled", "#60646C", False)
+    assert Project.objects.filter(workspace=setup["ws"]).count() == 1
+
+
 class TestThePagesExportAndImport:
-    """Each page exports what it shows and imports it back: Templates and Hooks of a project, a dashboard."""
+    """Each page exports what it shows and imports it back: States, Templates and Hooks of a project, a
+    dashboard."""
+
+    def test_states_go_from_one_project_to_another(self, setup):
+        head, ws, project = client_for(setup["head"]), setup["ws"], setup["project"]
+        url = "/api/teamos/workspaces/harbour/projects/{}/states/file/"
+        State.objects.filter(id=setup["todo"].id).update(default=True)
+        more = (("On hold", "unstarted", "#E5852A"), ("Killed", "cancelled", "#9AA4BC"))
+        for n, (name, group, color) in enumerate(more):
+            State.objects.create(project=project, workspace=ws, name=name, group=group, color=color, sequence=20 + n)
+        file = head.get(url.format(project.id))
+        assert file.status_code == 200, file.json()
+        document = file.json()
+        assert sorted(document) == ["exported_at", "states", "teamos_setup"]
+        # In the project's order, each naming its project; Plane's Triage is in no file.
+        assert [(s["project"], s["name"], s["group"], s["default"]) for s in document["states"]] == [
+            ("CLM", "Todo", "unstarted", True),
+            ("CLM", "On hold", "unstarted", False),
+            ("CLM", "Killed", "cancelled", False),
+        ]
+        assert document["states"][1]["color"] == "#E5852A"
+
+        # Into another project, whichever project the states were of: those it lacks, after its own.
+        other = make_project(setup, name="Depot", identifier="DEP")
+        ProjectMember.objects.create(project=other, workspace=ws, member=setup["head"], role=20)
+        State.objects.filter(project=other, name="Backlog").update(default=True)
+        mine = State.objects.create(
+            project=other, workspace=ws, name="ON HOLD", group="started", color="#111111", sequence=99999
+        )
+        document["states"] += [
+            {"project": "CLM", "name": "Parked", "group": "waiting"},
+            {"name": " ", "group": "started"},
+        ]
+        answer = head.post(url.format(other.id), document, format="json")
+        assert answer.status_code == 200, answer.json()
+        assert answer.json()["made"] == {"states": 2} and answer.json()["already"] == {"states": 1}
+        assert answer.json()["notes"] == [
+            'The state "Parked" was left out: its group, "waiting", is not one of backlog, unstarted, started, '
+            "completed, cancelled",
+            'The state " " was left out: it has no name',
+        ]
+        names = list(State.objects.filter(project=other).order_by("sequence").values_list("name", flat=True))
+        assert names == ["Backlog", "To do", "Doing", "Done", "Dropped", "ON HOLD", "Todo", "Killed"]
+        # The one that was there, in another case, is as it was; the project keeps its own default.
+        mine.refresh_from_db()
+        assert (mine.name, mine.group, mine.color) == ("ON HOLD", "started", "#111111")
+        assert list(State.objects.filter(project=other, default=True).values_list("name", flat=True)) == ["Backlog"]
+        killed = State.objects.get(project=other, name="Killed")
+        assert (killed.group, killed.color) == ("cancelled", "#9AA4BC")
+        said = list(Audit.objects.filter(action="state_added").order_by("created_at").values_list("summary", flat=True))
+        assert said == [
+            'Added the state "Todo" to the Depot project, from a setup file',
+            'Added the state "Killed" to the Depot project, from a setup file',
+        ]
+        # Again: nothing more.
+        again = head.post(url.format(other.id), document, format="json").json()
+        assert again["made"] == {"states": 0} and again["already"] == {"states": 3}
+        assert State.objects.filter(project=other).count() == 8
+
+        # Only an admin of the project, or of the workspace, and only a file that holds states.
+        handler = client_for(setup["handler"])
+        refused = handler.get(url.format(project.id))
+        assert refused.status_code == 403
+        assert refused.json()["error"] == (
+            "Only an admin of the Claims project, or of the workspace, exports and imports its states."
+        )
+        assert handler.post(url.format(project.id), document, format="json").status_code == 403
+        empty = head.post(url.format(other.id), {"teamos_setup": 1, "templates": []}, format="json")
+        assert empty.status_code == 400
+        assert empty.json()["error"] == "This file holds no states: export one from a page like this one."
 
     def test_templates_go_from_one_project_to_another(self, setup):
         head = client_for(setup["head"])
