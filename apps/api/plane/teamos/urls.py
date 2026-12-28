@@ -15,7 +15,7 @@ from .setup_file import DashboardFile, DashboardsFile, GoalsFile, HooksFile, Org
 from .dashboards import DashboardDetail, DashboardList, WidgetData, WidgetDetail, WidgetItems, WidgetList
 from .intake_hooks import HookDeliveries, HookDelivery, HookDeliveryDetail, HookDetail, HookList, HookSecret
 from .intake_pull import HookPull
-from .linear_runs import LinearImportState, LinearTeams
+from .linear_runs import LinearImportState, LinearTeams, LinearUntie
 from .notify import NotificationPrefs, Notifications, NotificationsRead
 from .task_rules import RunRules
 from . import task_notices  # noqa: F401  (its jobs join "Run the rules now" in this process too)
@@ -203,6 +203,11 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/linear/teams/",
         LinearTeams.as_view(),
         name="teamos-linear-teams",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/linear/untie/",
+        LinearUntie.as_view(),
+        name="teamos-linear-untie",
     ),
     # A work item's template fields (work_items.py)
     path(

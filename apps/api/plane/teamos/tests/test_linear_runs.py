@@ -1,8 +1,8 @@
 # Copyright (c) 2026-present Axxion and contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The Linear import from a project's settings: into a project that is there (linear_import.py), and its runs,
-their key and who may start them (linear_runs.py)."""
+"""The Linear import from a project's settings: into a project that is there (linear_import.py), its runs, their
+key and who may start them, and untying the project from its team (linear_runs.py)."""
 
 import copy
 import datetime
@@ -269,3 +269,126 @@ class TestRuns:
             started(api, django_capture_on_commit_callbacks, preview=True)
             linear_runs.work(LinearRun.objects.get(status="queued").id)
         assert LinearRun.objects.count() == 2
+
+
+class TestUntie:
+    def imported(self, api, capture):
+        started(api, capture)
+        assert linear_runs.work(LinearRun.objects.get(status="queued").id) == "done"
+
+    def test_the_tie_goes_and_what_the_import_made_stays(
+        self,
+        claims,
+        api,
+        document,  # noqa: F811
+        django_capture_on_commit_callbacks,
+    ):
+        self.imported(api, django_capture_on_commit_callbacks)
+        answer = api["head"].post(api["url"] + "untie/")
+        assert answer.status_code == 200
+        assert answer.json() == {
+            "untied": TEAM,
+            "message": "Untied the Claims project from the Linear team Engineering (ENG).",
+        }
+        project = Project.objects.get(pk=claims["project"].pk)
+        assert (project.external_source, project.external_id) == (None, None)
+        assert Issue.objects.filter(project=project, external_source="linear").count() == len(document["issues"])
+        assert Cycle.objects.filter(project=project).count() == 1
+        page = api["head"].get(api["url"]).json()
+        assert page["team"] is None and len(page["runs"]) == 1
+        row = Audit.objects.get(action="linear_untied")
+        assert (row.area, row.entity_id, row.actor_user) == ("project", project.id, claims["head"])
+        assert row.summary == "Untied the Claims project from the Linear team Engineering (ENG)"
+        assert row.before == {"external_source": "linear", "external_id": "t1"}
+
+    def test_then_the_team_comes_into_another_project(
+        self,
+        claims,
+        api,
+        document,  # noqa: F811
+        django_capture_on_commit_callbacks,
+    ):
+        self.imported(api, django_capture_on_commit_callbacks)
+        other = make_project(claims)
+        with pytest.raises(LinearError, match="or untie Claims from the team first"):
+            Import(claims["ws"], claims["admin"], copy.deepcopy(document), project=other).run()
+        assert api["head"].post(api["url"] + "untie/").status_code == 200
+        done = Import(claims["ws"], claims["admin"], copy.deepcopy(document), project=other).run()
+        # A copy of its own: what the first import made is still in Claims, untouched.
+        assert done.made["work items"] == len(document["issues"])
+        assert Issue.objects.filter(project=other).count() == len(document["issues"])
+        assert Issue.objects.filter(project=claims["project"]).count() == len(document["issues"])
+        assert Project.objects.get(pk=other.pk).external_id == "t1"
+        assert Project.objects.get(pk=claims["project"].pk).external_source is None
+
+    def test_the_same_team_again_ties_it_again_and_finds_what_is_here(
+        self,
+        claims,
+        api,
+        document,  # noqa: F811
+        django_capture_on_commit_callbacks,
+    ):
+        self.imported(api, django_capture_on_commit_callbacks)
+        api["head"].post(api["url"] + "untie/")
+        claims["project"].refresh_from_db()
+        again = into(claims, document)
+        assert not again.made and not again.changed
+        project = Project.objects.get(pk=claims["project"].pk)
+        assert (project.external_source, project.external_id) == ("linear", "t1")
+
+    def test_another_team_comes_into_the_untied_project(
+        self,
+        claims,
+        api,
+        document,  # noqa: F811
+        django_capture_on_commit_callbacks,
+    ):
+        self.imported(api, django_capture_on_commit_callbacks)
+        claims["project"].refresh_from_db()  # the run tied another copy of the row
+        document["team"] = {**document["team"], "id": "t2", "name": "Ops"}
+        with pytest.raises(LinearError, match="holds another import already"):
+            into(claims, document)
+        api["head"].post(api["url"] + "untie/")
+        claims["project"].refresh_from_db()
+        document["issues"], document["comments"] = [], []
+        into(claims, document)
+        assert Project.objects.get(pk=claims["project"].pk).external_id == "t2"
+
+    def test_only_an_admin_of_the_project(self, claims, api, django_capture_on_commit_callbacks):
+        self.imported(api, django_capture_on_commit_callbacks)
+        for name in ("handler", "hr"):
+            answer = client_for(claims[name]).post(api["url"] + "untie/")
+            assert answer.status_code == 403 and "imports into it from Linear" in answer.json()["error"]
+        assert Project.objects.get(pk=claims["project"].pk).external_source == "linear"
+        assert client_for(claims["admin"]).post(api["url"] + "untie/").status_code == 200
+
+    def test_a_project_that_is_not_tied(self, claims, api):
+        answer = api["head"].post(api["url"] + "untie/")
+        assert (answer.status_code, answer.json()["code"]) == (409, "not_tied")
+        assert answer.json()["error"] == "The Claims project is not tied to a Linear team."
+        # An import from another system is not Linear's tie to take away.
+        Project.objects.filter(pk=claims["project"].pk).update(external_source="jira", external_id="J1")
+        assert api["head"].post(api["url"] + "untie/").json()["code"] == "not_tied"
+        assert Project.objects.get(pk=claims["project"].pk).external_source == "jira"
+        assert not Audit.objects.filter(action="linear_untied").exists()
+
+    def test_not_while_a_run_waits_or_works(self, claims, api, django_capture_on_commit_callbacks):
+        self.imported(api, django_capture_on_commit_callbacks)
+        started(api, django_capture_on_commit_callbacks)
+        answer = api["head"].post(api["url"] + "untie/")
+        assert (answer.status_code, answer.json()["code"]) == (409, "running")
+        assert "wait for it to end, then untie it" in answer.json()["error"]
+        assert Project.objects.get(pk=claims["project"].pk).external_source == "linear"
+        # A run that never ended is failed first, so it does not hold the project for ever.
+        LinearRun.objects.filter(status="queued").update(
+            created_at=timezone.now() - linear_runs.STALE - datetime.timedelta(minutes=1)
+        )
+        assert api["head"].post(api["url"] + "untie/").status_code == 200
+
+    def test_a_team_the_command_brought_has_no_name_here(self, claims, api):
+        Project.objects.filter(pk=claims["project"].pk).update(external_source="linear", external_id="t9")
+        answer = api["head"].post(api["url"] + "untie/")
+        assert answer.json() == {
+            "untied": {"id": "t9", "key": "", "name": ""},
+            "message": "Untied the Claims project from its Linear team.",
+        }

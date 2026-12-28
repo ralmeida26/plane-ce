@@ -7,7 +7,7 @@
  * "Import from Linear" in Plane's project settings (after Hooks): a Linear API key, the team it reads, a preview
  * that keeps nothing, and the import, which runs in the background while the page says how it goes. The key stays
  * in this page's memory while it is open, so a preview and the import after it need it typed once; the server keeps
- * it only while a run works.
+ * it only while a run works. A project tied to a team by its first import has "Untie", which asks first.
  */
 
 import { useState } from "react";
@@ -17,9 +17,10 @@ import { Button } from "@makeplane/propel/components/button";
 import { CheckboxField } from "@makeplane/propel/components/checkbox-field";
 import { InputField } from "@makeplane/propel/components/input-field";
 import { SelectField } from "@makeplane/propel/components/select-field";
+import { setToast } from "@plane/blocks/toast";
 import { renderFormattedDate, renderFormattedTime } from "@plane/utils";
 import { PageError } from "@/teamos/components/page-error";
-import { StructureTable, cell, plural } from "@/teamos/components/structure/common";
+import { StructureDialog, StructureTable, cell, plural } from "@/teamos/components/structure/common";
 import { toTeamosError } from "@/teamos/services/api.service";
 import { TeamosLinearService } from "@/teamos/services/linear.service";
 import type { TTeamosLinearImport, TTeamosLinearRun, TTeamosLinearTeam } from "@/teamos/types";
@@ -275,10 +276,20 @@ export function TeamosLinearImport({ workspaceSlug, projectId }: { workspaceSlug
     // While a run waits or works, ask again every few seconds.
     { refreshInterval: (latest) => (latest?.active ? POLL_MS : 0) }
   );
+  const [untying, setUntying] = useState(false);
 
   if (error) return <PageError error={error} />;
   if (!data) return <p className="text-body-sm-regular text-tertiary">Loading the import…</p>;
   const last = data.runs.at(0);
+  const team = data.team?.name ? `${data.team.name} (${data.team.key})` : null;
+
+  // A refusal is thrown to the dialog, which shows the reason and stays open. The page is read again without
+  // waiting, so the dialog closes with the team's name still in its title.
+  const untie = async () => {
+    const answer = await linearService.untie(workspaceSlug, projectId);
+    setToast({ type: "success", title: answer.message });
+    void mutate();
+  };
 
   return (
     <section aria-labelledby="teamos-linear" className="flex flex-col gap-5">
@@ -293,13 +304,16 @@ export function TeamosLinearImport({ workspaceSlug, projectId }: { workspaceSlug
           changed in Linear; nothing is ever deleted here because it is gone there.
         </p>
         {data.team ? (
-          <p className="text-body-sm-regular text-secondary">
-            This project is tied to the Linear team{" "}
-            <span className="text-body-sm-medium text-primary">
-              {data.team.name ? `${data.team.name} (${data.team.key})` : "of its first import"}
-            </span>
-            .
-          </p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p className="text-body-sm-regular text-secondary">
+              This project is tied to the Linear team{" "}
+              <span className="text-body-sm-medium text-primary">{team ?? "of its first import"}</span>.
+            </p>
+            {/* Not while a run waits or works: it would tie the project again. */}
+            {!data.active && (
+              <Button variant="secondary" size="sm" stretch="auto" label="Untie" onClick={() => setUntying(true)} />
+            )}
+          </div>
         ) : (
           data.work_items > 0 && (
             <p className="text-body-sm-regular text-secondary">
@@ -347,6 +361,24 @@ export function TeamosLinearImport({ workspaceSlug, projectId }: { workspaceSlug
           </StructureTable>
         </section>
       )}
+
+      <StructureDialog
+        open={untying}
+        title={`Untie ${data.project.name} from ${team ?? "its Linear team"}?`}
+        submitLabel="Untie the project"
+        onClose={() => setUntying(false)}
+        onSubmit={untie}
+      >
+        <p className="text-body-sm-regular text-secondary">
+          Everything the import made stays in {data.project.name} as it is: work items, cycles, modules, comments and
+          pages. Nothing is deleted.
+        </p>
+        <p className="text-body-sm-regular text-secondary">
+          After this, the team can be imported into another project, which gets its own copy: delete what you no longer
+          want here yourself. Another Linear team can also be imported into {data.project.name}. Importing the same team
+          here again ties the project again, and finds what is here.
+        </p>
+      </StructureDialog>
     </section>
   );
 }

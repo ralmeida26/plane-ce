@@ -89,3 +89,56 @@ test("An admin opens Import from Linear in a project's settings, and a wrong key
     if (projectId) await call(admin, "POST", `/api/workspaces/${scenario.slug}/projects/${projectId}/archive/`);
   }
 });
+
+/**
+ * A project tied to a Linear team says so, and its admin unties it: the page asks first and says what stays, and
+ * afterwards offers the import as for any project. The tie is set here through Plane's API, which keeps the team's
+ * id on the project as the import does, so no real key is used; the team has no name, since no run named it.
+ */
+test("An admin unties a project from its Linear team", async ({ scenario, signedIn }) => {
+  const root = scenario.people.find((p) => p.plane_role === "admin");
+  if (!root) throw new Error(`${scenario.company.id} needs an admin.`);
+  const code = `U${Date.now().toString(36).slice(-5).toUpperCase()}`;
+  const name = `Linear untie ${code}`;
+  const admin = await signedIn(root.key);
+  await admin.goto(`/${scenario.slug}/teamos/`);
+  let projectId = "";
+
+  try {
+    const made = await call(admin, "POST", `/api/workspaces/${scenario.slug}/projects/`, {
+      name,
+      identifier: code,
+      network: 2,
+      external_source: "linear",
+      external_id: `e2e-team-${code}`,
+    });
+    expect(made.status).toBe(201);
+    projectId = made.body.id as string;
+    const api = `/api/teamos/workspaces/${scenario.slug}/projects/${projectId}/linear/`;
+    expect((await call(admin, "GET", api)).body).toMatchObject({ team: { id: `e2e-team-${code}` } });
+
+    await admin.goto(`/${scenario.slug}/settings/projects/${projectId}/linear/`);
+    await expect(admin.getByText("This project is tied to the Linear team of its first import.")).toBeVisible();
+    await admin.getByRole("button", { name: "Untie", exact: true }).click();
+    const dialog = admin.getByRole("dialog", { name: `Untie ${name} from its Linear team?` });
+    await expect(dialog.getByText("Nothing is deleted.")).toBeVisible();
+    // Cancel leaves the tie.
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect((await call(admin, "GET", api)).body).toMatchObject({ team: { id: `e2e-team-${code}` } });
+
+    await admin.getByRole("button", { name: "Untie", exact: true }).click();
+    await dialog.getByRole("button", { name: "Untie the project" }).click();
+    await expect(admin.getByText(`Untied the ${name} project from its Linear team.`)).toBeVisible();
+    await expect(admin.getByText("This project is tied to the Linear team")).toHaveCount(0);
+    await expect(admin.getByRole("button", { name: "Untie", exact: true })).toHaveCount(0);
+    expect((await call(admin, "GET", api)).body).toMatchObject({ team: null });
+
+    // There is nothing left to untie, and the API says so.
+    const again = await call(admin, "POST", `${api}untie/`);
+    expect(again.status).toBe(409);
+    expect(again.body.error).toBe(`The ${name} project is not tied to a Linear team.`);
+  } finally {
+    if (projectId) await call(admin, "POST", `/api/workspaces/${scenario.slug}/projects/${projectId}/archive/`);
+  }
+});

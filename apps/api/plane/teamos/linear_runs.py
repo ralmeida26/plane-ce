@@ -8,6 +8,9 @@ A run is a row (models/linear.py). A preview is a run that keeps nothing: the sa
 so what it says would come is what comes. One run at a time for a project. The key is kept encrypted only while a
 run waits and works, is emptied when the run ends, and is in no answer, log or audit row; a run that never ended
 (the worker stopped) is failed after STALE, by the page or the scheduled job, which empties its key too.
+
+The first import ties the project to the team (linear_import.why_not). An admin unties them on the same page (untie):
+what the import made stays, and the team can then come into another project, or another team into this one.
 """
 
 import datetime
@@ -90,23 +93,24 @@ def runs_of(project):
     return LinearRun.objects.filter(project=project).select_related("started_by").order_by("-created_at")
 
 
+def team_of(project, runs):
+    """The Linear team the project is tied to, or None, named as its latest run named it: a team the command
+    brought has no run here, so no name."""
+    if project.external_source != SOURCE or not project.external_id:
+        return None
+    last = next((run for run in runs if run.team_id == project.external_id), None)
+    return {"id": project.external_id, "key": last.team_key if last else "", "name": last.team_name if last else ""}
+
+
 def state(access, project_id):
     project = work_items.project_of(access, project_id)
     require_admin(access, project)
     expire(LinearRun.objects.filter(project=project))
     runs = list(runs_of(project)[:KEPT])
-    tied = None
-    if project.external_source == SOURCE and project.external_id:
-        last = next((run for run in runs if run.team_id == project.external_id), None)
-        tied = {
-            "id": project.external_id,
-            "key": last.team_key if last else "",
-            "name": last.team_name if last else "",
-        }
     return {
         "project": {"id": project.id, "name": project.name, "identifier": project.identifier},
         # The team the project is tied to by its first import; other_import: it holds an import from elsewhere.
-        "team": tied,
+        "team": team_of(project, runs),
         "other_import": bool(project.external_source) and project.external_source != SOURCE,
         "work_items": Issue.objects.filter(project=project).count(),
         "active": next((run_dict(run) for run in runs if run.status in ACTIVE), None),
@@ -199,6 +203,39 @@ def queue(run_id):
         end(run_id, error="The import could not be started: Plane's worker queue cannot be reached. Try again.")
 
 
+def untie(access, project_id):
+    """Take the project's tie to its Linear team away, so the team can come into another project, or another
+    team into this one. What the import made stays as it is, with Linear's ids: importing the same team here again
+    ties the project again and finds it. Not while a run waits or works, which would tie it again."""
+    project = work_items.project_of(access, project_id)
+    require_admin(access, project)
+    expire(LinearRun.objects.filter(project=project))
+    runs = list(runs_of(project)[:KEPT])
+    team = team_of(project, runs)
+    if team is None:
+        raise TeamosError(f"The {project.name} project is not tied to a Linear team.", code="not_tied", status=409)
+    if any(run.status in ACTIVE for run in runs):
+        raise TeamosError(
+            f"An import from Linear is running in the {project.name} project: wait for it to end, then untie it.",
+            code="running",
+            status=409,
+        )
+    named = f"the Linear team {team['name']} ({team['key']})" if team["name"] else "its Linear team"
+    with transaction.atomic():
+        # As the import sets them (Import.date): the two columns, not Plane's save() and what it does besides.
+        Project.objects.filter(pk=project.pk).update(external_source=None, external_id=None)
+        access.record(
+            "project",
+            "linear_untied",
+            "project",
+            project.id,
+            f"Untied the {project.name} project from {named}",
+            before={"external_source": SOURCE, "external_id": team["id"]},
+            after={"external_source": None, "external_id": None},
+        )
+    return {"untied": team, "message": f"Untied the {project.name} project from {named}."}
+
+
 # ---- the run, in the worker ---------------------------------------------------------------------------
 def end(run_id, **values):
     LinearRun.objects.filter(id=run_id, status__in=ACTIVE).update(
@@ -279,3 +316,11 @@ class LinearTeams(WorkspaceEndpoint):
 
     def post(self, request, slug, project_id):
         return Response(teams(self.access, project_id, request.data), status=status.HTTP_200_OK)
+
+
+class LinearUntie(WorkspaceEndpoint):
+    """POST /api/teamos/workspaces/<slug>/projects/<project_id>/linear/untie/: take the project's tie to its
+    Linear team away. What the import made stays."""
+
+    def post(self, request, slug, project_id):
+        return Response(untie(self.access, project_id), status=status.HTTP_200_OK)

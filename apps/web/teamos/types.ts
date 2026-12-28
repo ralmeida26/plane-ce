@@ -1331,6 +1331,9 @@ export type TTeamosLinearImport = {
 /** What starts a run. The key is sent, used and never read back. */
 export type TTeamosLinearStart = { key: string; team_id: string; preview: boolean; overwrite: boolean };
 
+/** The answer to untying a project from its Linear team: the team it was tied to, and what to say. */
+export type TTeamosLinearUntied = { untied: TTeamosLinearTeam; message: string };
+
 /** KPIs a line manager scores (kpis.py). A score is a percent: 100 meets the expectation, more exceeds it. */
 /** How an individual goal went: 0, 1 or 2 points. */
 export type TTeamosKpiMark = "not_met" | "met" | "exceeded";

@@ -113,7 +113,8 @@ def cut(text):
 
 def why_not(workspace, project, team):
     """Why the Linear team cannot come into the project, or None. A project is tied to the team of its first
-    import, and a team to one project, so a second run finds what the first one made."""
+    import, and a team to one project, so a second run finds what the first one made. An admin of the project
+    unties them (linear_runs.untie)."""
     if project.archived_at:
         return f"The project {project.name} is archived: restore it first."
     tied = (project.external_source or None, project.external_id or None)
@@ -130,7 +131,7 @@ def why_not(workspace, project, team):
     if elsewhere is not None:
         return (
             f"The Linear team {team['name']} was imported into the project {elsewhere.name} already: import it "
-            "again there."
+            f"again there, or untie {elsewhere.name} from the team first (its settings, Import from Linear)."
         )
     return None
 
