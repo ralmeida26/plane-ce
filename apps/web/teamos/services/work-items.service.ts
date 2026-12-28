@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import type { TTeamosFieldColumn, TTeamosWorkItemField } from "@/teamos/types";
+import type { TTeamosColumnValues, TTeamosFieldColumn, TTeamosWorkItemField } from "@/teamos/types";
 import { TeamosAPIService } from "./api.service";
 
 /** A work item's template fields (apps/api/plane/teamos/work_items.py). */
@@ -49,15 +49,9 @@ export class TeamosWorkItemsService extends TeamosAPIService {
   }
 
   /** {work item id: {field id: text}}, for at most 100 work items. */
-  async columnValues(
-    workspaceSlug: string,
-    projectId: string,
-    issueIds: string[]
-  ): Promise<Record<string, Record<string, string>>> {
-    const answer = await this.read<{ values: Record<string, Record<string, string>> }>(
-      `${this.columnsUrl(workspaceSlug, projectId)}values/`,
-      { work_items: issueIds.join(",") }
-    );
-    return answer.values;
+  async columnValues(workspaceSlug: string, projectId: string, issueIds: string[]): Promise<TTeamosColumnValues> {
+    return this.read<TTeamosColumnValues>(`${this.columnsUrl(workspaceSlug, projectId)}values/`, {
+      work_items: issueIds.join(","),
+    });
   }
 }

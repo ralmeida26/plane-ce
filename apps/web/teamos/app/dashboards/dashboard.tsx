@@ -21,10 +21,13 @@ import {
   heightWords,
   projectLabel,
 } from "@/teamos/components/dashboards/common";
+import { NewDashboardDialog } from "@/teamos/components/dashboards/new-dashboard";
 import { StructureDialog } from "@/teamos/components/structure/common";
+import { ExportButton, ImportButton } from "@/teamos/components/setup-file";
 import { toTeamosError } from "@/teamos/services/api.service";
+import { setupFileService } from "@/teamos/services/setup-file.service";
 import { dashboardsService } from "@/teamos/services/dashboards.service";
-import type { TTeamosDashboardDetail, TTeamosWidget } from "@/teamos/types";
+import type { TTeamosDashboardDetail, TTeamosSetupFile, TTeamosWidget } from "@/teamos/types";
 
 type TPlace = { id: string; width: number; height: number };
 
@@ -73,6 +76,8 @@ function DashboardActions({
   onEdit,
   onDelete,
   onCopy,
+  fileName,
+  onExport,
 }: {
   canEdit: boolean;
   canAdd: boolean;
@@ -82,6 +87,8 @@ function DashboardActions({
   onEdit: () => void;
   onDelete: () => void;
   onCopy: () => void;
+  fileName: string;
+  onExport: () => Promise<TTeamosSetupFile>;
 }) {
   return (
     <div className="flex flex-wrap gap-2">
@@ -102,6 +109,7 @@ function DashboardActions({
         </>
       )}
       {canAdd && <Button variant="secondary" size="md" stretch="auto" label="Make a copy" onClick={onCopy} />}
+      <ExportButton what="the dashboard" fileName={fileName} size="md" onExport={onExport} />
     </div>
   );
 }
@@ -438,6 +446,8 @@ function DashboardView({
             onEdit={() => setEditing(true)}
             onDelete={() => setDeleting(true)}
             onCopy={() => setCopying(true)}
+            fileName={`dashboard-${dashboard.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
+            onExport={() => setupFileService.ofDashboard(slug, dashboard.id)}
           />
         )}
       </div>
@@ -492,6 +502,55 @@ function DashboardView({
   );
 }
 
+/** The dashboards the person sees as tabs, to go from one to the next; the one shown is marked. Whoever may add
+ * dashboards has "New dashboard" after the last tab. */
+function DashboardTabs({ slug, id }: { slug: string; id: string }) {
+  const [adding, setAdding] = useState(false);
+  // The key of /teamos/dashboards, which opens the first of them, so the two share one reading.
+  const { data } = useSWR(slug ? `TEAMOS_DASHBOARDS_${slug}` : null, () => dashboardsService.list(slug));
+  const tab = "shrink-0 border-b-2 px-3 py-2 text-body-sm-medium whitespace-nowrap";
+  return (
+    // The tabs scroll sideways; "New dashboard" stays at the end of the row, in sight.
+    <nav aria-label="Dashboards" className="flex shrink-0 items-center border-b border-subtle">
+      <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
+        {(data?.dashboards ?? []).map((d) => (
+          <Link
+            key={d.id}
+            href={`/${slug}/teamos/dashboards/${d.id}/`}
+            aria-current={d.id === id ? "page" : undefined}
+            className={`${tab} ${
+              d.id === id
+                ? "border-accent-strong text-accent-primary"
+                : "border-transparent text-secondary hover:text-primary"
+            }`}
+          >
+            {d.name}
+          </Link>
+        ))}
+      </div>
+      {data?.can_add && (
+        <span className="ml-2 shrink-0">
+          <ImportButton
+            what="a dashboard"
+            onImport={(file) => setupFileService.dashboards(slug, file)}
+            onDone={() => void mutate(`TEAMOS_DASHBOARDS_${slug}`)}
+          />
+        </span>
+      )}
+      {data?.can_add && (
+        <button
+          type="button"
+          className="ml-2 shrink-0 rounded-md border border-subtle px-2 py-1 text-body-xs-medium whitespace-nowrap text-secondary hover:bg-layer-1"
+          onClick={() => setAdding(true)}
+        >
+          + New dashboard
+        </button>
+      )}
+      {data && <NewDashboardDialog slug={slug} open={adding} list={data} onClose={() => setAdding(false)} />}
+    </nav>
+  );
+}
+
 /**
  * /:workspaceSlug/teamos/dashboards/:dashboardId: one dashboard, its widgets on a grid twelve columns wide, each
  * counting for the person looking. Whoever may change it adds, edits and removes widgets, and arranges them
@@ -511,9 +570,7 @@ export default function DashboardPage() {
     <>
       <PageHead title={dashboard?.name ?? "Dashboard"} />
       <div className="flex size-full flex-col gap-6 overflow-y-auto p-6">
-        <Link href={`/${slug}/teamos/dashboards/`} className="text-body-sm-regular text-secondary hover:underline">
-          All dashboards
-        </Link>
+        <DashboardTabs slug={slug} id={id} />
         {error && (
           <p role="alert" className="text-body-sm-regular text-danger-primary">
             The dashboard could not be read: {toTeamosError(error).message}

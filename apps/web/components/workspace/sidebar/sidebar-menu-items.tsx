@@ -27,9 +27,13 @@ import {
   useWorkspaceNavigationPreferences,
 } from "@/hooks/use-navigation-preferences";
 import { SidebarItemBase } from "./sidebar-item";
-// TEAMOS: begin (the TeamOS pages, and no Stickies item)
+// TEAMOS: begin (the TeamOS pages, no Stickies item and no "Workspace" section)
 // import { TeamosSidebarItems } from "@/teamos/components/sidebar-items";
-import { TEAMOS_SHOWS_STICKIES, TeamosSidebarItems } from "@/teamos/components/sidebar-items";
+import {
+  TEAMOS_SHOWS_STICKIES,
+  TEAMOS_SHOWS_WORKSPACE_MENU,
+  TeamosSidebarItems,
+} from "@/teamos/components/sidebar-items";
 // TEAMOS: end
 
 export const SidebarMenuItems = observer(function SidebarMenuItems() {
@@ -99,6 +103,18 @@ export const SidebarMenuItems = observer(function SidebarMenuItems() {
       }).sort((a, b) => a.sort_order - b.sort_order),
     [workspacePreferences]
   );
+
+  // TEAMOS: begin (no "Workspace" section in the sidebar: only the items above it)
+  if (!TEAMOS_SHOWS_WORKSPACE_MENU)
+    return (
+      <div className="flex w-full flex-col gap-px">
+        {filteredStaticNavigationItems.map((item) => (
+          <SidebarItemBase key={`static_${item.key}`} item={item} />
+        ))}
+        <TeamosSidebarItems />
+      </div>
+    );
+  // TEAMOS: end
 
   return (
     <>

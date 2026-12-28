@@ -13,6 +13,7 @@ import { InputField } from "@makeplane/propel/components/input-field";
 import { setToast } from "@plane/blocks/toast";
 import { renderFormattedDate } from "@plane/utils";
 import { PageHead } from "@/components/core/page-title";
+import { PeopleTabs } from "@/teamos/components/people/people-tabs";
 import { PersonAvatar, StatusBadge } from "@/teamos/components/people/person-avatar";
 import { PersonDialog, invited, member } from "@/teamos/components/people/person-dialog";
 import { StructureTable, cell } from "@/teamos/components/structure/common";
@@ -210,7 +211,7 @@ function JoinQueues({ slug, people, onAdd }: { slug: string; people: TTeamosPeop
 }
 
 /**
- * /:workspaceSlug/teamos/people: everyone in the company's org chart, with their role, department and
+ * /:workspaceSlug/teamos/people: the "People" tab of People (the other, "My chart", is /teamos/chart): everyone in the company's org chart, with their role, department and
  * manager. The instance admin, who alone edits the org chart, adds people here, after a review of where they land.
  */
 function PeoplePage() {
@@ -236,22 +237,25 @@ function PeoplePage() {
     <>
       <PageHead title="People" />
       <div className="flex size-full flex-col gap-6 overflow-y-auto p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex flex-col gap-2">
-            <h1 className="text-h4-semibold text-primary">People</h1>
-            <p className="max-w-2xl text-body-sm-regular text-secondary">
-              Everyone in the company&apos;s org chart: their role, their department and who they report to.
-            </p>
-          </div>
-          {people?.can_edit && (
-            <Button
-              variant="primary"
-              size="sm"
-              stretch="auto"
-              label="Add a person"
-              onClick={() => setAdding({ preset: null })}
-            />
-          )}
+        <div className="flex flex-col gap-4">
+          <PeopleTabs
+            slug={slug}
+            current="people"
+            action={
+              people?.can_edit && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  stretch="auto"
+                  label="Add a person"
+                  onClick={() => setAdding({ preset: null })}
+                />
+              )
+            }
+          />
+          <p className="max-w-2xl text-body-sm-regular text-secondary">
+            Everyone in the company&apos;s org chart: their role, their department and who they report to.
+          </p>
         </div>
         <PeopleStatus people={people} error={error} />
         {people && (

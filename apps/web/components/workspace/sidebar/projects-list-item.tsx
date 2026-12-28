@@ -285,7 +285,11 @@ export const SidebarProjectsListItem = observer(function SidebarProjectsListItem
 
   const handleItemClick = () => {
     if (projectPreferences.navigationMode === "ACCORDION") {
-      setIsProjectListOpen(!isProjectListOpen);
+      // TEAMOS: begin (a click on a project opens its work items; the arrow beside it opens and closes its menu)
+      // setIsProjectListOpen(!isProjectListOpen);
+      setIsProjectListOpen(true);
+      router.push(getTabUrl(workspaceSlug.toString(), project.id, DEFAULT_TAB_KEY));
+      // TEAMOS: end
     } else {
       router.push(defaultTabUrl);
     }

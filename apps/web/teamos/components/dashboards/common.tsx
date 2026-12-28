@@ -29,6 +29,10 @@ import type {
 import {
   BarView,
   CountView,
+  GoalsView,
+  KpiPeopleView,
+  KpiScoreView,
+  KpiScorecardView,
   LeaderboardView,
   LineView,
   ListView,
@@ -38,6 +42,10 @@ import {
   TableView,
   TeamView,
 } from "./widget-views";
+import { GoalProgressView } from "./goal-progress";
+import { WorkItemsBehind } from "./work-items-behind";
+import type { TElement, TOpenItems } from "./work-items-behind";
+import { SprintsView } from "./sprints";
 
 /** A widget's width, in twelfths of the dashboard, and its height, in rows, in words. */
 export const WIDTH_WORDS: Record<number, string> = {
@@ -51,7 +59,7 @@ export const heightWords = (rows: number) => plural(rows, "row");
 
 export const SHARING_NOTE: Record<TTeamosSharing, string> = {
   private: "Only you see it.",
-  workspace: "Every member of the workspace sees it, each with their own figures.",
+  workspace: "The members of its project see it (with no project, the instance admin), each with their own figures.",
 };
 
 const BLANK_FILTERS: TTeamosWidgetFilters = {
@@ -105,6 +113,19 @@ export function describeFilters(config: TTeamosWidgetFilters, choices: TTeamosDa
   return parts.join(" · ") || "Every work item";
 }
 
+/** The kinds whose period is switched while looking, and the periods offered. */
+const PERIOD_SWITCH = new Set(["line", "leaderboard", "sprints", "sprint_flow", "sprint_carry"]);
+const SPRINT_KINDS = new Set(["sprints", "sprint_flow", "sprint_carry"]);
+const SPLITS = [
+  { id: "assignee", label: "By assignee" },
+  { id: "none", label: "Combined" },
+];
+const SWITCH_PERIODS = [
+  { id: "7d", label: "7 days" },
+  { id: "30d", label: "30 days" },
+  { id: "90d", label: "90 days" },
+];
+
 /** A widget's body: what it counts for the person looking, read when it is shown. */
 export function WidgetBody({
   workspaceSlug,
@@ -120,13 +141,96 @@ export function WidgetBody({
   /** The dashboard's project, which every widget counts: a new one is counted again, though no widget changed. */
   project: TTeamosDashboardProject | null;
 }) {
+  // A look at another stretch of time than the widget's own (a chart over time, a ranking, sprints): nothing is
+  // saved.
+  const [look, setLook] = useState<Record<string, string>>({});
+  // The figure whose work items are open in a dialog: a number, a bar, or a point of a line.
+  const [behind, setBehind] = useState<{ element: TElement; title: string } | null>(null);
+  const onOpen: TOpenItems = (element, title) => setBehind({ element, title });
+  const own = widget.config as Record<string, string | undefined>;
+  const period = look.period ?? own.period;
+  const sprints = SPRINT_KINDS.has(widget.kind);
+  const quartersOf = (key: string) =>
+    choices.kinds.find((k) => k.kind === widget.kind)?.options.find((o) => o.key === key)?.choices ?? [];
   const { data, error } = useSWR(
-    `TEAMOS_WIDGET_${widget.id}_${widget.updated_at}_${projectValue(project)}`,
-    () => dashboardsService.widgetData(workspaceSlug, dashboardId, widget.id),
+    `TEAMOS_WIDGET_${widget.id}_${widget.updated_at}_${projectValue(project)}_${JSON.stringify(look)}`,
+    () => dashboardsService.widgetData(workspaceSlug, dashboardId, widget.id, look),
     { revalidateOnFocus: true }
   );
+  // A KPI widget counts scores, not work items: the filters do not apply to it.
+  const counted = widget.kind.startsWith("kpi_")
+    ? "Scores set by line managers"
+    : sprints
+      ? widget.kind === "sprint_carry"
+        ? "Carried over: moved from the sprint to a later one. Cancelled work items are not counted"
+        : widget.kind === "sprint_flow"
+          ? "Added: put in the sprint at any time, even if moved out later. Cancelled work items are not counted"
+          : "Cycles with a start and an end date; cancelled work items are not counted"
+      : widget.kind === "goal_progress"
+        ? "Marks of the quarter"
+        : widget.kind === "goals"
+          ? "Work items linked to each goal; cancelled ones are not counted"
+          : describeFilters({ ...widget.config, period } as TTeamosWidgetFilters, choices);
   return (
     <div className="flex min-h-0 flex-1 flex-col justify-between gap-2">
+      {PERIOD_SWITCH.has(widget.kind) && (
+        <div role="group" aria-label="Period" className="flex flex-wrap items-center gap-1">
+          {[...SWITCH_PERIODS, ...(sprints ? [{ id: "quarters", label: "Quarters" }] : [])].map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              aria-pressed={period === p.id}
+              className={`rounded-md border px-2 py-0.5 text-body-xs-medium ${
+                period === p.id
+                  ? "border-accent-strong text-accent-primary"
+                  : "border-subtle text-secondary hover:bg-layer-1"
+              }`}
+              onClick={() => setLook({ ...look, period: p.id })}
+            >
+              {p.label}
+            </button>
+          ))}
+          {sprints &&
+            period === "quarters" &&
+            (["quarter_a", "quarter_b"] as const).map((key, k) => (
+              <span key={key} className="flex items-center gap-1">
+                {k === 1 && <span className="text-body-xs-regular text-tertiary">vs</span>}
+                <select
+                  aria-label={k === 0 ? "First quarter" : "Second quarter"}
+                  className="rounded-md border border-subtle bg-surface-1 px-1 py-0.5 text-body-xs-medium text-primary"
+                  value={look[key] ?? own[key] ?? (k === 0 ? "last" : "this")}
+                  onChange={(event) => setLook({ ...look, [key]: event.target.value })}
+                >
+                  {quartersOf(key).map((q) => (
+                    <option key={String(q.id)} value={String(q.id)}>
+                      {q.label}
+                    </option>
+                  ))}
+                </select>
+              </span>
+            ))}
+        </div>
+      )}
+      {widget.kind === "sprint_carry" && (
+        <div role="group" aria-label="Each bar" className="flex flex-wrap items-center gap-1">
+          {SPLITS.map((split) => {
+            const pressed = (look.split ?? own.split ?? "assignee") === split.id;
+            return (
+              <button
+                key={split.id}
+                type="button"
+                aria-pressed={pressed}
+                className={`rounded-md border px-2 py-0.5 text-body-xs-medium ${
+                  pressed ? "border-accent-strong text-accent-primary" : "border-subtle text-secondary hover:bg-layer-1"
+                }`}
+                onClick={() => setLook({ ...look, split: split.id })}
+              >
+                {split.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
       {error ? (
         <p role="alert" className="text-body-sm-regular text-danger-primary">
           This widget could not be counted: {(error as Error).message}
@@ -135,15 +239,36 @@ export function WidgetBody({
         <p className="text-body-sm-regular text-tertiary">Counting…</p>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-1">
-          {data.kind === "count" && <CountView title={widget.title} data={data} />}
-          {data.kind === "bar" && <BarView title={widget.title} data={data} />}
-          {data.kind === "line" && <LineView title={widget.title} data={data} />}
+          {data.kind === "count" && <CountView title={widget.title} data={data} onOpen={onOpen} />}
+          {(data.kind === "bar" || data.kind === "sprint_carry") && (
+            <BarView title={widget.title} data={data} workspaceSlug={workspaceSlug} onOpen={onOpen} />
+          )}
+          {(data.kind === "line" || data.kind === "sprint_flow") && (
+            <LineView title={widget.title} data={data} onOpen={onOpen} />
+          )}
+          {behind && (
+            <WorkItemsBehind
+              workspaceSlug={workspaceSlug}
+              dashboardId={dashboardId}
+              widgetId={widget.id}
+              look={look}
+              element={behind.element}
+              title={behind.title}
+              onClose={() => setBehind(null)}
+            />
+          )}
+          {data.kind === "sprints" && <SprintsView title={widget.title} data={data} />}
           {data.kind === "table" && <TableView title={widget.title} data={data} workspaceSlug={workspaceSlug} />}
           {data.kind === "list" && <ListView title={widget.title} data={data} workspaceSlug={workspaceSlug} />}
           {data.kind === "leaderboard" && <LeaderboardView title={widget.title} data={data} />}
           {data.kind === "team" && <TeamView title={widget.title} data={data} />}
           {data.kind === "people" && <PeopleView title={widget.title} data={data} />}
           {data.kind === "modules" && <ModulesView title={widget.title} data={data} />}
+          {data.kind === "kpi_score" && <KpiScoreView title={widget.title} data={data} />}
+          {data.kind === "kpi_scorecard" && <KpiScorecardView title={widget.title} data={data} />}
+          {data.kind === "kpi_people" && <KpiPeopleView title={widget.title} data={data} />}
+          {data.kind === "goal_progress" && <GoalProgressView data={data} workspaceSlug={workspaceSlug} />}
+          {data.kind === "goals" && <GoalsView title={widget.title} data={data} workspaceSlug={workspaceSlug} />}
           {data.note && <p className="text-body-xs-regular text-secondary">{data.note}</p>}
           {!data.note && data.hidden_projects > 0 && (
             <p className="text-body-xs-regular text-secondary">
@@ -152,8 +277,8 @@ export function WidgetBody({
           )}
         </div>
       )}
-      <p className="truncate text-body-xs-regular text-tertiary" title={describeFilters(widget.config, choices)}>
-        {describeFilters(widget.config, choices)}
+      <p className="truncate text-body-xs-regular text-tertiary" title={counted}>
+        {counted}
       </p>
     </div>
   );
@@ -162,6 +287,9 @@ export function WidgetBody({
 /** Where a new dashboard may start: empty ("empty"), a template ("template:<id>") or a copy ("copy:<id>"), with
  * the name it suggests. */
 export type TDashboardStart = { id: string; label: string; description?: string; name?: string; project?: string };
+
+/** The choice that means a dashboard's times are those its work items spent in progress. */
+const IN_PROGRESS = "in_progress";
 
 /** The Project choice that means every project of whoever is looking. */
 const ALL_PROJECTS = "all";
@@ -211,8 +339,12 @@ export function DashboardDialog({
   const [sharing, setSharing] = useState<TTeamosSharing>("private");
   const [project, setProject] = useState(ALL_PROJECTS);
   const [start, setStart] = useState("empty");
+  const [timeStart, setTimeStart] = useState(IN_PROGRESS);
+  const [timeEnd, setTimeEnd] = useState("");
   useEffect(() => {
     if (!open) return;
+    setTimeStart(dashboard?.time?.start ?? IN_PROGRESS);
+    setTimeEnd(dashboard?.time?.end ?? "");
     setName(dashboard?.name ?? starts.find((s) => s.id === firstStart)?.name ?? "");
     setDescription(dashboard?.description ?? "");
     setSharing(dashboard?.sharing ?? "private");
@@ -230,6 +362,9 @@ export function DashboardDialog({
   const projectOf = (s: TDashboardStart | undefined) =>
     s?.project && choices.projects.some((p) => p.id === s.project) ? s.project : ALL_PROJECTS;
   const picked = starts.find((s) => s.id === start);
+  // The two fields are the project's: offered once the dashboard is made, while its project stays.
+  const timeFields = dashboard?.time_fields ?? [];
+  const timed = Boolean(dashboard) && timeFields.length >= 2 && project === projectValue(dashboard?.project ?? null);
   const pick = (value: string) => {
     const before = starts.find((s) => s.id === start);
     const next = starts.find((s) => s.id === value);
@@ -254,6 +389,7 @@ export function DashboardDialog({
             ? { project: project === ALL_PROJECTS ? null : project }
             : {}),
           ...(dashboard ? {} : startInput(start)),
+          ...(timed ? { time: timeStart === IN_PROGRESS ? null : { start: timeStart, end: timeEnd } } : {}),
         })
       }
     >
@@ -283,6 +419,32 @@ export function DashboardDialog({
       )}
       {!dashboard && starts.length === 1 && picked?.description && (
         <p className="text-body-sm-regular text-secondary">{picked.description}</p>
+      )}
+      {timed && (
+        <div className="flex flex-wrap items-start gap-3">
+          <SelectField<string>
+            label="Time runs from"
+            width="fit"
+            size="md"
+            value={timeStart}
+            description="What its widgets count as time."
+            onValueChange={(value) => setTimeStart(value ?? IN_PROGRESS)}
+            options={[
+              { value: IN_PROGRESS, label: "Time in progress" },
+              ...timeFields.map((f) => ({ value: f.key, label: f.label })),
+            ]}
+          />
+          {timeStart !== IN_PROGRESS && (
+            <SelectField<string>
+              label="To"
+              width="fit"
+              size="md"
+              value={timeEnd}
+              onValueChange={(value) => setTimeEnd(value ?? "")}
+              options={timeFields.filter((f) => f.key !== timeStart).map((f) => ({ value: f.key, label: f.label }))}
+            />
+          )}
+        </div>
       )}
       <InputField
         size="lg"

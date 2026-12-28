@@ -7,12 +7,14 @@
  * The template fields as columns of a project's table of work items (Plane's spreadsheet layout), after Plane's own
  * columns. Each person ticks the ones they want in the table's column menu; the server keeps the choice. A column's
  * heading sorts the table by it, as Plane's own do: the server orders the work items (order_by teamos_field__<id>). Marked
- * lines in spreadsheet-header.tsx, issue-row.tsx and spreadsheet-columns-toggle.tsx render them. A table across
+ * lines in spreadsheet-header.tsx, issue-row.tsx and spreadsheet-columns-toggle.tsx render them. The first of them
+ * is the company goal, which every project has. Each is changed in its cell, as on the work item's page (a field
+ * the work item does not have, and a person, are read). A table across
  * projects has none, since each project has its own fields.
  */
 
 import { useParams } from "next/navigation";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { Icon } from "@makeplane/propel/components/icon";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@makeplane/propel/components/menu";
 import {
@@ -27,26 +29,31 @@ import { useTranslation } from "@plane/i18n";
 import type { IIssueDisplayFilterOptions, TIssueOrderByOptions } from "@plane/types";
 import useLocalStorage from "@/hooks/use-local-storage";
 import { toTeamosError } from "@/teamos/services/api.service";
+import { goalsKey, kpisService } from "@/teamos/services/kpis.service";
 import { TeamosWorkItemsService } from "@/teamos/services/work-items.service";
 import type { TTeamosFieldColumn } from "@/teamos/types";
+import { TeamosFieldValue } from "@/teamos/components/work-items/field-value";
 
 const service = new TeamosWorkItemsService();
 const AT_ONCE = 100; // work items in one request, as the server takes them
 const PREFIX = "teamos:";
+const GOAL = "goal"; // the company goal's column, where a field has its id (table_columns.py)
+const KEPT = "kept"; // the goal a work item has when it is no longer among the open ones
 
 export const cellKey = (workspaceSlug: string, projectId: string, issueId: string) =>
   `TEAMOS_CELLS_${workspaceSlug}_${projectId}_${issueId}`;
 
 // ---- the rows' values, many in one request -----------------------------------------------------------------------
-type TValues = Record<string, string>;
+/** One row: each field's value as read (text) and as a form sends it back (raw: only the fields it has). */
+type TValues = { text: Record<string, string>; raw: Record<string, string | boolean | null> };
 type TWaiting = { issueId: string; done: (values: TValues) => void; failed: (reason: unknown) => void };
 const waiting = new Map<string, TWaiting[]>();
 
 async function load(workspaceSlug: string, projectId: string, rows: TWaiting[]) {
   try {
     const ids = [...new Set(rows.map((row) => row.issueId))];
-    const values = await service.columnValues(workspaceSlug, projectId, ids);
-    rows.forEach((row) => row.done(values[row.issueId] ?? {}));
+    const { values, raw } = await service.columnValues(workspaceSlug, projectId, ids);
+    rows.forEach((row) => row.done({ text: values[row.issueId] ?? {}, raw: raw[row.issueId] ?? {} }));
   } catch (failure) {
     rows.forEach((row) => row.failed(failure));
   }
@@ -91,7 +98,8 @@ export function useTeamosColumnOptions() {
   const keyOf = (field: TTeamosFieldColumn): `teamos:${string}` => `${PREFIX}${field.field_id}`;
 
   const change = async (nextKeys: string[]) => {
-    const next = fields.map((field) => ({ ...field, shown: nextKeys.includes(keyOf(field)) }));
+    const wanted = new Set(nextKeys);
+    const next = fields.map((field) => ({ ...field, shown: wanted.has(keyOf(field)) }));
     if (next.every((field, at) => field.shown === fields[at].shown)) return;
     const ids = next.filter((field) => field.shown).map((field) => field.field_id);
     try {
@@ -211,29 +219,129 @@ export function TeamosHeaderCells(props: THeaderProps) {
 
 export function TeamosFieldCells({ issueId }: { issueId: string }) {
   const { slug, project, shown } = useTableColumns();
-  const { data } = useSWR(
+  const { data, mutate } = useSWR(
     shown.length > 0 ? cellKey(slug, project, issueId) : null,
     () => valuesOf(slug, project, issueId),
     { revalidateOnFocus: false }
   );
+  const { mutate: refresh } = useSWRConfig();
+  const text = data?.text ?? {};
+  const raw = data?.raw ?? {};
+
+  const save = async (field: TTeamosFieldColumn, value: string | boolean | null) => {
+    try {
+      const fields = await service.change(slug, project, issueId, { [field.key]: value });
+      const next: TValues = { text: { ...text }, raw: { ...raw } };
+      fields.forEach((f) => {
+        next.text[f.field_id] = f.text;
+        next.raw[f.field_id] = f.value;
+      });
+      await mutate(next, { revalidate: false });
+      void refresh(`TEAMOS_FIELDS_${slug}_${project}_${issueId}`); // "Fields" on its page and peek
+    } catch (failure) {
+      setToast({ type: "error", title: `${field.label} not saved`, message: toTeamosError(failure).message });
+      await mutate();
+    }
+  };
+
+  const cell = (field: TTeamosFieldColumn) => {
+    const said = text[field.field_id] ?? "";
+    if (field.field_id === GOAL)
+      return (
+        <GoalCell
+          slug={slug}
+          project={project}
+          issueId={issueId}
+          name={said}
+          saved={(name) => void mutate({ text: { ...text, [GOAL]: name }, raw }, { revalidate: false })}
+        />
+      );
+    // Changed here when the work item has the field (it was made from a template with it); a person is read.
+    if (field.field_id in raw && field.type !== "person")
+      return (
+        // oxlint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
+        <div className="w-full" onClick={(event) => event.stopPropagation()}>
+          <TeamosFieldValue
+            field={{ ...field, value: raw[field.field_id], text: said }}
+            disabled={false}
+            save={(value) => save(field, value)}
+          />
+        </div>
+      );
+    return (
+      <span className="truncate" title={said || undefined}>
+        {said}
+      </span>
+    );
+  };
+
   return (
     <>
-      {shown.map((field) => {
-        const text = data?.[field.field_id] ?? "";
-        return (
-          <td
-            key={field.field_id}
-            tabIndex={0}
-            className="h-11 max-w-72 min-w-36 border-r-[0.5px] border-subtle text-body-xs-regular nth-last-2:border-r-0"
-          >
-            <Row className="flex h-11 w-full items-center border-b-[0.5px] border-subtle group-[.selected-issue-row]:bg-accent-primary/5 hover:bg-layer-transparent-hover group-[.selected-issue-row]:hover:bg-accent-primary/10">
-              <span className="truncate" title={text || undefined}>
-                {text}
-              </span>
-            </Row>
-          </td>
-        );
-      })}
+      {shown.map((field) => (
+        <td
+          key={field.field_id}
+          tabIndex={0}
+          className="h-11 max-w-72 min-w-36 border-r-[0.5px] border-subtle text-body-xs-regular nth-last-2:border-r-0"
+        >
+          <Row className="flex h-11 w-full items-center border-b-[0.5px] border-subtle group-[.selected-issue-row]:bg-accent-primary/5 hover:bg-layer-transparent-hover group-[.selected-issue-row]:hover:bg-accent-primary/10">
+            {cell(field)}
+          </Row>
+        </td>
+      ))}
     </>
+  );
+}
+
+/**
+ * The company goal of one row, changed in place: "None" or one of the company's open goals, as on the work
+ * item's page. The server says why when the person may not change this work item.
+ */
+function GoalCell({
+  slug,
+  project,
+  issueId,
+  name,
+  saved,
+}: {
+  slug: string;
+  project: string;
+  issueId: string;
+  name: string;
+  saved: (name: string) => void;
+}) {
+  const { data, mutate: refreshGoals } = useSWR(slug ? goalsKey(slug) : null, () => kpisService.goals(slug), {
+    revalidateOnFocus: false,
+  });
+  const open = (data?.goals ?? []).filter((goal) => goal.status === "open");
+  const current = open.find((goal) => goal.name === name);
+
+  const save = async (goalId: string) => {
+    try {
+      const answer = await kpisService.setWorkItemGoal(slug, project, issueId, goalId || null);
+      saved(answer.goal?.name ?? "");
+      void refreshGoals();
+    } catch (failure) {
+      setToast({ type: "error", title: "Company goal not saved", message: toTeamosError(failure).message });
+    }
+  };
+
+  return (
+    <select
+      aria-label="Company goal"
+      className="h-8 w-full cursor-pointer truncate rounded-md border border-transparent bg-transparent text-body-xs-regular text-primary hover:border-subtle focus:border-accent-strong focus:outline-none"
+      value={current?.id ?? (name ? KEPT : "")}
+      onClick={(event) => event.stopPropagation()}
+      onChange={(event) => {
+        if (event.target.value !== KEPT) void save(event.target.value);
+      }}
+    >
+      <option value="">None</option>
+      {name && !current && <option value={KEPT}>{name}</option>}
+      {open.map((goal) => (
+        <option key={goal.id} value={goal.id}>
+          {goal.name}
+        </option>
+      ))}
+    </select>
   );
 }

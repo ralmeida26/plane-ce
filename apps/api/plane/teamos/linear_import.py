@@ -11,6 +11,7 @@ it makes (the command), or one that is there (the project's settings, linear_run
     a cycle, a state, a label       the same
     a milestone                     a label on its work items
     an issue                        a work item with the same number, text, dates, people and parent
+    an issue's changes of cycle     the work item's activity, as Plane writes it, each at the time it had in Linear
     a comment, a relation           the same
     an attachment (a link)          a link of the work item, beside one to the issue in Linear
     a document, project updates     pages of the project
@@ -28,7 +29,7 @@ import datetime
 import hashlib
 import re
 import uuid
-from collections import Counter
+from collections import Counter, defaultdict
 from io import BytesIO
 from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
@@ -195,6 +196,7 @@ class Import:
                 self.cycles()
                 self.modules()
                 self.issues()
+                self.moves()
                 self.parents()
                 self.relations()
                 self.links()
@@ -616,6 +618,59 @@ class Import:
                 self.make(IssueSubscriber, project=self.project, issue=issue, subscriber=person)
         elif any(moved) and self.changed == before:
             self.changed["work items"] += 1
+
+    # ---- cycles a work item was in ----
+    def moves(self):
+        """When each work item was put in a cycle, moved to another or taken out: activity rows as Plane writes
+        them itself (field "cycles"), dated as in Linear, so what counts a sprint reads one history for a cycle run
+        in Linear and one run here. An issue in a cycle with no such change in its history (it was made in the
+        cycle) joined when Linear says it did, else when it was made. The row that holds a work item in its cycle
+        is dated at the time it joined. A change already written by an earlier run is not written twice."""
+        history = defaultdict(list)
+        for move in self.document.get("moves", []):
+            history[move["issue"]].append(
+                (moment(move["createdAt"]), move.get("fromCycleId"), move.get("toCycleId"), move.get("actorId"))
+            )
+        written = defaultdict(set)
+        rows = IssueActivity.objects.filter(project=self.project, field="cycles")
+        for issue_id, epoch in rows.values_list("issue_id", "epoch"):
+            written[issue_id].add(epoch)
+        for row in self.document["issues"]:
+            issue, now = self.issue.get(row["id"]), ref(row, "cycle")
+            if issue is None:
+                continue
+            steps = history[row["id"]]
+            if now and not any(new == now for _, _, new, _ in steps):
+                joined = moment(row.get("addedToCycleAt")) or moment(row["createdAt"])
+                steps = sorted([*steps, (joined, None, now, ref(row, "creator"))], key=lambda step: step[0])
+            for at, old, new, actor in steps:
+                old, new = self.cycle.get(old), self.cycle.get(new)
+                if (old is None and new is None) or at.timestamp() in written[issue.id]:
+                    continue
+                if old is None:
+                    words = {"verb": "created", "comment": f"added cycle {new.name}"}
+                elif new is None:
+                    words = {"verb": "deleted", "comment": f"removed this issue from {old.name}"}
+                else:
+                    words = {"verb": "updated", "comment": f"updated cycle from {old.name} to {new.name}"}
+                self.make(
+                    IssueActivity,
+                    at=at,
+                    project=self.project,
+                    issue=issue,
+                    actor=self.user(actor) or self.actor,
+                    field="cycles",
+                    old_value=old.name if old else "",
+                    new_value=new.name if new else "",
+                    old_identifier=old.id if old else None,
+                    new_identifier=new.id if new else None,
+                    epoch=at.timestamp(),
+                    **words,
+                )
+                self.made["cycle changes"] += 1
+            if now in self.cycle:
+                joined = [at for at, _, new, _ in steps if new == now][-1]
+                CycleIssue.objects.filter(issue=issue, cycle=self.cycle[now]).update(created_at=joined)
 
     def labels_of(self, row):
         return [self.label.get(label) for label in [*row["labelIds"], ref(row, "projectMilestone")]]

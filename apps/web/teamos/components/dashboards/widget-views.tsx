@@ -4,18 +4,25 @@
  */
 
 import { useState } from "react";
+import type { MouseEvent } from "react";
 import Link from "next/link";
 import { BarChart } from "@plane/blocks/charts/bar-chart";
 import { LineChart } from "@plane/blocks/charts/line-chart";
 import { CHART_COLOR_PALETTES, STATE_GROUPS } from "@plane/constants";
 import { renderFormattedDate } from "@plane/utils";
 import { PRIORITY_LABELS, plural } from "@/teamos/components/format";
+import { GoalProgress, GoalRoles, GoalStatusBadge, MarkBadge, points } from "@/teamos/components/kpis/common";
+import { Detail } from "./goal-progress";
+import type { TOpenItems } from "./work-items-behind";
 import type { TTeamosGroupCounts, TTeamosMeasure, TTeamosModuleShare, TTeamosWidgetData } from "@/teamos/types";
 
 /** How each kind of widget draws its figures (widgets.py computes them, for the person looking). A chart can be
  * turned into the table of its figures, which is also what a screen reader is offered. */
 
 type TData<K extends TTeamosWidgetData["kind"]> = Extract<TTeamosWidgetData, { kind: K }>;
+
+/** A line chart's figures: of the Line chart, and of the sprints' lines. */
+type TLine = Extract<TTeamosWidgetData, { unit: string }>;
 
 const numbers = new Intl.NumberFormat();
 const fmt = (n: number) => numbers.format(n);
@@ -29,8 +36,15 @@ const PRIORITY_COLORS: Record<string, string> = {
   none: "#a3a3a3",
 };
 const groupColor = (group: string) => STATE_GROUPS[group as keyof TTeamosGroupCounts]?.color ?? PALETTE[0];
-const BY_WORDS = { state_group: "State", priority: "Priority", assignee: "Assignee", project: "Project" };
-const UNIT_WORDS = { day: "Day", week: "Week", month: "Month" };
+const BY_WORDS = {
+  state_group: "State",
+  priority: "Priority",
+  assignee: "Assignee",
+  project: "Project",
+  age: "In progress for",
+  sprint: "Sprint",
+};
+const UNIT_WORDS = { day: "Day", week: "Week", month: "Month", sprint: "Sprint" };
 const LEGEND = { align: "center", verticalAlign: "bottom", layout: "horizontal" } as const;
 const MARGIN = { top: 8, right: 8, bottom: 4, left: -16 };
 
@@ -86,7 +100,18 @@ function Toggle({ table, onToggle }: { table: boolean; onToggle: () => void }) {
   );
 }
 
-function FiguresTable({ label, head, rows }: { label: string; head: string[]; rows: (string | number)[][] }) {
+function FiguresTable({
+  label,
+  head,
+  rows,
+  onRow,
+}: {
+  label: string;
+  head: string[];
+  rows: (string | number)[][];
+  /** With it, a row's name is a button that opens the work items of that row. */
+  onRow?: (row: number) => void;
+}) {
   return (
     <div className="min-h-0 flex-1 overflow-auto">
       <table aria-label={label} className="w-full border-collapse">
@@ -100,11 +125,24 @@ function FiguresTable({ label, head, rows }: { label: string; head: string[]; ro
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => (
+          {rows.map((row, at) => (
             <tr key={String(row[0])}>
               {head.map((column, k) => (
                 <td key={column} className={`${td} ${k ? "text-right tabular-nums" : ""}`}>
-                  {typeof row[k] === "number" ? fmt(row[k] as number) : row[k]}
+                  {k === 0 && onRow ? (
+                    <button
+                      type="button"
+                      className="text-left hover:underline"
+                      aria-label={`${row[0]}: open its work items`}
+                      onClick={() => onRow(at)}
+                    >
+                      {row[0]}
+                    </button>
+                  ) : typeof row[k] === "number" ? (
+                    fmt(row[k] as number)
+                  ) : (
+                    row[k]
+                  )}
                 </td>
               ))}
             </tr>
@@ -146,20 +184,62 @@ function Change({ data }: { data: TData<"count"> }) {
   );
 }
 
-export function CountView({ title, data }: { title: string; data: TData<"count"> }) {
+export function CountView({ title, data, onOpen }: { title: string; data: TData<"count">; onOpen: TOpenItems }) {
   const shown = figure(data.value, data.measure);
   return (
     <div className="flex flex-col gap-0.5">
       <p className="text-h3-semibold text-primary tabular-nums" aria-label={`${title}: ${shown}`}>
-        {shown}
+        {data.value ? (
+          <button
+            type="button"
+            className="hover:underline"
+            title="Open its work items"
+            onClick={() => onOpen({}, title)}
+          >
+            {shown}
+          </button>
+        ) : (
+          shown
+        )}
       </p>
       {data.compared && <Change data={data} />}
     </div>
   );
 }
 
-export function BarView({ title, data }: { title: string; data: TData<"bar"> }) {
+type TBar = Extract<TTeamosWidgetData, { bars: unknown[]; stack: boolean }>;
+
+export function BarView({
+  title,
+  data,
+  workspaceSlug,
+  onOpen,
+}: {
+  title: string;
+  data: TBar;
+  workspaceSlug: string;
+  onOpen: TOpenItems;
+}) {
   const [table, setTable] = useState(false);
+  const sprints = data.by === "sprint";
+  // A bar that came with its work items (by age, or carried over from a sprint) opens them: by a click on the bar, or its button under the chart.
+  const [opened, setOpened] = useState<string | null>(null);
+  // Any other bar's work items are fetched when it is opened (widget_items.py).
+  const fetched = data.kind === "bar" && data.by !== "age";
+  const listed = data.bars.filter((b) => b.items && b.total > 0);
+  const opens = fetched ? data.bars.some((b) => b.total > 0) : listed.length > 0;
+  const open = data.bars.find((b) => b.items && b.id === opened);
+  const openBar = (bar: TBar["bars"][number]) => {
+    if (bar.total <= 0) return;
+    if (bar.items) setOpened(bar.id);
+    else if (fetched) onOpen({ bar: bar.id ?? "none" }, `${title}: ${bar.label}`);
+  };
+  const onChart = (event: MouseEvent<HTMLDivElement>) => {
+    const bar = (event.target as Element).closest(".recharts-bar-rectangle");
+    if (!bar?.parentElement || !opens) return;
+    const hit = data.bars[[...bar.parentElement.children].indexOf(bar)];
+    if (hit) openBar(hit);
+  };
   const fill =
     data.by === "state_group"
       ? (payload: { key: string }) => groupColor(payload.key)
@@ -170,11 +250,16 @@ export function BarView({ title, data }: { title: string; data: TData<"bar"> }) 
     Object.assign({ key: b.id ?? "unassigned", name: b.label, total: b.total }, b.counts ?? {})
   );
   const bars = data.stack
-    ? data.groups.map((g) => ({
+    ? data.groups.map((g, k) => ({
         key: g.id,
         label: g.label,
         stackId: "groups",
-        fill: groupColor(g.id),
+        // A sprint's parts are people: a colour each, and grey for the rest and for nobody.
+        fill: !sprints
+          ? groupColor(g.id)
+          : g.id === "none" || g.id === "others"
+            ? "rgba(128,128,128,0.45)"
+            : PALETTE[k % PALETTE.length],
         textClassName: "",
         showPercentage: false,
         showTopBorderRadius: () => false,
@@ -192,7 +277,17 @@ export function BarView({ title, data }: { title: string; data: TData<"bar"> }) 
           showBottomBorderRadius: () => true,
         },
       ];
-  const axis = valueAxis(data.bars.map((b) => b.total));
+  // A work item with two assignees is in two parts of a split bar, so a bar can be taller than its total.
+  const axis = valueAxis(
+    data.bars.map((b) =>
+      data.stack && b.counts
+        ? Math.max(
+            b.total,
+            Object.values(b.counts).reduce((sum, n) => sum + n, 0)
+          )
+        : b.total
+    )
+  );
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1">
       <Toggle table={table} onToggle={() => setTable(!table)} />
@@ -201,9 +296,16 @@ export function BarView({ title, data }: { title: string; data: TData<"bar"> }) 
           label={`${title}: the figures`}
           head={[BY_WORDS[data.by], ...data.groups.map((g) => g.label), "Work items"]}
           rows={data.bars.map((b) => [b.label, ...data.groups.map((g) => b.counts?.[g.id] ?? 0), b.total])}
+          onRow={opens ? (row) => openBar(data.bars[row]) : undefined}
         />
       ) : (
-        <div className="min-h-40 flex-1" role="img" aria-label={`${title}, a bar chart: show the figures to read it.`}>
+        // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- the buttons under the chart open the same lists
+        <div
+          className={`min-h-40 flex-1 ${opens ? "[&_.recharts-bar-rectangle]:cursor-pointer" : ""}`}
+          role="img"
+          aria-label={`${title}, a bar chart: show the figures to read it.`}
+          onClick={onChart}
+        >
           {data.bars.length ? (
             <BarChart
               className="size-full"
@@ -217,9 +319,63 @@ export function BarView({ title, data }: { title: string; data: TData<"bar"> }) 
               legend={data.stack ? LEGEND : undefined}
             />
           ) : (
-            <p className={small}>No work item matches its filters.</p>
+            <p className={small}>
+              {sprints ? "No sprint in this stretch of time." : "No work item matches its filters."}
+            </p>
           )}
         </div>
+      )}
+      {listed.length > 0 && (
+        <div role="group" aria-label="Open a bar's work items" className="flex flex-wrap gap-1">
+          {listed.map((b) => (
+            <button
+              key={b.id}
+              type="button"
+              className="rounded-md border border-subtle px-2 py-0.5 text-body-xs-medium text-secondary hover:bg-layer-1"
+              onClick={() => openBar(b)}
+            >
+              {b.label} · {b.total}
+            </button>
+          ))}
+        </div>
+      )}
+      {open && (
+        <Detail
+          title={
+            sprints
+              ? `Carried over from ${open.label} · ${open.total}`
+              : `In progress ${open.label.toLowerCase()} · ${open.total}`
+          }
+          onClose={() => setOpened(null)}
+        >
+          <ul className="flex flex-col">
+            {(open.items ?? []).map((item) => (
+              <li key={item.id} className="border-b border-subtle py-1.5">
+                <Link
+                  href={`/${workspaceSlug}/browse/${item.key}/`}
+                  className="flex gap-2 text-body-sm-regular text-primary hover:underline"
+                >
+                  <span className="shrink-0 text-tertiary">{item.key}</span>
+                  <span className="truncate">{item.name}</span>
+                </Link>
+                <p className={small}>
+                  {[
+                    item.state,
+                    item.assignees.length ? item.assignees.join(", ") : "Unassigned",
+                    sprints
+                      ? `moved ${renderFormattedDate(item.since) ?? item.since}${item.to ? ` to ${item.to}` : ""}`
+                      : `since ${renderFormattedDate(item.since) ?? item.since}`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              </li>
+            ))}
+          </ul>
+          {open.total > (open.items?.length ?? 0) && (
+            <p className={small}>{`The ${open.items?.length} longest in progress of ${open.total} are shown.`}</p>
+          )}
+        </Detail>
       )}
       <Notes
         lines={[
@@ -233,12 +389,14 @@ export function BarView({ title, data }: { title: string; data: TData<"bar"> }) 
 }
 
 const day = (iso: string) => new Date(`${iso}T00:00:00`);
-function pointLabel(iso: string, unit: TData<"line">["unit"]) {
+function pointLabel(iso: string, unit: TLine["unit"]) {
+  if (unit === "sprint") return iso;
   return unit === "month"
     ? day(iso).toLocaleDateString(undefined, { month: "short", year: "numeric" })
     : day(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }
-function pointWords(iso: string, unit: TData<"line">["unit"], last: boolean) {
+function pointWords(iso: string, unit: TLine["unit"], last: boolean) {
+  if (unit === "sprint") return iso;
   const words =
     unit === "month"
       ? day(iso).toLocaleDateString(undefined, { month: "long", year: "numeric" })
@@ -248,8 +406,21 @@ function pointWords(iso: string, unit: TData<"line">["unit"], last: boolean) {
   return last ? `${words} (so far)` : words;
 }
 
-export function LineView({ title, data }: { title: string; data: TData<"line"> }) {
+export function LineView({ title, data, onOpen }: { title: string; data: TLine; onOpen: TOpenItems }) {
   const [table, setTable] = useState(false);
+  const openPoint = (k: number) =>
+    onOpen(
+      { point: String(k) },
+      `${title}: ${pointWords(data.points[k], data.unit, data.unit !== "sprint" && k === data.points.length - 1)}`
+    );
+  // A click on the chart opens the point nearest to it: the points are spread evenly over the plot's width.
+  const onChart = (event: MouseEvent<HTMLDivElement>) => {
+    const plot = event.currentTarget.querySelector(".recharts-cartesian-grid")?.getBoundingClientRect();
+    const last = data.points.length - 1;
+    if (!plot || last < 0 || event.clientY > plot.bottom) return;
+    const along = plot.width > 0 ? (event.clientX - plot.left) / plot.width : 0;
+    openPoint(Math.min(last, Math.max(0, Math.round(along * last))));
+  };
   // A time is drawn in hours (to a tenth), and read in the figures as a duration.
   const drawn = (v: number) => (data.minutes ? Math.round(v / 6) / 10 : v);
   const rows = data.points.map((point, k) =>
@@ -279,9 +450,17 @@ export function LineView({ title, data }: { title: string; data: TData<"line"> }
             pointWords(point, data.unit, k === data.points.length - 1),
             ...data.series.map((s) => (data.minutes ? duration(s.values[k]) : s.values[k])),
           ])}
+          onRow={openPoint}
         />
       ) : (
-        <div className="min-h-40 flex-1" role="img" aria-label={`${title}, a line chart: show the figures to read it.`}>
+        // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- each row of the figures opens the same list
+        <div
+          className="min-h-40 flex-1 cursor-pointer"
+          role="img"
+          aria-label={`${title}, a line chart: show the figures to read it.`}
+          title="Click a point to open its work items"
+          onClick={onChart}
+        >
           {data.series.length ? (
             <LineChart
               className="size-full"
@@ -294,7 +473,11 @@ export function LineView({ title, data }: { title: string; data: TData<"line"> }
               legend={LEGEND}
             />
           ) : (
-            <p className={small}>None of its projects has a work item to count.</p>
+            <p className={small}>
+              {data.unit === "sprint"
+                ? "No sprint ended in this time. A sprint is a cycle with a start and an end date."
+                : "None of its projects has a work item to count."}
+            </p>
           )}
         </div>
       )}
@@ -708,6 +891,245 @@ export function ModulesView({ title, data }: { title: string; data: TData<"modul
         </div>
       )}
       <Notes lines={[data.more > 0 && `${plural(data.more, "module")} more not shown.`, ...data.notes]} />
+    </div>
+  );
+}
+
+/** What a KPI widget says under its figures: the quarter, and the people whose scores the reader may not read. */
+function KpiSaid({ data, more }: { data: TData<"kpi_score" | "kpi_scorecard" | "kpi_people">; more?: string | false }) {
+  return (
+    <Notes
+      lines={[
+        more,
+        data.hidden_people > 0 &&
+          `${plural(data.hidden_people, "person's scores are", "people's scores are")} not yours to read, and not counted here.`,
+      ]}
+    />
+  );
+}
+
+/** KPI score: one weighted total for a quarter, with its mark, and the quarter before. */
+export function KpiScoreView({ title, data }: { title: string; data: TData<"kpi_score"> }) {
+  const shown = data.value == null ? "—" : `${data.value} of 2`;
+  const change = data.value != null && data.before != null ? Math.round((data.value - data.before) * 100) / 100 : null;
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="text-h3-semibold text-primary tabular-nums" aria-label={`${title}: ${shown}, ${data.quarter}`}>
+          {shown}
+        </p>
+        <MarkBadge mark={data.mark} words={data.marks} />
+      </div>
+      <p className={small}>
+        {data.quarter}
+        {data.people > 1 && ` · the mean of ${data.people} people`}
+        {data.value == null && " · no marks yet"}
+      </p>
+      {data.compared && (
+        <p className={small}>
+          {data.before == null
+            ? "No marks the quarter before."
+            : `${change != null && change > 0 ? "+" : ""}${change ?? 0} on the quarter before (${points(data.before)}).`}
+        </p>
+      )}
+      <KpiSaid data={data} />
+    </div>
+  );
+}
+
+/** KPI scorecard: a row a KPI of the form, with its weight, score and mark, and the total at the foot. */
+export function KpiScorecardView({ title, data }: { title: string; data: TData<"kpi_scorecard"> }) {
+  const number = `${td} text-right tabular-nums`;
+  const whose = data.of.length === 1 ? data.of[0] : data.of.length ? `the mean of ${data.of.length} people` : "";
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-1">
+      <p className={small}>{[data.quarter, whose].filter(Boolean).join(" · ")}</p>
+      {data.rows.length === 0 ? (
+        <p className={small}>There are no KPIs to show.</p>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-auto">
+          <table
+            aria-label={`${title}: each KPI's weight and score, ${data.quarter}`}
+            className="w-full border-collapse"
+          >
+            <thead>
+              <tr>
+                {["KPI", "Group", "Goal", "Target"].map((label) => (
+                  <th key={label} scope="col" className={th}>
+                    {label}
+                  </th>
+                ))}
+                {["Weight", "Points", "Weighted"].map((label) => (
+                  <th key={label} scope="col" className={`${th} text-right`}>
+                    {label}
+                  </th>
+                ))}
+                <th scope="col" className={th}>
+                  Mark
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((row) => (
+                <tr key={row.kpi_id}>
+                  <th scope="row" className={`${td} font-normal text-left`}>
+                    {row.name}
+                  </th>
+                  <td className={td}>{row.group}</td>
+                  <td className={td}>{row.goal}</td>
+                  <td className={td}>{row.target || "—"}</td>
+                  <td className={number}>{row.weight}%</td>
+                  <td className={number}>{points(row.points)}</td>
+                  <td className={number}>{points(row.weighted)}</td>
+                  <td className={td}>
+                    <MarkBadge mark={row.mark} words={data.marks} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="bg-layer-1">
+                <th scope="row" colSpan={5} className={`${td} text-left font-medium`}>
+                  Total ({data.scored} of {data.rows.length} marked)
+                </th>
+                <td className={`${number} font-medium`} colSpan={2}>
+                  {points(data.total)}
+                </td>
+                <td className={td}>
+                  <MarkBadge mark={data.mark} words={data.marks} />
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
+      <KpiSaid data={data} />
+    </div>
+  );
+}
+
+/** KPI scores by person: a row a person, highest total first, with a bar, the mark and each group's part. */
+export function KpiPeopleView({ title, data }: { title: string; data: TData<"kpi_people"> }) {
+  const number = `${td} text-right tabular-nums`;
+  const groups = [...new Set(data.rows.flatMap((row) => row.groups.map((g) => g.name)))];
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-1">
+      <p className={small}>{data.quarter}</p>
+      {data.rows.length === 0 ? (
+        <p className={small}>Nobody has a score to show.</p>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-auto">
+          <table aria-label={`${title}: each person's total, ${data.quarter}`} className="w-full border-collapse">
+            <thead>
+              <tr>
+                <th scope="col" className={th}>
+                  Person
+                </th>
+                <th scope="col" className={th}>
+                  Role
+                </th>
+                <th scope="col" className={`${th} text-right`}>
+                  Total
+                </th>
+                <th scope="col" className={th}>
+                  Mark
+                </th>
+                {groups.map((name) => (
+                  <th key={name} scope="col" className={`${th} text-right`}>
+                    {name}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((row) => (
+                <tr key={row.id}>
+                  <th scope="row" className={`${td} font-normal text-left`}>
+                    {row.name}
+                  </th>
+                  <td className={td}>{row.role}</td>
+                  <td className={td}>
+                    <div className="flex items-center justify-end gap-2">
+                      {/* The bar is full at 2 (exceeded), with 1 (met) half way. */}
+                      <div className="h-1.5 w-24 overflow-hidden rounded-full bg-layer-2" aria-hidden="true">
+                        <div
+                          className="h-full rounded-full"
+                          style={{ width: `${Math.min(100, (row.total / 2) * 100)}%`, backgroundColor: PALETTE[0] }}
+                        />
+                      </div>
+                      <span className="w-14 text-right tabular-nums">{points(row.total)}</span>
+                    </div>
+                  </td>
+                  <td className={td}>
+                    <MarkBadge mark={row.mark} words={data.marks} />
+                  </td>
+                  {groups.map((name) => (
+                    <td key={name} className={number}>
+                      {points(row.groups.find((g) => g.name === name)?.value)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <KpiSaid data={data} more={data.more > 0 && `${plural(data.more, "person")} more not shown.`} />
+    </div>
+  );
+}
+
+/** Goals: a row a goal with its target date, whether it was achieved, how far its work items are and the roles
+ * involved. */
+export function GoalsView({
+  title,
+  data,
+  workspaceSlug,
+}: {
+  title: string;
+  data: TData<"goals">;
+  workspaceSlug: string;
+}) {
+  if (data.goals.length === 0) return null;
+  return (
+    <div className="min-h-0 flex-1 overflow-auto">
+      <table aria-label={`${title}: each goal's progress and the roles involved`} className="w-full border-collapse">
+        <thead>
+          <tr>
+            {["Goal", "Target date", "Status", "Progress", "Roles involved"].map((label) => (
+              <th key={label} scope="col" className={th}>
+                {label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {data.goals.map((goal) => (
+            <tr key={goal.id}>
+              <th scope="row" className={`${td} font-normal text-left`}>
+                <Link
+                  href={`/${workspaceSlug}/teamos/kpis/?part=goals&goal=${goal.id}`}
+                  className="text-accent-primary hover:underline"
+                >
+                  {goal.name}
+                </Link>
+              </th>
+              <td className={`${td} whitespace-nowrap`}>
+                {goal.target_date ? renderFormattedDate(goal.target_date) : "—"}
+              </td>
+              <td className={td}>
+                <GoalStatusBadge status={goal.status} />
+              </td>
+              <td className={td}>
+                <GoalProgress progress={goal.progress} />
+              </td>
+              <td className={td}>
+                <GoalRoles roles={goal.roles} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

@@ -11,6 +11,7 @@ import type {
   TTeamosWidget,
   TTeamosWidgetData,
   TTeamosWidgetInput,
+  TTeamosWidgetItems,
 } from "@/teamos/types";
 import { TeamosAPIService } from "./api.service";
 
@@ -65,8 +66,26 @@ export class TeamosDashboardsService extends TeamosAPIService {
     return this.send("delete", `${this.base(workspaceSlug)}${dashboardId}/widgets/${widgetId}/`);
   }
 
-  async widgetData(workspaceSlug: string, dashboardId: string, widgetId: string): Promise<TTeamosWidgetData> {
-    return this.read<TTeamosWidgetData>(`${this.base(workspaceSlug)}${dashboardId}/widgets/${widgetId}/data/`);
+  /** A widget's figures; with a look (a period, two quarters), those of another stretch of time than its own,
+   * for this look only. */
+  async widgetData(
+    workspaceSlug: string,
+    dashboardId: string,
+    widgetId: string,
+    look: Record<string, string> = {}
+  ): Promise<TTeamosWidgetData> {
+    return this.read<TTeamosWidgetData>(`${this.base(workspaceSlug)}${dashboardId}/widgets/${widgetId}/data/`, look);
+  }
+
+  /** The work items behind one figure of a widget: of a bar (`bar`), of a point of a line (`point`), or of a
+   * number; with the look the page is on. */
+  async widgetItems(
+    workspaceSlug: string,
+    dashboardId: string,
+    widgetId: string,
+    asked: Record<string, string> = {}
+  ): Promise<TTeamosWidgetItems> {
+    return this.read<TTeamosWidgetItems>(`${this.base(workspaceSlug)}${dashboardId}/widgets/${widgetId}/items/`, asked);
   }
 }
 

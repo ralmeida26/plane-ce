@@ -12,6 +12,7 @@ from plane.db.models import Issue
 from plane.utils.order_queryset import order_issue_queryset
 
 from .harbour import client_for
+from .test_goals import link, work  # noqa: F401 (work is a fixture)
 from .test_work_items import create, template
 
 
@@ -29,15 +30,46 @@ def read(claims, who="handler"):
 def test_each_person_chooses_their_own_columns(claims):
     template(claims)
     before = read(claims)
-    assert list(before) == ["Workshop name", "Cover", "Estimate", "Visit"]
-    assert not any(f["shown"] for f in before.values())
+    # The company goal is every project's first column, and the one shown until the person chooses.
+    assert list(before) == ["Company goal", "Workshop name", "Cover", "Estimate", "Visit"]
+    assert [label for label, f in before.items() if f["shown"]] == ["Company goal"]
     cover = before["Cover"]["field_id"]
     answer = client_for(claims["handler"]).put(url(claims), {"shown": [cover]}, format="json")
     assert answer.status_code == 200, answer.json()
     assert [label for label, f in read(claims).items() if f["shown"]] == ["Cover"]
-    assert not any(f["shown"] for f in read(claims, "head").values())
+    assert [label for label, f in read(claims, "head").items() if f["shown"]] == ["Company goal"]
     assert client_for(claims["handler"]).put(url(claims), {"shown": []}, format="json").status_code == 200
     assert not any(f["shown"] for f in read(claims).values())
+
+
+@pytest.mark.django_db
+def test_the_company_goal_is_a_column_of_every_project(work):  # noqa: F811
+    # The Claims project has no template: its only column is the company goal.
+    columns = read(work)
+    assert list(columns) == ["Company goal"]
+    assert columns["Company goal"] == {
+        "field_id": "goal",
+        "key": "company_goal",
+        "label": "Company goal",
+        "type": "choice",
+        "options": [],
+        "shown": True,
+    }
+    link(work["handler"], work, "Open")
+    link(work["handler"], work, "Done", goal="other")
+    ids = [str(pk) for pk in Issue.objects.filter(project=work["project"]).values_list("id", flat=True)]
+    answer = client_for(work["handler"]).get(url(work, "values/"), {"work_items": ",".join(ids)})
+    assert answer.status_code == 200, answer.json()
+    named = {Issue.objects.get(id=pk).name: row for pk, row in answer.json()["values"].items()}
+    assert named["Open"] == {"goal": "Faster claims"} and named["Done"] == {"goal": "Happier customers"}
+    assert all(row == {} for name, row in named.items() if name not in ("Open", "Done"))
+    # It sorts by the goal's name, the work items without a goal last either way.
+    queryset, by = order_issue_queryset(Issue.objects.filter(project=work["project"]), "-teamos_field__goal")
+    order = F(by.lstrip("-")).desc(nulls_last=True)
+    assert list(queryset.order_by(order, "-created_at").values_list("name", flat=True))[:2] == ["Done", "Open"]
+    # A person may take it out of their table.
+    assert client_for(work["handler"]).put(url(work), {"shown": []}, format="json").status_code == 200
+    assert read(work)["Company goal"]["shown"] is False
 
 
 @pytest.mark.django_db
@@ -61,6 +93,12 @@ def test_the_values_are_as_a_person_reads_them(claims):
     assert answer.json()["values"] == {
         first: {ids["Workshop name"]: "Harbour Motors", ids["Cover"]: "Motor", ids["Estimate"]: "1200.5"}
     }
+    # As a form sends each back, for every field the work item has: a choice by its option's id, an empty one None.
+    cover = read(claims)["Cover"]
+    motor = next(o["id"] for o in cover["options"] if o["label"] == "Motor")
+    sent = {ids["Workshop name"]: "Harbour Motors", ids["Cover"]: motor, ids["Estimate"]: "1200.5", ids["Visit"]: None}
+    assert answer.json()["raw"] == {first: sent}
+    assert read(claims)["Workshop name"]["options"] == []
     assert client.get(url(claims, "values/"), {"work_items": "nonsense"}).status_code == 400
     many = ",".join(str(uuid.uuid4()) for _ in range(101))
     assert client.get(url(claims, "values/"), {"work_items": many}).status_code == 400

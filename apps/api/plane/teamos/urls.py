@@ -11,7 +11,8 @@ from .intake_templates import IntakeTemplateDetail, IntakeTemplateList
 from .task_types import TaskTypeDetail, TaskTypeList
 from .tasks_project import TasksProjectEndpoint
 from .admin import AdminSetup
-from .dashboards import DashboardDetail, DashboardList, WidgetData, WidgetDetail, WidgetList
+from .setup_file import DashboardFile, DashboardsFile, GoalsFile, HooksFile, OrgFile, TemplatesFile
+from .dashboards import DashboardDetail, DashboardList, WidgetData, WidgetDetail, WidgetItems, WidgetList
 from .intake_hooks import HookDeliveries, HookDelivery, HookDeliveryDetail, HookDetail, HookList, HookSecret
 from .intake_pull import HookPull
 from .linear_runs import LinearImportState, LinearTeams
@@ -52,6 +53,24 @@ from .structure import (
     StructureTree,
 )
 from .table_columns import TableColumnList, TableColumnValues
+from .goals import GoalDetail, Goals, GoalStatusView, WorkItemGoal
+from .kpis import (
+    KpiGoalDetail,
+    KpiGoals,
+    KpiGroupDetail,
+    KpiGroups,
+    KpiItemArchive,
+    KpiItemDetail,
+    KpiItemRestore,
+    KpiItems,
+    KpiLibrary,
+    KpiMeasureFields,
+    KpiMeasurePreview,
+    KpiPersonScores,
+    KpiPersonWorkItems,
+    KpiCopy,
+    KpiRoleForm,
+)
 
 urlpatterns = [
     path("", TeamosEndpoint.as_view(), name="teamos"),
@@ -128,6 +147,25 @@ urlpatterns = [
     ),
     # Inbound webhooks (intake_hooks.py): a project's hooks, their delivery log, and the address another system
     # delivers to
+    # A page's Export and Import (setup_file.py)
+    path("workspaces/<str:slug>/structure/file/", OrgFile.as_view(), name="teamos-structure-file"),
+    path("workspaces/<str:slug>/kpis/file/", GoalsFile.as_view(), name="teamos-kpis-file"),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/templates/file/",
+        TemplatesFile.as_view(),
+        name="teamos-templates-file",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/hooks/file/",
+        HooksFile.as_view(),
+        name="teamos-hooks-file",
+    ),
+    path("workspaces/<str:slug>/dashboards/file/", DashboardsFile.as_view(), name="teamos-dashboards-file"),
+    path(
+        "workspaces/<str:slug>/dashboards/<uuid:dashboard_id>/file/",
+        DashboardFile.as_view(),
+        name="teamos-dashboard-file",
+    ),
     path("workspaces/<str:slug>/projects/<uuid:project_id>/hooks/", HookList.as_view(), name="teamos-hooks"),
     path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/hooks/<uuid:hook_id>/",
@@ -183,6 +221,47 @@ urlpatterns = [
         TableColumnValues.as_view(),
         name="teamos-table-column-values",
     ),
+    # The company's goals and the work items linked to them (goals.py)
+    path("workspaces/<str:slug>/goals/", Goals.as_view(), name="teamos-goals"),
+    path("workspaces/<str:slug>/goals/<uuid:goal_id>/", GoalDetail.as_view(), name="teamos-goal"),
+    path("workspaces/<str:slug>/goals/<uuid:goal_id>/status/", GoalStatusView.as_view(), name="teamos-goal-status"),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/work-items/<uuid:issue_id>/goal/",
+        WorkItemGoal.as_view(),
+        name="teamos-work-item-goal",
+    ),
+    # Goals a line manager marks (kpis.py)
+    path("workspaces/<str:slug>/kpis/", KpiLibrary.as_view(), name="teamos-kpis"),
+    path("workspaces/<str:slug>/kpis/goals/", KpiGoals.as_view(), name="teamos-kpi-goals"),
+    path("workspaces/<str:slug>/kpis/goals/<uuid:goal_id>/", KpiGoalDetail.as_view(), name="teamos-kpi-goal"),
+    path("workspaces/<str:slug>/kpis/groups/", KpiGroups.as_view(), name="teamos-kpi-groups"),
+    path("workspaces/<str:slug>/kpis/groups/<uuid:group_id>/", KpiGroupDetail.as_view(), name="teamos-kpi-group"),
+    path("workspaces/<str:slug>/kpis/items/", KpiItems.as_view(), name="teamos-kpi-items"),
+    path("workspaces/<str:slug>/kpis/items/<uuid:kpi_id>/", KpiItemDetail.as_view(), name="teamos-kpi-item"),
+    path(
+        "workspaces/<str:slug>/kpis/items/<uuid:kpi_id>/archive/",
+        KpiItemArchive.as_view(),
+        name="teamos-kpi-item-archive",
+    ),
+    path(
+        "workspaces/<str:slug>/kpis/items/<uuid:kpi_id>/restore/",
+        KpiItemRestore.as_view(),
+        name="teamos-kpi-item-restore",
+    ),
+    path("workspaces/<str:slug>/kpis/roles/<uuid:role_id>/", KpiRoleForm.as_view(), name="teamos-kpi-role"),
+    path("workspaces/<str:slug>/kpis/copy/", KpiCopy.as_view(), name="teamos-kpi-copy"),
+    path("workspaces/<str:slug>/kpis/measure-fields/", KpiMeasureFields.as_view(), name="teamos-kpi-measure-fields"),
+    path("workspaces/<str:slug>/kpis/measure-preview/", KpiMeasurePreview.as_view(), name="teamos-kpi-measure-preview"),
+    path(
+        "workspaces/<str:slug>/kpis/people/<uuid:person_id>/work-items/",
+        KpiPersonWorkItems.as_view(),
+        name="teamos-kpi-person-work-items",
+    ),
+    path(
+        "workspaces/<str:slug>/kpis/people/<uuid:person_id>/scores/",
+        KpiPersonScores.as_view(),
+        name="teamos-kpi-scores",
+    ),
     # Task types and intake templates (task_types.py, intake_templates.py)
     path("workspaces/<str:slug>/task-types/", TaskTypeList.as_view(), name="teamos-task-types"),
     path("workspaces/<str:slug>/task-types/<uuid:type_id>/", TaskTypeDetail.as_view(), name="teamos-task-type"),
@@ -218,6 +297,11 @@ urlpatterns = [
         "workspaces/<str:slug>/dashboards/<uuid:dashboard_id>/widgets/<uuid:widget_id>/data/",
         WidgetData.as_view(),
         name="teamos-dashboard-widget-data",
+    ),
+    path(
+        "workspaces/<str:slug>/dashboards/<uuid:dashboard_id>/widgets/<uuid:widget_id>/items/",
+        WidgetItems.as_view(),
+        name="teamos-dashboard-widget-items",
     ),
     # People (people.py)
     path("workspaces/<str:slug>/chart/", Chart.as_view(), name="teamos-chart"),

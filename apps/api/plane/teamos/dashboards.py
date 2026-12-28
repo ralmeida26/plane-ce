@@ -4,7 +4,7 @@
 """Dashboards made of widgets (teamos_dashboard, teamos_widget).
 
 Any member of a workspace makes dashboards of their own, as many as they need (MAX_DASHBOARDS), keeps one private
-or shares it with the whole workspace, and arranges its widgets: their order, width and height. A shared dashboard
+or shares it, and arranges its widgets: their order, width and height. A shared dashboard
 shows each person their own figures (widgets.py), so sharing one shares how it is laid out, never what the viewer
 may not read.
 
@@ -15,7 +15,9 @@ they are in.
 A new dashboard starts empty, from a template (dashboard_templates.py) or as a copy of a dashboard the member
 sees, whose widgets it copies; either way it is then theirs to change.
 
-Who: a dashboard is seen by its owner, and by every member of the workspace when it is shared. Its owner changes
+Who (ADR 0041): a dashboard is seen by its owner and, when it is shared, by the members of its project. A shared
+dashboard of no project, which counts across projects (the company's goals, say), is seen by the instance admin
+only, who sees every shared dashboard. Its owner changes
 it; an admin of the workspace may change or delete a shared one too, so a dashboard whose owner has left can
 still be kept. Dashboards are not in the audit trail: like saved filters, they are people's own views and change
 none of the company's data.
@@ -28,7 +30,8 @@ from django.db.models import Count, Max, Q
 from rest_framework import status
 from rest_framework.response import Response
 
-from . import dashboard_templates, widgets
+from . import dashboard_templates, kpi_measures, widget_items, widgets
+from . import goals, kpi_widgets, sprint_widgets  # noqa: F401  (add the KPI, Goals and sprint kinds to widgets.KINDS)
 from .errors import TeamosError
 from .field_values import person_name
 from .models import Dashboard, Widget
@@ -38,12 +41,18 @@ from .work_tasks import a_text, invalid
 
 NAME_LIMIT, DESCRIPTION_LIMIT, TITLE_LIMIT = 120, 2000, 120
 MAX_DASHBOARDS, MAX_WIDGETS = 50, 40
-NOT_FOUND = "There is no such dashboard, or it is not shared with you: it may have been deleted or made private."
+NOT_FOUND = (
+    "There is no such dashboard, or it is not shared with you: a shared dashboard is seen by the members of its "
+    "project, and one of no project by the instance admin. It may also have been deleted or made private."
+)
 NOT_YOURS = (
     "You may not change this dashboard: only its owner changes it, or an admin of the workspace when it is shared."
 )
 ADMINS_ONLY = "You may not add or change dashboards: only an admin of the workspace does. You read them."
-SHARING_WORDS = {Sharing.PRIVATE: "Only me", Sharing.WORKSPACE: "Everyone in the workspace"}
+SHARING_WORDS = {
+    Sharing.PRIVATE: "Only me",
+    Sharing.WORKSPACE: "The members of its project; with no project, the instance admin",
+}
 
 
 # ---- who sees and changes what ----------------------------------------------------------------------
@@ -51,8 +60,18 @@ def seen_by(access):
     return (
         Dashboard.objects.select_related("project")
         .filter(workspace=access.workspace)
-        .filter(Q(owner=access.user) | Q(sharing=Sharing.WORKSPACE))
+        .filter(Q(owner=access.user) | shared_with(access))
     )
+
+
+def shared_with(access):
+    """The shared dashboards someone sees beside their own: the instance admin every one, anyone else those of
+    the projects they are a member of. One of no project is the instance admin's alone."""
+    shared = Q(sharing=Sharing.WORKSPACE)
+    if access.edits_chart:
+        return shared
+    mine = widgets.visible_projects(access.user, access.workspace).values("id")
+    return shared & Q(project_id__in=mine)
 
 
 def may_edit(access, dashboard):
@@ -130,6 +149,7 @@ def dashboard_dict(access, dashboard, with_widgets=False, widget_count=None, vis
         "description": dashboard.description or "",
         "sharing": dashboard.sharing,
         "project": project_dict(dashboard.project, visible_ids or set()),
+        "time": {"start": dashboard.time_start, "end": dashboard.time_end} if dashboard.time_start else None,
         "owner": {"id": dashboard.owner_id, "name": person_name(dashboard.owner)} if dashboard.owner else None,
         "mine": dashboard.owner_id == access.user.id,
         "can_edit": may_edit(access, dashboard),
@@ -140,6 +160,9 @@ def dashboard_dict(access, dashboard, with_widgets=False, widget_count=None, vis
         rows = list(dashboard.widgets.order_by("position", "created_at"))
         out["widgets"] = [widget_dict(row) for row in rows]
         out["widget_count"] = len(rows)
+        # The fields its times may run between: only for someone in its project (ADR 0010).
+        seen = dashboard.project_id in (visible_ids or set())
+        out["time_fields"] = time_fields(dashboard.project) if seen else []
     else:
         out["widget_count"] = widget_count if widget_count is not None else dashboard.widgets.count()
     return out
@@ -149,7 +172,7 @@ def editor_choices(access):
     """What the dashboard and widget editors offer: the kinds, sizes, sharing, the filters' choices, and the
     projects the person looking is a member of, for the dashboard's project."""
     return {
-        "kinds": widgets.kinds_list(),
+        "kinds": widgets.kinds_list(access.workspace),
         "widths": list(WIDTHS),
         "heights": list(HEIGHTS),
         "sharing": [{"id": key, "label": label} for key, label in SHARING_WORDS.items()],
@@ -200,6 +223,31 @@ def project_of(access, body, current=None):
             "member of it.",
         )
     return project
+
+
+def time_fields(project):
+    """The date and time fields of a project, which a dashboard's times may run between."""
+    if project is None:
+        return []
+    found = [f for f in kpi_measures.fields_by_key(project).values() if f.type == "datetime"]
+    return [{"key": f.key, "label": f.label} for f in sorted(found, key=lambda f: f.label.lower())]
+
+
+def time_of(body, project):
+    """(start, end): the keys of the two fields a dashboard's times run between, or ("", "") for the time its
+    work items spent in progress (null)."""
+    value = body.get("time")
+    if value in (None, ""):
+        return "", ""
+    if project is None:
+        raise invalid("time", "Time: choose the dashboard's project first; the two fields are fields of it.")
+    keys = {f["key"] for f in time_fields(project)}
+    start, end = (value.get("start"), value.get("end")) if isinstance(value, dict) else (None, None)
+    if start not in keys or end not in keys:
+        raise invalid("time", "Time: choose two date and time fields of the dashboard's project, a start and an end.")
+    if start == end:
+        raise invalid("time", "Time: the start and the end are two different fields.")
+    return start, end
 
 
 def sharing_of(body, default=Sharing.PRIVATE):
@@ -333,8 +381,9 @@ def arrange(dashboard, layout):
 def change_dashboard(access, dashboard_id, body):
     as_object(body, "Send the changes as a JSON object.")
     with transaction.atomic():
+        # The lock first, then the row: two changes at once each start from what the other saved.
+        Dashboard.objects.select_for_update().filter(id=dashboard_id).first()
         dashboard = dashboard_of(access, dashboard_id, edit=True)
-        Dashboard.objects.select_for_update().filter(id=dashboard.id).first()
         if "name" in body:
             dashboard.name = dashboard_name(access, body, dashboard)
         if "description" in body:
@@ -346,7 +395,12 @@ def change_dashboard(access, dashboard_id, body):
                 )
             dashboard.sharing = sharing_of(body)
         if "project" in body:
+            before = dashboard.project_id
             dashboard.project = project_of(access, body, dashboard)
+            if dashboard.project_id != before:  # the two fields were the other project's
+                dashboard.time_start, dashboard.time_end = "", ""
+        if "time" in body:
+            dashboard.time_start, dashboard.time_end = time_of(body, dashboard.project)
         if "layout" in body:
             arrange(dashboard, body["layout"])
         dashboard.save()
@@ -414,8 +468,8 @@ def remove_widget(access, dashboard_id, widget_id):
     return {"deleted": True, "done": f'Removed "{title}".'}
 
 
-def widget_data(access, dashboard_id, widget_id):
-    return widgets.data(access, widget_of(dashboard_of(access, dashboard_id), widget_id))
+def widget_data(access, dashboard_id, widget_id, look=None):
+    return widgets.data(access, widget_of(dashboard_of(access, dashboard_id), widget_id), look)
 
 
 # ---- the endpoints ----------------------------------------------------------------------------------
@@ -444,6 +498,24 @@ class DashboardDetail(WorkspaceEndpoint):
         return Response(delete_dashboard(self.access, dashboard_id), status=status.HTTP_200_OK)
 
 
+def widget_items_of(access, dashboard_id, widget_id, look, element):
+    widget = widget_of(dashboard_of(access, dashboard_id), widget_id)
+    return widget_items.behind(access, widget, look, element)
+
+
+class WidgetItems(WorkspaceEndpoint):
+    """GET …/dashboards/<id>/widgets/<widget_id>/items/: the work items behind one figure of the widget, for the
+    caller: ?bar=<a bar's id> of a bar chart, ?point=<its place from 0> of a line chart, nothing of a number. The
+    look the page is on (?period=…) goes with it, as for …/data/."""
+
+    def get(self, request, slug, dashboard_id, widget_id):
+        asked = request.query_params
+        look = {key: asked[key] for key in widgets.LOOKS if key in asked}
+        element = {key: asked[key] for key in ("bar", "point") if key in asked}
+        answer = widget_items_of(self.access, dashboard_id, widget_id, look, element)
+        return Response(answer, status=status.HTTP_200_OK)
+
+
 class WidgetList(WorkspaceEndpoint):
     """POST /api/teamos/workspaces/<slug>/dashboards/<id>/widgets/: a new widget, at the end."""
 
@@ -463,7 +535,10 @@ class WidgetDetail(WorkspaceEndpoint):
 
 
 class WidgetData(WorkspaceEndpoint):
-    """GET /api/teamos/workspaces/<slug>/dashboards/<id>/widgets/<widget_id>/data/: its figures, for the caller."""
+    """GET /api/teamos/workspaces/<slug>/dashboards/<id>/widgets/<widget_id>/data/: its figures, for the caller;
+    ?period= (and ?quarter_a=, ?quarter_b= for the sprints) counts another stretch of time than the widget's own,
+    for this look only."""
 
     def get(self, request, slug, dashboard_id, widget_id):
-        return Response(widget_data(self.access, dashboard_id, widget_id), status=status.HTTP_200_OK)
+        look = {key: request.query_params[key] for key in widgets.LOOKS if key in request.query_params}
+        return Response(widget_data(self.access, dashboard_id, widget_id, look), status=status.HTTP_200_OK)

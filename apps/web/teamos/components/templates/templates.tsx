@@ -23,7 +23,9 @@ import { FieldsEditor, fieldRowsOf, fieldsInput } from "@/teamos/components/fiel
 import type { TFieldRow } from "@/teamos/components/fields-editor";
 import { PageError } from "@/teamos/components/page-error";
 import { RowActions, StructureDialog, StructureTable, cell } from "@/teamos/components/structure/common";
+import { ExportButton, ImportButton } from "@/teamos/components/setup-file";
 import { toTeamosError } from "@/teamos/services/api.service";
+import { setupFileService } from "@/teamos/services/setup-file.service";
 import { TeamosTemplatesService } from "@/teamos/services/templates.service";
 import type { TTeamosTemplate, TTeamosTemplateInput, TTeamosTemplates } from "@/teamos/types";
 
@@ -440,7 +442,25 @@ export function TeamosProjectTemplates({ workspaceSlug, projectId }: { workspace
           </p>
         </div>
         {data.can_edit && (
-          <Button variant="primary" size="sm" stretch="auto" label="Add a template" onClick={() => setEditing("new")} />
+          <div className="flex flex-wrap gap-2">
+            <ExportButton
+              what="the templates"
+              fileName={`${data.project.identifier}-templates`}
+              onExport={() => setupFileService.ofProject(workspaceSlug, projectId, "templates")}
+            />
+            <ImportButton
+              what="templates"
+              onImport={(file) => setupFileService.intoProject(workspaceSlug, projectId, "templates", file)}
+              onDone={() => void mutate()}
+            />
+            <Button
+              variant="primary"
+              size="sm"
+              stretch="auto"
+              label="Add a template"
+              onClick={() => setEditing("new")}
+            />
+          </div>
         )}
       </div>
       <StructureTable

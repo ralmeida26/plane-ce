@@ -40,6 +40,7 @@ from django.utils import timezone
 from .errors import TeamosError
 from .permissions import workspace_today
 from .field_values import person_name
+from .models import FieldValue
 from .plane import (
     ROLE,
     Issue,
@@ -237,24 +238,33 @@ class Option:
     choices: tuple  # ((id, words), ...)
     default: object
     hint: str = ""
+    # More choices that depend on the workspace (its people, its roles): workspace -> ((id, words), ...).
+    source: Callable = None
 
-    def clean(self, config):
+    def choices_of(self, workspace):
+        return self.choices + tuple(self.source(workspace)) if self.source and workspace is not None else self.choices
+
+    def clean(self, config, workspace=None, strict=True):
         value = config.get(self.key)
         if value is None:
             return self.default
-        ids = [choice for choice, _ in self.choices]
+        if self.source and not strict and isinstance(value, str):
+            return value  # a saved choice that is gone (a person who left): the widget says so itself
+        ids = [choice for choice, _ in self.choices_of(workspace)]
         # One of the choices as it is, of its own type: 10.0 equals 10 and True equals 1, but neither is a choice.
         if not any(type(value) is type(choice) and value == choice for choice in ids):
+            if self.source:
+                raise invalid(self.key, f"{self.label}: choose one of the choices offered.")
             raise invalid(self.key, f"{self.label}: choose one of {', '.join(str(i).lower() for i in ids)}.")
         return value
 
-    def as_dict(self):
+    def as_dict(self, workspace=None):
         return {
             "key": self.key,
             "label": self.label,
             "hint": self.hint,
             "default": self.default,
-            "choices": [{"id": choice, "label": words} for choice, words in self.choices],
+            "choices": [{"id": choice, "label": words} for choice, words in self.choices_of(workspace)],
         }
 
 
@@ -277,7 +287,7 @@ class Kind:
     def clean(self, workspace, config, strict=True):
         out = clean_filters(workspace, config, strict) if self.filters else {}
         for option in self.options:
-            out[option.key] = option.clean(config)
+            out[option.key] = option.clean(config, workspace, strict)
         if out.get("compare") and out.get("period") == "all":
             raise invalid("compare", "Compare with the period before: choose a period; All time has none before it.")
         if self.figures:
@@ -375,9 +385,31 @@ def completed_within(items, start, end):
     return within(items.filter(state__group="completed", completed_at__isnull=False), "completed_at", start, end)
 
 
-def stretches(items, now):
+def clock_stretches(items, now, clock):
+    """{work item id: [(start, end)]}: from the date and time in the field clock[0] to the one in clock[1]. A work
+    item with a start and no end yet runs up to now unless it is completed; one without a start has no time."""
+    at = defaultdict(dict)
+    for issue_id, key, moment in FieldValue.objects.filter(
+        issue_id__in=items.values("id"), field__key__in=clock, value_datetime__isnull=False
+    ).values_list("issue_id", "field__key", "value_datetime"):
+        at[issue_id][key] = moment
+    open_ones = set(items.exclude(state__group__in=("completed", "cancelled")).values_list("id", flat=True))
+    out = {}
+    for issue_id, found in at.items():
+        start, end = found.get(clock[0]), found.get(clock[1])
+        if end is None and issue_id in open_ones:
+            end = now
+        if start is not None and end is not None and end > start:
+            out[issue_id] = [(start, end)]
+    return out
+
+
+def stretches(items, now, clock=None):
     """{work item id: [(start, end)]}: the stretches these work items spent in a state of the started group, from
-    their creation and Plane's record of their state changes; one still open ends now."""
+    their creation and Plane's record of their state changes; one still open ends now. With a clock (the keys of
+    two date and time fields, the dashboard's), the stretch from the one to the other instead."""
+    if clock:
+        return clock_stretches(items, now, clock)
     changes = defaultdict(list)
     rows = IssueActivity.objects.filter(issue_id__in=items.values("id"), field="state", deleted_at__isnull=True)
     for issue_id, old, new, at in rows.order_by("created_at").values_list(
@@ -414,19 +446,19 @@ def minutes_in(spans, start=None, end=None):
     return total / 60
 
 
-def per_item(items, measure, start, end):
+def per_item(items, measure, start, end, clock=None):
     """{work item id: its value}: 1 for each counted work item, minutes for a time; only those the measure counts."""
     if measure == "items":
         return dict.fromkeys(within(items, "created_at", start, end).values_list("id", flat=True), 1)
     if measure == "completed":
         return dict.fromkeys(completed_within(items, start, end).values_list("id", flat=True), 1)
     if measure == "average_time":
-        spans = stretches(completed_within(items, start, end), end)
+        spans = stretches(completed_within(items, start, end), end, clock)
         return {key: minutes_in(found) for key, found in spans.items() if minutes_in(found) > 0}
-    if start:
+    if start and not clock:
         moved = IssueActivity.objects.filter(field="state", created_at__gte=start).values("issue_id")
         items = items.filter(Q(state__group="started") | Q(id__in=moved))
-    spans = stretches(items, end)
+    spans = stretches(items, end, clock)
     times = {key: minutes_in(found, start, end) for key, found in spans.items()}
     return {key: value for key, value in times.items() if value > 0}
 
@@ -439,12 +471,12 @@ def combined(values, measure):
     return whole(sum(values)) if measure == "total_time" else len(values)
 
 
-def measured(items, measure, start, end):
+def measured(items, measure, start, end, clock=None):
     if measure == "items":
         return within(items, "created_at", start, end).count()
     if measure == "completed":
         return completed_within(items, start, end).count()
-    return combined(per_item(items, measure, start, end).values(), measure)
+    return combined(per_item(items, measure, start, end, clock).values(), measure)
 
 
 def by_assignee(items, values):
@@ -461,10 +493,15 @@ def count_data(access, config):
     """The measure over the period; with compare, also over the same length of time just before it."""
     items, extra = scoped(access, {**config, "period": "all"})
     now, measure = timezone.now(), config["measure"]
-    out = {"measure": measure, "value": measured(items, measure, *window(config["period"], now)), "before": None}
+    clock = config.get("clock")
+    out = {
+        "measure": measure,
+        "value": measured(items, measure, *window(config["period"], now), clock),
+        "before": None,
+    }
     earlier = window_before(config["period"], now) if config["compare"] else None
     if earlier:
-        out["before"] = measured(items, measure, *earlier)
+        out["before"] = measured(items, measure, *earlier, clock)
     return {**out, "compared": earlier is not None, **extra}
 
 
@@ -472,9 +509,69 @@ def count_data(access, config):
 BAR_BY = Option(
     "by",
     "Count by",
-    (("state_group", "State"), ("priority", "Priority"), ("assignee", "Assignee"), ("project", "Project")),
+    (
+        ("state_group", "State"),
+        ("priority", "Priority"),
+        ("assignee", "Assignee"),
+        ("project", "Project"),
+        ("age", "How long in progress"),
+    ),
     "state_group",
+    "How long in progress: the work items in progress now, by how long ago work on them started.",
 )
+# (id, label, days under which a work item is in the bar): how long ago work on it started.
+AGES = (
+    ("day", "Under a day", 1),
+    ("days", "1 to 3 days", 3),
+    ("week", "3 to 7 days", 7),
+    ("weeks", "1 to 2 weeks", 14),
+    ("month", "2 to 4 weeks", 28),
+    ("longer", "Over 4 weeks", None),
+)
+
+
+AGE_ITEMS = 100
+
+
+def age_bars(items, clock):
+    """A bar an age: the work items in progress now (in a state of the started group), by how long ago work on them
+    first started: their first stretch in progress, or the dashboard's start field."""
+    now = timezone.now()
+    started = stretches(items.filter(state__group="started"), now, clock)
+    found = {key: [] for key, _, _ in AGES}
+    for issue_id, spans in started.items():
+        days = (now - spans[0][0]).total_seconds() / 86400
+        found[next(key for key, _, under in AGES if under is None or days < under)].append((spans[0][0], issue_id))
+    # Each bar's work items, the longest in progress first, for the page to list: up to AGE_ITEMS of a bar.
+    shown = {key: sorted(rows)[:AGE_ITEMS] for key, rows in found.items()}
+    ids = [issue_id for rows in shown.values() for _, issue_id in rows]
+    rows = {row.id: row for row in items.filter(id__in=ids).select_related("project", "state")}
+    people = defaultdict(list)
+    for row in IssueAssignee.objects.filter(issue_id__in=ids, deleted_at__isnull=True).select_related("assignee"):
+        people[row.issue_id].append(person_name(row.assignee))
+    bars = [
+        {
+            "id": key,
+            "label": label,
+            "total": len(found[key]),
+            "items": [
+                {
+                    "id": issue_id,
+                    "key": f"{rows[issue_id].project.identifier}-{rows[issue_id].sequence_id}",
+                    "name": rows[issue_id].name,
+                    "state": rows[issue_id].state.name if rows[issue_id].state else None,
+                    "assignees": sorted(people[issue_id], key=str.lower),
+                    "since": since,
+                }
+                for since, issue_id in shown[key]
+                if issue_id in rows
+            ],
+        }
+        for key, label, _ in AGES
+    ]
+    return bars, sum(bar["total"] for bar in bars)
+
+
 BAR_STACK = yes_no("stack", "Split each bar by state", "For bars by assignee or project.")
 BAR_LIMIT = Option("limit", "Bars at most", ((5, "5"), (10, "10"), (15, "15"), (20, "20")), 10)
 TWICE = "A work item with two assignees counts for both."
@@ -485,6 +582,9 @@ def bar_data(access, config):
     by, limit = config["by"], config["limit"]
     stack = config["stack"] and by in ("assignee", "project")
     more, notes = 0, []
+    if by == "age":
+        bars, total = age_bars(items, config.get("clock"))
+        return {"by": by, "stack": False, "groups": [], "bars": bars, "more": 0, "total": total, "notes": [], **extra}
     if by == "state_group":
         counts = group_counts(items)
         bars = [{"id": g, "label": GROUP_WORDS[g], "total": counts[g]} for g in GROUPS]
@@ -598,7 +698,7 @@ def time_line(access, config):
     now, measure = timezone.now(), config["series"]
     starts = [datetime.datetime.combine(day, datetime.time.min, tzinfo=zone) for day in days]
     values = [
-        measured(items, measure, start, min(now, starts[k + 1]) if k + 1 < len(starts) else now)
+        measured(items, measure, start, min(now, starts[k + 1]) if k + 1 < len(starts) else now, config.get("clock"))
         for k, start in enumerate(starts)
     ]
     line = {"id": measure, "label": labelled(config, measure, MEASURES[measure]), "values": values}
@@ -697,7 +797,7 @@ def measure_rows(access, config):
     average time in progress, and the time its work items spent in progress during the period."""
     items, extra = scoped(access, {**config, "period": "all"})
     start, end = window(config["period"], timezone.now())
-    values = {key: per_item(items, key, start, end) for key, _ in TIME_COLUMNS}
+    values = {key: per_item(items, key, start, end, config.get("clock")) for key, _ in TIME_COLUMNS}
 
     def row(chosen):
         return {key: combined([values[key][i] for i in chosen if i in values[key]], key) for key, _ in TIME_COLUMNS}
@@ -844,22 +944,30 @@ LEADER_SIZE = Option("limit", "People", ((3, "3"), (5, "5"), (10, "10")), 3)
 
 
 def leaderboard_data(access, config):
-    """The members (not guests) of the projects it counts, each with the measure of the work items assigned to
-    them; someone with none counts 0, so the fewest first shows who has the least on their plate. For the average
-    time, someone with no work item completed has no figure and is left out."""
+    """The members (not guests) of the projects it counts who have a work item of those projects assigned to them,
+    whatever its state or age, each with the measure of the work items assigned to them. A member who is never
+    assigned work there (an admin, say) is not ranked; one who is, with none that the widget counts, counts 0, so
+    the fewest first shows who has the least on their plate. For the average time, someone with no work item
+    completed has no figure and is left out."""
     items, extra = scoped(access, {**config, "period": "all"})
     measure = config["measure"]
+    theirs = visible_work_items(access.user, access.workspace).filter(
+        project_id__in=projects_in_scope(access, config).values("id")
+    )
     people = (
         ProjectMember.objects.filter(
             project_id__in=projects_in_scope(access, config).values("id"),
             is_active=True,
             role__gte=ROLE.MEMBER.value,
             member__is_bot=False,
+            member_id__in=assignments(theirs).values("assignee_id"),
         )
         .values_list("member_id", flat=True)
         .distinct()
     )
-    values = by_assignee(items, per_item(items, measure, *window(config["period"], timezone.now())))
+    values = by_assignee(
+        items, per_item(items, measure, *window(config["period"], timezone.now()), config.get("clock"))
+    )
     names = names_of(set(people))
     rows = [{"id": key, "name": name, "value": combined(values.get(key, []), measure)} for key, name in names.items()]
     rows = [row for row in rows if row["value"] is not None]
@@ -892,7 +1000,7 @@ def team_data(access, config):
     # One reading of the longest stretch of time serves the shorter ones: each work item's minutes and its day.
     longest = now - datetime.timedelta(days=max(TEAM_DAYS))
     done = completed_within(items, longest, now)
-    minutes = {key: minutes_in(found) for key, found in stretches(done, now).items()}
+    minutes = {key: minutes_in(found) for key, found in stretches(done, now, config.get("clock")).items()}
     minutes = {key: value for key, value in minutes.items() if value > 0}
     at = dict(done.filter(id__in=minutes).values_list("id", "completed_at"))
     own = set(assignments(done).filter(assignee=access.user).values_list("issue_id", flat=True))
@@ -934,7 +1042,7 @@ def people_data(access, config):
     now = timezone.now()
     # One reading, back to the start of the longest stretch before: each work item's minutes and when it ended.
     done = completed_within(items, now - datetime.timedelta(days=2 * max(PEOPLE_DAYS)), now)
-    minutes = {key: minutes_in(found) for key, found in stretches(done, now).items()}
+    minutes = {key: minutes_in(found) for key, found in stretches(done, now, config.get("clock")).items()}
     minutes = {key: value for key, value in minutes.items() if value > 0}
     at = dict(done.filter(id__in=minutes).values_list("id", "completed_at"))
     theirs = defaultdict(set)
@@ -1149,7 +1257,7 @@ def kind_of(key):
     return kind
 
 
-def kinds_list():
+def kinds_list(workspace=None):
     return [
         {
             "kind": k.key,
@@ -1158,7 +1266,7 @@ def kinds_list():
             "width": k.width,
             "height": k.height,
             "filters": k.filters,
-            "options": [option.as_dict() for option in k.options],
+            "options": [option.as_dict(workspace) for option in k.options],
             "figures": [figure.as_dict() for figure in k.figures],
         }
         for k in KINDS.values()
@@ -1175,8 +1283,13 @@ def choices():
     }
 
 
-def data(access, widget):
-    """The widget's figures for this viewer, of its dashboard's project (none: all of the viewer's)."""
+LOOKS = ("period", "quarter_a", "quarter_b", "split")  # what a look may change
+
+
+def config_of(access, widget, look=None):
+    """(the widget's kind, its settings as it counts with them): its own, with a look ({"period": …}, or the two
+    quarters of a kind that compares them) those of another stretch of time, and its dashboard's project and
+    times."""
     kind = KINDS.get(widget.kind)
     if kind is None:
         raise TeamosError(
@@ -1185,7 +1298,25 @@ def data(access, widget):
             status=409,
         )
     config = kind.clean(access.workspace, widget.config or {}, strict=False)
-    # Every kind counts its dashboard's project, with or without the filters.
+    own = {option.key: option for option in kind.options}
+    for key, value in (look or {}).items():
+        if key in own:  # an option of the kind, checked as one
+            config[key] = own[key].clean({key: value}, access.workspace)
+        elif key == "period":
+            if value not in PERIODS:
+                raise invalid("period", f"Period: choose one of {', '.join(PERIODS)}.")
+            if kind.filters:
+                config["period"] = value
+    # Every kind counts its dashboard's project, with or without the filters, and times as its dashboard does.
+    dashboard = widget.dashboard
+    config["clock"] = (dashboard.time_start, dashboard.time_end) if dashboard.time_start else None
     project_id = widget.dashboard.project_id
     config["projects"] = [str(project_id)] if project_id else []
+    return kind, config
+
+
+def data(access, widget, look=None):
+    """The widget's figures for this viewer, of its dashboard's project (none: all of the viewer's). With a
+    look, those of another stretch of time than the widget's own: nothing is saved."""
+    kind, config = config_of(access, widget, look)
     return {"widget": widget.id, "kind": kind.key, **kind.data(access, config)}

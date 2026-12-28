@@ -21,8 +21,6 @@ page (instance.py, which sends the same request with invite_role): the save send
 (invitations.send_new). Their picture is their login's own profile picture in Plane.
 """
 
-import datetime
-
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
@@ -36,7 +34,7 @@ from .models.org import HistoryKind
 from .permissions import workspace_today
 from .plane import WorkspaceMember
 from .rolemap import RoleMap, RuleError
-from .structure import body_of, id_in, invalid, name_in, rule
+from .structure import body_of, date_in, id_in, invalid, name_in, rule
 from .views import WorkspaceEndpoint
 
 PERSON_NAME_LIMIT = 200
@@ -87,16 +85,6 @@ def department_options(rm):
 
 
 # ---- reading the request ------------------------------------------------------------------------
-def date_in(body, field):
-    value = body.get(field)
-    if value in (None, ""):
-        return None
-    try:
-        return datetime.date.fromisoformat(str(value))
-    except ValueError:
-        raise invalid(field, f"{field} must be a date (YYYY-MM-DD), not {value!r}.") from None
-
-
 def is_review(request):
     return request.query_params.get("review") == "1"
 

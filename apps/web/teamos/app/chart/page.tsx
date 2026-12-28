@@ -11,6 +11,7 @@ import { Button } from "@makeplane/propel/components/button";
 import { PageHead } from "@/components/core/page-title";
 import { ChartModel } from "@/teamos/components/chart/chart-model";
 import { ChartTree } from "@/teamos/components/chart/chart-tree";
+import { PeopleTabs } from "@/teamos/components/people/people-tabs";
 import { useTeamosPeople } from "@/teamos/hooks/use-teamos";
 import type { TTeamosChart } from "@/teamos/types";
 
@@ -36,7 +37,7 @@ const chartView = (chart: TTeamosChart, asked: string | null, upParam: string | 
 };
 
 /**
- * /:workspaceSlug/teamos/chart: My chart, the org chart of today from where the reader is: their managers
+ * /:workspaceSlug/teamos/chart: the "My chart" tab of People, the org chart of today from where the reader is: their managers
  * above, their reports below. A person's name centres the chart on them. ?focus=<person id>&up=<n>&down=<n>
  * is what is shown, so a view has its own address.
  */
@@ -59,10 +60,10 @@ function ChartPage() {
 
   return (
     <>
-      <PageHead title="My chart" />
+      <PageHead title="People · My chart" />
       <div className="flex size-full flex-col gap-6 overflow-y-auto p-6">
-        <div className="flex flex-col gap-2">
-          <h1 className="text-h4-semibold text-primary">My chart</h1>
+        <div className="flex flex-col gap-4">
+          <PeopleTabs slug={slug} current="chart" />
           <p className="max-w-2xl text-body-sm-regular text-secondary">
             Who reports to whom today, from where you are: your manager above you, your reports below. A name centres
             the chart on that person; a box opens their details beside the chart.

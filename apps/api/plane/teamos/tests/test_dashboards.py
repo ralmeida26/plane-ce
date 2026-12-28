@@ -6,9 +6,13 @@
 import datetime
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from plane.db.models import (
+    Cycle,
+    CycleIssue,
     Issue,
     IssueActivity,
     IssueAssignee,
@@ -19,15 +23,20 @@ from plane.db.models import (
     State,
     Workspace,
 )
-from plane.teamos import dashboards, widgets
-from plane.teamos.models import Dashboard, Widget
+from plane.teamos import dashboards, kpis, widgets
+from plane.teamos.create_rules import access_of
+from plane.teamos.models import Dashboard, Field, FieldValue, Widget
 
 from .conftest import make_project
-from .harbour import client_for
+from .harbour import client_for, make_instance_admin, user
 
 LIST = "/api/teamos/workspaces/harbour/dashboards/"
 
-KINDS_SAID = "The kinds are: count, bar, line, table, list, leaderboard, team, people, modules."
+KINDS_SAID = (
+    "The kinds are: count, bar, line, table, list, leaderboard, team, people, modules, goal_progress, kpi_score, "
+    "kpi_scorecard, "
+    "kpi_people, goals, sprints, sprint_flow, sprint_carry."
+)
 
 
 def one(dashboard_id):
@@ -93,6 +102,13 @@ def add(someone, dashboard_id, **body):
     return answer.json()["widget"]
 
 
+def behind(someone, dashboard_id, widget_id, **element):
+    """The work items behind a figure of a widget (widget_items.py)."""
+    answer = client_for(someone).get(widget_url(dashboard_id, widget_id) + "items/", element)
+    assert answer.status_code == 200, answer.json()
+    return answer.json()
+
+
 def value(someone, dashboard_id, widget_id):
     answer = client_for(someone).get(widget_url(dashboard_id, widget_id, data=True))
     assert answer.status_code == 200, answer.json()
@@ -102,8 +118,9 @@ def value(someone, dashboard_id, widget_id):
 @pytest.mark.django_db
 class TestDashboards:
     @pytest.mark.contract
-    def test_made_private_and_shared(self, company):
-        made = make(company["head"], description="The team's week")
+    def test_made_private_and_shared(self, claims):
+        company = claims
+        made = make(company["head"], description="The team's week", project=str(claims["project"].id))
         assert made["owner"]["name"] == "Head" and made["mine"] and made["can_edit"]
         assert made["sharing"] == "private" and made["widgets"] == [] and made["description"] == "The team's week"
 
@@ -124,7 +141,33 @@ class TestDashboards:
         assert refused.json() == {"error": dashboards.NOT_YOURS, "code": "not_allowed"}
         assert handler.delete(one(made["id"])).status_code == 403
 
+    def test_a_shared_one_is_for_its_projects_members_and_the_instance_admin(self, board):
+        """ADR 0041. Hugo is in Claims and not in Survey; Harper is the instance admin; the newcomer is in no
+        project."""
+        head = board["head"]
+        ids = {
+            name: make(head, name=name, sharing="workspace", project=project)["id"]
+            for name, project in (
+                ("Claims", str(board["project"].id)),
+                ("Survey", str(board["survey"].id)),
+                ("Company", None),
+            )
+        }
+        sees = lambda who: [d["name"] for d in client_for(board[who]).get(LIST).json()["dashboards"]]  # noqa: E731
+        assert sees("head") == ["Claims", "Company", "Survey"]  # her own
+        assert sees("handler") == ["Claims"]
+        assert sees("newcomer") == [] and sees("admin") == []  # an admin of the workspace who is in no project
+        assert sees("hr") == ["Claims", "Company", "Survey"]  # the instance admin
+        handler = client_for(board["handler"])
+        for name in ("Survey", "Company"):
+            refused = handler.get(one(ids[name]))
+            assert refused.status_code == 404 and refused.json()["error"] == dashboards.NOT_FOUND
+        # Leaving the project takes its dashboards away.
+        ProjectMember.objects.filter(project=board["project"], member=board["handler"]).update(is_active=False)
+        assert sees("handler") == []
+
     def test_an_admin_keeps_shared_dashboards_only(self, company):
+        make_instance_admin(company["admin"])  # who sees every shared dashboard, whatever its project
         admin = client_for(company["admin"])
         private = make(company["head"], name="Private")
         assert admin.get(one(private["id"])).status_code == 404
@@ -135,8 +178,9 @@ class TestDashboards:
         assert refused.json()["error"] == "Only the dashboard's owner shares it or makes it private."
         assert admin.delete(one(shared["id"])).json() == {"deleted": True, "done": 'Deleted the dashboard "Kept".'}
 
-    def test_the_list_puts_mine_first(self, company):
-        make(company["handler"], name="Zeta", sharing="workspace")
+    def test_the_list_puts_mine_first(self, claims):
+        company = claims
+        make(company["handler"], name="Zeta", sharing="workspace", project=str(claims["project"].id))
         make(company["head"], name="beta")
         make(company["head"], name="Alpha")
         listed = client_for(company["head"]).get(LIST).json()
@@ -145,7 +189,7 @@ class TestDashboards:
         assert listed["widths"] == [3, 4, 6, 8, 12] and listed["heights"] == [1, 2, 3, 4]
         assert listed["sharing"] == [
             {"id": "private", "label": "Only me"},
-            {"id": "workspace", "label": "Everyone in the workspace"},
+            {"id": "workspace", "label": "The members of its project; with no project, the instance admin"},
         ]
 
     def test_names_and_refusals(self, company):
@@ -194,16 +238,18 @@ class TestDashboards:
 
     def test_an_admin_keeps_a_project_they_are_not_in(self, board):
         shared = make(board["head"], name="Surveys", sharing="workspace", project=str(board["survey"].id))
+        make_instance_admin(board["admin"])
         admin = client_for(board["admin"])
         kept = admin.patch(one(shared["id"]), {"name": "Kept", "project": str(board["survey"].id)}, format="json")
         assert kept.status_code == 200 and kept.json()["dashboard"]["project"] == {"hidden": True}
         assert Dashboard.objects.get(id=shared["id"]).project_id == board["survey"].id
 
     def test_its_project_is_counted_never_named_to_a_viewer_not_in_it(self, board):
-        """ADR 0010: Lena's shared dashboard counts Survey, which Hugo is not in: he is not told its name."""
+        """ADR 0010: Lena's shared dashboard counts Survey. Harper, the instance admin, sees it and is not in
+        Survey: she is not told its name."""
         shared = make(board["head"], name="Field work", sharing="workspace", project=str(board["survey"].id))
         assert shared["project"]["identifier"] == "SRV"
-        handler = client_for(board["handler"])
+        handler = client_for(board["hr"])
         listed = next(d for d in handler.get(LIST).json()["dashboards"] if d["id"] == shared["id"])
         opened = handler.get(one(shared["id"])).json()["dashboard"]
         for answer in (listed, opened):
@@ -292,7 +338,7 @@ class TestWidgets:
         assert gone.status_code == 404
 
     def test_only_the_owner_adds_them(self, board):
-        made = make(board["head"], sharing="workspace")
+        made = make(board["head"], sharing="workspace", project=str(board["project"].id))
         answer = client_for(board["handler"]).post(
             widget_url(made["id"]), {"kind": "count", "title": "T"}, format="json"
         )
@@ -321,14 +367,14 @@ class TestWidgets:
 @pytest.mark.django_db
 class TestWhatWidgetsCount:
     def test_each_viewer_counts_what_they_may_see(self, board):
-        made = make(board["head"], sharing="workspace")
+        made = make(board["head"], sharing="workspace", project=str(board["project"].id))
         widget = add(board["head"], made["id"])["id"]
-        # Lena: CLM's three Plane lists, and SRV's one.
+        # Lena: the three of CLM that Plane lists.
         assert value(board["head"], made["id"], widget) == {
             "widget": widget,
             "kind": "count",
             "measure": "items",
-            "value": 4,
+            "value": 3,
             "before": None,
             "compared": False,
             "hidden_projects": 0,
@@ -339,14 +385,18 @@ class TestWhatWidgetsCount:
         assert value(board["hr"], made["id"], widget)["value"] == 1
         Project.objects.filter(id=board["project"].id).update(guest_view_all_features=True)
         assert value(board["hr"], made["id"], widget)["value"] == 3
-        nobody = value(board["newcomer"], made["id"], widget)
-        assert nobody["value"] == 0 and nobody["note"] == widgets.NO_PROJECTS
+        # Someone who is not in the project does not see its dashboard.
+        outside = client_for(board["newcomer"]).get(widget_url(made["id"], widget, data=True))
+        assert outside.status_code == 404
 
     def test_a_project_the_viewer_is_not_in(self, board):
         made = make(board["head"], sharing="workspace", project=str(board["survey"].id))
         widget = add(board["head"], made["id"])["id"]
         assert value(board["head"], made["id"], widget)["value"] == 1
-        assert value(board["handler"], made["id"], widget) | {"widget": None} == {
+        # Hugo is not in Survey, so the dashboard is not his to open; Harper, the instance admin, opens it and
+        # counts nothing of a project she is not in.
+        assert client_for(board["handler"]).get(widget_url(made["id"], widget, data=True)).status_code == 404
+        assert value(board["hr"], made["id"], widget) | {"widget": None} == {
             "widget": None,
             "kind": "count",
             "measure": "items",
@@ -385,8 +435,80 @@ class TestWhatWidgetsCount:
         widget = add(board["head"], made["id"], config=config)["id"]
         assert value(board["head"], made["id"], widget)["value"] == count
 
+    def test_a_change_locks_the_dashboard_before_it_reads_it(self, board):
+        """Two changes at once: the second waits, then starts from what the first saved."""
+        made = make(board["head"])
+        access = access_of(board["head"], board["ws"])
+        with CaptureQueriesContext(connection) as queries:
+            dashboards.change_dashboard(access, made["id"], {"name": "Renamed"})
+        on_it = [q["sql"] for q in queries if 'FROM "teamos_dashboard"' in q["sql"]]
+        assert "FOR UPDATE" in on_it[0] and len(on_it) > 1
+
+    def test_the_work_items_behind_a_number_and_a_bar(self, board):
+        """What a click on a figure opens: the work items it counts, for whoever is looking."""
+        head, handler = board["head"], board["handler"]
+        made = make(head, sharing="workspace", project=str(board["project"].id))
+        number = add(head, made["id"])["id"]
+        [group] = behind(head, made["id"], number)["groups"]
+        assert (group["id"], group["label"], group["total"], group["more"]) == ("items", "Work items", 3, 0)
+        assert sorted(i["name"] for i in group["work_items"]) == ["Closed", "Guest's", "Late"]
+        late = next(i for i in group["work_items"] if i["name"] == "Late")
+        assert late["key"].startswith("CLM-") and late["state"] == "Todo" and late["assignees"] == ["Handler"]
+        # Harper is a guest who sees only what she made: her figure is 1, and so is her list.
+        [hers] = behind(board["hr"], made["id"], number)["groups"]
+        assert [i["name"] for i in hers["work_items"]] == ["Guest's"]
+
+        states = add(head, made["id"], kind="bar", title="By state")["id"]
+        names = lambda found: sorted(i["name"] for i in found["groups"][0]["work_items"])  # noqa: E731
+        assert names(behind(head, made["id"], states, bar="unstarted")) == ["Guest's", "Late"]
+        assert behind(head, made["id"], states, bar="completed")["groups"][0]["label"] == "Done"
+        people = add(head, made["id"], kind="bar", title="By person", config={"by": "assignee"})["id"]
+        his = behind(head, made["id"], people, bar=str(handler.id))
+        assert names(his) == ["Late"] and his["groups"][0]["label"] == "Handler"
+        nobody = behind(head, made["id"], people, bar="none")
+        assert names(nobody) == ["Closed", "Guest's"] and nobody["groups"][0]["label"] == "Unassigned"
+        for wrong in ({}, {"bar": "started"}, {"bar": "x"}):
+            refused = client_for(head).get(widget_url(made["id"], people) + "items/", wrong)
+            assert refused.status_code == 400 and refused.json()["error"] == "Bar: the id of one of the chart's bars."
+        # A bar's id names nothing the person may not read: not a project they are not in, not a stranger.
+        projects = add(head, made["id"], kind="bar", title="By project", config={"by": "project"})["id"]
+        survey = str(board["survey"].id)
+        assert behind(head, made["id"], projects, bar=survey)["groups"][0]["label"] == "Survey"
+        hidden = behind(handler, made["id"], projects, bar=survey)["groups"][0]
+        assert (hidden["label"], hidden["total"]) == ("A project", 0)
+        stranger = user("stranger")  # of another workspace of the installation
+        unknown = behind(handler, made["id"], people, bar=str(stranger.id))["groups"][0]
+        assert (unknown["label"], unknown["total"]) == ("Former member", 0)
+        table = add(head, made["id"], kind="table", title="Table")["id"]
+        refused = client_for(head).get(widget_url(made["id"], table) + "items/")
+        assert refused.json()["error"] == '"Table" has no list of work items behind its figures.'
+        # Someone who does not see the dashboard does not see its work items.
+        assert client_for(board["newcomer"]).get(widget_url(made["id"], number) + "items/").status_code == 404
+
+    def test_the_work_items_behind_a_point_of_a_line(self, board):
+        head = board["head"]
+        made = make(head, project=str(board["project"].id))
+        line = add(head, made["id"], kind="line", title="Flow", config={"period": "7d"})["id"]
+        data = value(head, made["id"], line)
+        last = len(data["points"]) - 1
+        found = behind(head, made["id"], line, point=last)["groups"]
+        # A group a line, each with the figure the chart draws at that point.
+        assert [(g["id"], g["total"]) for g in found] == [(s["id"], s["values"][last]) for s in data["series"]]
+        assert sorted(i["name"] for i in found[0]["work_items"]) == ["Closed", "Guest's", "Late"]
+        assert behind(head, made["id"], line, point=0)["groups"][0]["total"] == data["series"][0]["values"][0]
+        for wrong in ({}, {"point": "x"}, {"point": last + 1}, {"point": -1}):
+            refused = client_for(head).get(widget_url(made["id"], line) + "items/", wrong)
+            assert refused.status_code == 400
+            assert refused.json()["error"] == "Point: the place of one of the chart's points, counted from 0."
+        by_project = add(
+            head, made["id"], kind="line", title="Done", config={"series": "completed_by_project", "period": "7d"}
+        )["id"]
+        drawn = value(head, made["id"], by_project)
+        listed = behind(head, made["id"], by_project, point=last)["groups"]
+        assert [(g["label"], g["total"]) for g in listed] == [(s["label"], s["values"][last]) for s in drawn["series"]]
+
     def test_assigned_to_whoever_is_looking(self, board):
-        made = make(board["head"], sharing="workspace")
+        made = make(board["head"], sharing="workspace", project=str(board["project"].id))
         widget = add(board["head"], made["id"], config={"assignee": "me"})["id"]
         assert value(board["head"], made["id"], widget)["value"] == 0
         assert value(board["handler"], made["id"], widget)["value"] == 1
@@ -424,6 +546,14 @@ class TestKinds:
             "team",
             "people",
             "modules",
+            "goal_progress",
+            "kpi_score",
+            "kpi_scorecard",
+            "kpi_people",
+            "goals",
+            "sprints",
+            "sprint_flow",
+            "sprint_carry",
         ]
         team = next(k for k in kinds if k["kind"] == "team")
         assert (team["label"], team["filters"], team["options"]) == ("Me and the team", False, [])
@@ -442,7 +572,7 @@ class TestKinds:
     @pytest.mark.parametrize(
         ("kind", "config", "message"),
         [
-            ("bar", {"by": "label"}, "Count by: choose one of state_group, priority, assignee, project."),
+            ("bar", {"by": "label"}, "Count by: choose one of state_group, priority, assignee, project, age."),
             ("bar", {"stack": "yes"}, "Split each bar by state: choose one of false, true."),
             (
                 "line",
@@ -453,7 +583,7 @@ class TestKinds:
             ("list", {"limit": 7}, "Work items at most: choose one of 5, 10, 20, 50."),
             ("list", {"limit": True}, "Work items at most: choose one of 5, 10, 20, 50."),
             ("list", {"limit": 10.0}, "Work items at most: choose one of 5, 10, 20, 50."),
-            ("bar", {"by": ["project"]}, "Count by: choose one of state_group, priority, assignee, project."),
+            ("bar", {"by": ["project"]}, "Count by: choose one of state_group, priority, assignee, project, age."),
             ("list", {"sort": "name"}, "Order: choose one of due, priority, updated, created."),
             ("leaderboard", {"order": "best"}, "Show: choose one of most, least."),
         ],
@@ -595,24 +725,30 @@ class TestWorkItemList:
 
 @pytest.mark.django_db
 class TestLeaderboard:
-    def test_most_and_fewest_among_the_members(self, board):
+    def test_most_and_fewest_among_those_with_work_in_the_project(self, board):
         most = figures(board["head"], "leaderboard")
-        # Harper is a guest of Claims, so not on it; Lena has nothing assigned and still counts, with 0.
-        assert [(p["name"], p["value"]) for p in most["people"]] == [("Handler", 1), ("Head", 0)]
-        assert most["population"] == 2 and most["order"] == "most"
-        least = figures(board["head"], "leaderboard", {"order": "least", "limit": 5}, name="Least")
-        assert [(p["name"], p["value"]) for p in least["people"]] == [("Head", 0), ("Handler", 1)]
+        # Harper is a guest of Claims, so not on it; Lena is a member with no work item of Claims assigned to her,
+        # so she is not ranked either.
+        assert [(p["name"], p["value"]) for p in most["people"]] == [("Handler", 1)]
+        assert most["population"] == 1 and most["order"] == "most"
+        # Someone with work in the project, and none that the widget counts, still counts, with 0.
+        none = figures(board["head"], "leaderboard", {"state_groups": ["cancelled"], "order": "least"}, name="Least")
+        assert [(p["name"], p["value"]) for p in none["people"]] == [("Handler", 0)]
 
-    def test_the_members_of_its_projects_only(self, board):
+    def test_a_project_where_no_one_is_assigned_ranks_no_one(self, board):
         answer = figures(board["head"], "leaderboard", project=board["survey"])
-        assert [(p["name"], p["value"]) for p in answer["people"]] == [("Head", 0)] and answer["population"] == 1
+        assert answer["people"] == [] and answer["population"] == 0
 
 
 @pytest.mark.django_db
 class TestTemplatesAndCopies:
     def test_started_from_the_work_overview(self, board):
         listed = client_for(board["head"]).get(LIST).json()["templates"]
-        assert [(t["id"], t["name"], t["widget_count"]) for t in listed] == [("overview", "Work overview", 11)]
+        assert [(t["id"], t["name"], t["widget_count"]) for t in listed] == [
+            ("overview", "Work overview", 11),
+            ("goals", "Company goals", 1),
+            ("sprints", "Sprints", 3),
+        ]
         made = make(board["head"], name="Overview", template="overview")
         assert [(w["kind"], w["title"]) for w in made["widgets"]][:5] == [
             ("count", "Pending work items"),
@@ -629,7 +765,7 @@ class TestTemplatesAndCopies:
         assert [row["name"] for row in shown["Overdue, the longest overdue first"]["items"]] == ["Late"]
 
     def test_a_copy_is_its_own(self, board):
-        shared = make(board["head"], name="Team", sharing="workspace")
+        shared = make(board["head"], name="Team", sharing="workspace", project=str(board["project"].id))
         add(board["head"], shared["id"], title="Open", config={"state_groups": ["unstarted"]})
         add(board["head"], shared["id"], kind="list", title="Late ones", config={"overdue": True})
         copy = make(board["handler"], name="Mine", copy_of=shared["id"])
@@ -643,7 +779,7 @@ class TestTemplatesAndCopies:
     @pytest.mark.parametrize(
         ("body", "status", "message"),
         [
-            ({"template": "kpi"}, 400, 'There is no template "kpi". The templates are: overview.'),
+            ({"template": "kpi"}, 400, 'There is no template "kpi". The templates are: overview, goals, sprints.'),
             (
                 {"template": "overview", "copy_of": "x"},
                 400,
@@ -802,6 +938,88 @@ class TestMeasures:
         [line] = data["series"]
         assert line["label"] == "Time on survey" and sum(line["values"]) == 330
 
+    def test_a_look_at_another_period_than_the_widgets_own(self, jobs):
+        made = make(jobs["head"], project=str(jobs["project"].id))
+        widget = add(jobs["head"], made["id"], kind="line", title="Flow", config=in_jobs(jobs, period="7d"))
+        url = widget_url(made["id"], widget["id"], data=True)
+        assert value(jobs["head"], made["id"], widget["id"])["unit"] == "day"
+        longer = client_for(jobs["head"]).get(url, {"period": "90d"})
+        assert longer.status_code == 200 and longer.json()["unit"] == "week"
+        # Nothing is saved: the widget keeps its own period.
+        assert value(jobs["head"], made["id"], widget["id"])["unit"] == "day"
+        refused = client_for(jobs["head"]).get(url, {"period": "fortnight"})
+        assert refused.status_code == 400
+        assert refused.json()["error"] == "Period: choose one of all, 7d, 30d, 90d, 6m, 12m."
+
+    def test_a_dashboard_times_between_two_fields_of_its_project(self, jobs):
+        ws, project = jobs["project"].workspace, jobs["project"]
+        began, ended, note = (
+            Field.objects.create(workspace=ws, key=key, label=key.capitalize(), type=kind)
+            for key, kind in (("began", "datetime"), ("ended", "datetime"), ("note", "text"))
+        )
+        # A (the handler's) ran 10 minutes by the clock, C (the head's) 20: neither is its time in progress.
+        for name, minutes in (("A", 10), ("C", 20)):
+            issue = Issue.objects.get(project=project, name=name)
+            FieldValue.objects.create(workspace=ws, issue=issue, field=began, value_datetime=ago(1, 5))
+            FieldValue.objects.create(
+                workspace=ws, issue=issue, field=ended, value_datetime=ago(1, 5) + datetime.timedelta(minutes=minutes)
+            )
+            FieldValue.objects.create(workspace=ws, issue=issue, field=note, value_text="x")
+        head = client_for(jobs["head"])
+        made = make(jobs["head"], project=str(project.id))
+        config = in_jobs(jobs, measure="average_time", order="least")
+        board = add(jobs["head"], made["id"], kind="leaderboard", title="Fastest", config=config)
+        read = head.get(one(made["id"])).json()["dashboard"]
+        assert read["time"] is None
+        assert read["time_fields"] == [{"key": "began", "label": "Began"}, {"key": "ended", "label": "Ended"}]
+        changed = head.patch(one(made["id"]), {"time": {"start": "began", "end": "ended"}}, format="json")
+        assert changed.json()["dashboard"]["time"] == {"start": "began", "end": "ended"}
+        people = value(jobs["head"], made["id"], board["id"])["people"]
+        assert [(p["id"], p["value"]) for p in people] == [(str(jobs["handler"].id), 10), (str(jobs["head"].id), 20)]
+        for time, said in (
+            ({"start": "began", "end": "note"}, "choose two date and time fields of the dashboard's project"),
+            ({"start": "began", "end": "began"}, "the start and the end are two different fields"),
+        ):
+            refused = head.patch(one(made["id"]), {"time": time}, format="json")
+            assert refused.status_code == 400 and said in refused.json()["error"]
+        # Back to the time in progress.
+        assert head.patch(one(made["id"]), {"time": None}, format="json").json()["dashboard"]["time"] is None
+        people = value(jobs["head"], made["id"], board["id"])["people"]
+        assert [(p["id"], p["value"]) for p in people] == [(str(jobs["handler"].id), 75), (str(jobs["head"].id), 120)]
+
+    def test_the_work_items_in_progress_by_how_long(self, jobs):
+        # D has been in progress for an hour. Another, F, started work 10 days ago and is still in progress.
+        project, ws = jobs["project"], jobs["project"].workspace
+        doing = State.objects.get(project=project, name="Doing")
+        todo = State.objects.get(project=project, name="To do")
+        late = Issue.objects.create(project=project, workspace=ws, name="F", state=doing)
+        change = IssueActivity.objects.create(
+            issue=late,
+            project=project,
+            workspace=ws,
+            verb="updated",
+            field="state",
+            old_identifier=todo.id,
+            new_identifier=doing.id,
+            actor=jobs["head"],
+        )
+        IssueActivity.objects.filter(id=change.id).update(created_at=ago(10))
+        Issue.all_objects.filter(id=late.id).update(created_at=ago(12))
+        data = figures(jobs["head"], "bar", in_jobs(jobs, by="age"), project=project)
+        assert [(b["label"], b["total"]) for b in data["bars"]] == [
+            ("Under a day", 1),
+            ("1 to 3 days", 0),
+            ("3 to 7 days", 0),
+            ("1 to 2 weeks", 1),
+            ("2 to 4 weeks", 0),
+            ("Over 4 weeks", 0),
+        ]
+        assert data["total"] == 2 and data["stack"] is False
+        # Each bar comes with its work items, for the page to list.
+        [item] = data["bars"][3]["items"]
+        assert (item["key"], item["name"], item["state"], item["assignees"]) == ("SVY-6", "F", "Doing", [])
+        assert [i["name"] for i in data["bars"][0]["items"]] == ["D"]
+
     def test_the_figures_a_kind_offers(self, jobs):
         kinds = {k["kind"]: k for k in client_for(jobs["head"]).get(LIST).json()["kinds"]}
         table = {f["id"]: f["when"] for f in kinds["table"]["figures"]}
@@ -809,6 +1027,159 @@ class TestMeasures:
         assert table["average_time"] == {"key": "columns", "value": "measures"}
         assert [o["key"] for o in kinds["count"]["options"]] == ["measure", "compare"]
         assert kinds["count"]["figures"] == [] and kinds["leaderboard"]["options"][0]["key"] == "measure"
+
+
+@pytest.mark.django_db
+class TestSprints:
+    """Two sprints of Surveys: one that ended 20 days ago with A and E (both closed), and the running one with B
+    and C (closed) and D (open)."""
+
+    @pytest.fixture
+    def sprints(self, jobs):
+        project, head = jobs["project"], jobs["head"]
+        for name, start, end, items in (
+            ("Sprint 1", ago(27), ago(20), ("A", "E")),
+            ("Sprint 2", ago(4), ago(-3), ("B", "C", "D")),
+            ("No dates", None, None, ("A",)),
+        ):
+            cycle = Cycle.objects.create(
+                project=project, workspace=project.workspace, name=name, start_date=start, end_date=end, owned_by=head
+            )
+            for item in items:
+                issue = Issue.objects.get(project=project, name=item)
+                CycleIssue.objects.create(cycle=cycle, issue=issue, project=project, workspace=project.workspace)
+        return jobs
+
+    def test_each_sprint_with_its_work_items_closed_and_open(self, sprints):
+        head = sprints["head"]
+        made = make(head, project=str(sprints["project"].id))
+        widget = add(head, made["id"], kind="sprints", title="Sprints", config={"period": "30d"})
+        data = value(head, made["id"], widget["id"])
+        [group] = data["groups"]
+        assert data["mode"] == "period" and group["label"] == "Last 30 days"
+        rows = [(s["name"], s["running"], s["total"], s["closed"], s["open"], s["percent"]) for s in group["sprints"]]
+        assert rows == [("Sprint 1", False, 2, 2, 0, 100), ("Sprint 2", True, 3, 2, 1, 67)]
+        assert group["totals"] == {
+            "sprints": 2,
+            "total": 5,
+            "closed": 4,
+            "open": 1,
+            "percent": 80,
+            "closed_per_sprint": 2.0,
+        }
+        # A look at the last 7 days has the running sprint alone, and saves nothing.
+        url = widget_url(made["id"], widget["id"], data=True)
+        week = client_for(head).get(url, {"period": "7d"}).json()
+        assert [s["name"] for s in week["groups"][0]["sprints"]] == ["Sprint 2"]
+        assert len(value(head, made["id"], widget["id"])["groups"][0]["sprints"]) == 2
+        refused = client_for(head).get(url, {"period": "6m"})
+        assert (
+            refused.status_code == 400 and refused.json()["error"] == "Compare: choose one of 7d, 30d, 90d, quarters."
+        )
+
+    def test_two_quarters_side_by_side(self, sprints):
+        head = sprints["head"]
+        made = make(head, project=str(sprints["project"].id))
+        widget = add(head, made["id"], kind="sprints", title="Sprints", config={"period": "quarters"})
+        data = value(head, made["id"], widget["id"])
+        year, quarter = kpis.quarter_of(timezone.now().date())
+        before = kpis.quarter_before(year, quarter)
+        assert data["mode"] == "quarters"
+        assert [g["label"] for g in data["groups"]] == [kpis.quarter_label(*before), kpis.quarter_label(year, quarter)]
+        url = widget_url(made["id"], widget["id"], data=True)
+        same = client_for(head).get(url, {"quarter_a": f"{year}-{quarter}", "quarter_b": "this"}).json()
+        assert same["groups"][0] == same["groups"][1]
+        refused = client_for(head).get(url, {"quarter_a": "1999-1"})
+        assert (
+            refused.status_code == 400
+            and refused.json()["error"] == "First quarter: choose one of the choices offered."
+        )
+
+    def test_the_work_items_carried_over_by_sprint_and_assignee(self, sprints):
+        head, project = sprints["head"], sprints["project"]
+        first, second = Cycle.objects.get(name="Sprint 1"), Cycle.objects.get(name="Sprint 2")
+
+        def moved(name, old, new, verb="updated"):
+            return IssueActivity.objects.create(
+                issue=Issue.objects.get(project=project, name=name),
+                project=project,
+                workspace=project.workspace,
+                verb=verb,
+                field="cycles",
+                old_identifier=old.id if old else None,
+                new_identifier=new.id if new else None,
+            )
+
+        moved("B", first, second)  # carried over, and so was D
+        moved("D", first, second)
+        moved("C", first, None, verb="deleted")  # taken out, and put in none: not carried over
+        moved("A", second, first)  # back to an earlier sprint: not carried over
+        IssueAssignee.objects.create(
+            issue=Issue.objects.get(project=project, name="B"),
+            assignee=head,
+            project=project,
+            workspace=project.workspace,
+        )
+        made = make(head, project=str(project.id))
+        widget = add(head, made["id"], kind="sprint_carry", title="Carried", config={"period": "30d"})
+        data = value(head, made["id"], widget["id"])
+        assert (data["by"], data["stack"], data["total"]) == ("sprint", True, 2)
+        assert [(b["label"], b["total"]) for b in data["bars"]] == [("Sprint 1", 2), ("Sprint 2", 0)]
+        people = {g["id"]: g["label"] for g in data["groups"]}
+        assert str(head.id) in people and all(people.values())
+        assert data["bars"][0]["counts"][str(head.id)] >= 1
+        assert sum(data["bars"][0]["counts"].values()) >= 2
+        assert {(i["name"], i["to"]) for i in data["bars"][0]["items"]} == {("B", "Sprint 2"), ("D", "Sprint 2")}
+
+        combined = client_for(head).get(widget_url(made["id"], widget["id"], data=True), {"split": "none"}).json()
+        assert (combined["stack"], combined["groups"]) == (False, [])
+        assert "counts" not in combined["bars"][0] and combined["bars"][0]["total"] == 2
+
+    def test_the_lines_of_closed_and_added(self, sprints):
+        head = sprints["head"]
+        made = make(head, project=str(sprints["project"].id))
+        widget = add(head, made["id"], kind="sprint_flow", title="Flow", config={"period": "30d"})
+        # B was put in Sprint 1 first, and moved to Sprint 2: it was added to both, as its activity says.
+        project, first = sprints["project"], Cycle.objects.get(name="Sprint 1")
+        IssueActivity.objects.create(
+            issue=Issue.objects.get(project=project, name="B"),
+            project=project,
+            workspace=project.workspace,
+            verb="created",
+            field="cycles",
+            new_identifier=first.id,
+        )
+        data = value(head, made["id"], widget["id"])
+        assert data["unit"] == "sprint" and data["points"] == ["Sprint 1", "Sprint 2"]
+        assert [(s["label"], s["values"]) for s in data["series"]] == [("Closed", [2, 2]), ("Added", [3, 3])]
+        # A click on the first point: the work items closed in Sprint 1, and those added to it.
+        closed, added = behind(head, made["id"], widget["id"], point=0)["groups"]
+        assert (closed["label"], sorted(i["name"] for i in closed["work_items"])) == ("Closed in Sprint 1", ["A", "E"])
+        assert (added["label"], sorted(i["name"] for i in added["work_items"])) == (
+            "Added to Sprint 1",
+            ["A", "B", "E"],
+        )
+        assert behind(head, made["id"], widget["id"], point=1)["groups"][1]["total"] == 3
+        url = widget_url(made["id"], widget["id"], data=True)
+        year, quarter = kpis.quarter_of(timezone.now().date())
+        both = client_for(head).get(url, {"period": "quarters", "quarter_a": f"{year}-{quarter}"}).json()
+        assert [s["label"] for s in both["series"]] == [
+            f"Q{quarter} {year} closed",
+            f"Q{quarter} {year} added",
+            f"Q{quarter} {year} closed",
+            f"Q{quarter} {year} added",
+        ] or both["series"] == []
+        assert all(point.startswith("Sprint ") for point in both["points"])
+
+    def test_someone_outside_the_project_sees_no_sprint(self, sprints, company):
+        made = make(sprints["head"], project=str(sprints["project"].id))
+        widget = add(sprints["head"], made["id"], kind="sprints", title="Sprints", config={"period": "30d"})
+        client_for(sprints["head"]).patch(one(made["id"]), {"sharing": "workspace"}, format="json")
+        # The instance admin sees the shared dashboard, and is not in its project.
+        outsider = company["hr"]
+        assert client_for(company["newcomer"]).get(one(made["id"])).status_code == 404
+        data = value(outsider, made["id"], widget["id"])
+        assert data["groups"][0]["sprints"] == [] and data["hidden_projects"] == 1
 
 
 @pytest.mark.django_db

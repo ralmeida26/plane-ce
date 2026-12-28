@@ -84,13 +84,15 @@ test("Dashboards: made, shared and arranged, each viewer counting only what they
       .getByRole("link", { name: "Dashboards", exact: true })
       .and(page.locator(`[href="/${scenario.slug}/teamos/dashboards/"]`))
       .click();
-    await expect(page.getByRole("heading", { level: 1, name: "Dashboards" })).toBeVisible();
+    // It opens the first dashboard there is, or says there is none: "New dashboard" is on both.
     await page.getByRole("button", { name: "New dashboard" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("combobox", { name: "Project" }).click();
     await page.getByRole("option", { name: `Dash ${code} (${code})` }).click();
     await dialog.getByRole("textbox", { name: "Name" }).fill(name);
-    await dialog.getByRole("radio", { name: "Everyone in the workspace" }).click();
+    await dialog
+      .getByRole("radio", { name: "The members of its project; with no project, the instance admin" })
+      .click();
     await dialog.getByRole("button", { name: "Make the dashboard" }).click();
     await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
     await expect(page.getByText("No widgets yet: add one with Add a widget.")).toBeVisible();
@@ -124,20 +126,12 @@ test("Dashboards: made, shared and arranged, each viewer counting only what they
       [all, 6],
     ]);
 
-    // A member who is not in the project: the same dashboard counts nothing for them, and says why.
+    // A member who is not in the project does not see its shared dashboard (ADR 0041): it is not among their
+    // tabs, and its address says why.
     await other.goto(`/${scenario.slug}/teamos/dashboards/`);
-    await other
-      .getByRole("region", { name: "Shared with the workspace" })
-      .getByRole("link", { name, exact: true })
-      .click();
-    await expect(other.getByRole("heading", { level: 1, name })).toBeVisible();
-    const theirs = other.getByRole("list", { name: "Widgets" }).getByRole("listitem", { name: all });
-    await expect(theirs.getByLabel(`${all}: 0`)).toBeVisible();
-    await expect(
-      theirs.getByText("The dashboard's project is not one of yours, so its work items are not counted here.")
-    ).toBeVisible();
-    await expect(other.getByRole("button", { name: "Add a widget" })).toHaveCount(0);
-    await expect(other.getByRole("button", { name: `Remove ${all}` })).toHaveCount(0);
+    await expect(other.getByRole("link", { name, exact: true })).toHaveCount(0);
+    await other.goto(page.url());
+    await expect(other.getByText("a shared dashboard is seen by the members of its project")).toBeVisible();
 
     // The owner removes a widget, then deletes the dashboard.
     await page.getByRole("button", { name: `Remove ${late}` }).click();

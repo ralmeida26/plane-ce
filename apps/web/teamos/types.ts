@@ -444,7 +444,8 @@ export type TTeamosHookTarget =
   | "assignees"
   | "state"
   | "external_id"
-  | "created_at";
+  | "created_at"
+  | "completed_at";
 
 export type TTeamosDeliveryResult = "created" | "updated" | "refused" | "ignored";
 
@@ -635,12 +636,21 @@ export type TTeamosWorkItemField = {
 };
 
 /** A template field the project's table of work items may show as a column, and whether this person shows it. */
-export type TTeamosFieldColumn = Pick<TTeamosWorkItemField, "field_id" | "key" | "label" | "type"> & { shown: boolean };
+export type TTeamosFieldColumn = Pick<TTeamosWorkItemField, "field_id" | "key" | "label" | "type" | "options"> & {
+  shown: boolean;
+};
+/** GET …/table-columns/values/: each work item's values by field id, as read (values) and as a form sends them (raw). */
+export type TTeamosColumnValues = {
+  values: Record<string, Record<string, string>>;
+  raw: Record<string, Record<string, string | boolean | null>>;
+};
 
 /** What Plane's create request carries for a new work item's template fields ("teamos" in its body). */
 export type TTeamosCreateFields = {
   template_id: string | null;
   values: Record<string, string>;
+  /** The company goal the new work item is linked to; none when left out. */
+  goal_id?: string | null;
 };
 
 /** One notification of the TeamOS inbox (notify.as_dict). link: the work item's page, or a page of ours. */
@@ -843,7 +853,8 @@ export type TTeamosWorkspaceSettings = {
 /** PATCH …/settings/: the settings, and the keys it saved. */
 export type TTeamosWorkspaceSettingsSaved = TTeamosWorkspaceSettings & { changed: string[] };
 
-/** Who sees a dashboard: only its owner, or every member of the workspace (dashboards.py). */
+/** Who sees a dashboard: only its owner, or ("workspace") the members of its project, and the instance admin
+ * alone when it has no project (dashboards.py). */
 export type TTeamosSharing = "private" | "workspace";
 
 /** The filters every widget that counts work items takes (widgets.py, clean_filters). Which projects it counts
@@ -886,6 +897,10 @@ export type TTeamosDashboard = {
   /** The one project its widgets count, picked when it is made; null: all the projects of whoever is looking. A
    * viewer not in that project is not told which it is (ADR 0010): { hidden: true }. */
   project: TTeamosDashboardProject | null;
+  /** The two date and time fields its times run between; null: the time its work items spent in progress. */
+  time: { start: string; end: string } | null;
+  /** The date and time fields of its project, for that choice; with the widgets only. */
+  time_fields?: { key: string; label: string }[];
   owner: { id: string; name: string } | null;
   mine: boolean;
   can_edit: boolean;
@@ -967,6 +982,7 @@ export type TTeamosDashboardInput = {
   sharing?: TTeamosSharing;
   /** A project the person is a member of; null: all the projects of whoever is looking. */
   project?: string | null;
+  time?: { start: string; end: string } | null;
   layout?: { id: string; width: number; height: number }[];
   /** On POST only: start from this template, or as a copy of this dashboard. */
   template?: string;
@@ -1019,6 +1035,37 @@ export type TTeamosListedItem = {
   overdue: boolean;
 };
 
+/** A setup file (setup_file.py): what a page exports, as JSON. The page keeps it as it is and sends it back. */
+export type TTeamosSetupFile = { teamos_setup: number; exported_at: string } & Record<string, unknown>;
+
+/** What an import did: how many of each kind it added, how many were there already, and what to know (what it
+ * left out and why, what an admin still has to do). */
+export type TTeamosSetupResult = {
+  made: Record<string, number>;
+  already: Record<string, number>;
+  notes: string[];
+};
+
+/** GET …/widgets/<id>/items/: the work items behind one figure of a widget (a number, a bar, a point of a line),
+ * a group a line of a line chart; up to 100 of each, the newest first. */
+export type TTeamosWidgetItems = {
+  groups: {
+    id: string;
+    label: string;
+    total: number;
+    more: number;
+    work_items: {
+      id: string;
+      key: string;
+      name: string;
+      state: string | null;
+      assignees: string[];
+      created: string;
+      completed: string | null;
+    }[];
+  }[];
+};
+
 /** GET …/widgets/<id>/data/: a widget's figures, counted for the person looking, by its kind. */
 export type TTeamosWidgetData = {
   widget: string;
@@ -1027,23 +1074,71 @@ export type TTeamosWidgetData = {
 } & (
   | { kind: "count"; measure: TTeamosMeasure; value: number | null; before: number | null; compared: boolean }
   | {
-      kind: "bar";
-      by: "state_group" | "priority" | "assignee" | "project";
+      /** sprint_carry: a bar a sprint, the work items carried over from it, split by assignee or not. */
+      kind: "bar" | "sprint_carry";
+      /** age: the work items in progress now, a bar for how long ago work on them started. sprint: a bar a sprint. */
+      by: "state_group" | "priority" | "assignee" | "project" | "age" | "sprint";
       stack: boolean;
-      groups: { id: keyof TTeamosGroupCounts; label: string }[];
-      bars: { id: string | null; label: string; total: number; counts?: TTeamosGroupCounts }[];
+      /** The parts of a split bar: state groups, or for sprints the assignees ("others", "none" for nobody). */
+      groups: { id: string; label: string }[];
+      bars: {
+        id: string | null;
+        label: string;
+        total: number;
+        counts?: Record<string, number>;
+        /** By age: the bar's work items, the longest in progress first (up to 100). By sprint: those carried
+         * over, the last moved first, with the sprint each went to. */
+        items?: {
+          id: string;
+          key: string;
+          name: string;
+          state: string | null;
+          assignees: string[];
+          since: string;
+          to?: string | null;
+        }[];
+      }[];
       more: number;
       total: number;
       notes: string[];
     }
   | {
-      kind: "line";
-      unit: "day" | "week" | "month";
+      /** sprint_flow: a point a sprint (its name, or "Sprint 1" when two quarters are compared). */
+      kind: "line" | "sprint_flow";
+      unit: "day" | "week" | "month" | "sprint";
       /** Its values are times in minutes, not counts. */
       minutes: boolean;
       points: string[];
       series: { id: string; label: string; values: number[] }[];
       more: number;
+    }
+  | {
+      kind: "sprints";
+      mode: "period" | "quarters";
+      /** One group for a stretch of days, two for two quarters; the sprints of each, the oldest first. */
+      groups: {
+        label: string;
+        sprints: {
+          id: string;
+          name: string;
+          start: string;
+          end: string;
+          running: boolean;
+          total: number;
+          closed: number;
+          open: number;
+          percent: number | null;
+        }[];
+        more: number;
+        totals: {
+          sprints: number;
+          total: number;
+          closed: number;
+          open: number;
+          percent: number | null;
+          closed_per_sprint: number | null;
+        };
+      }[];
     }
   | {
       kind: "table";
@@ -1075,6 +1170,82 @@ export type TTeamosWidgetData = {
       more: number;
       notes: string[];
     }
+  | { kind: "goals"; goals: TTeamosGoal[]; statuses: Record<TTeamosGoalStatus, string> }
+  | ({
+      kind: "kpi_score";
+      /** The total, or the mean of the totals of the people it is about; null while nobody has a score. */
+      value: number | null;
+      mark: TTeamosKpiMark | null;
+      before: number | null;
+      compared: boolean;
+      /** How many people's scores the figure counts. */
+      people: number;
+    } & TTeamosKpiWidgetSaid)
+  | ({
+      kind: "goal_progress";
+      /** Each company goal with the people working towards it, and how they did in the quarter. */
+      goals: {
+        id: string;
+        name: string;
+        status: TTeamosGoalStatus;
+        target_date: string | null;
+        departments: string[];
+        goal_count: number;
+        state: "on_track" | "at_risk" | "behind" | "no_marks";
+        counts: Record<TTeamosKpiMark | "none", number>;
+        people: {
+          id: string;
+          name: string;
+          role: string;
+          total: number | null;
+          mark: TTeamosKpiMark | null;
+          goals: {
+            name: string;
+            weight: number;
+            how: string;
+            figure: string | null;
+            points: number | null;
+            mark: TTeamosKpiMark | null;
+          }[];
+        }[];
+        work_items: { linked: number; completed: number };
+      }[];
+      states: Record<"on_track" | "at_risk" | "behind" | "no_marks", string>;
+      /** Everyone with goals whose marks the reader may read, with their total over all of them. */
+      people: { id: string; name: string; role: string; total: number | null; mark: TTeamosKpiMark | null }[];
+    } & TTeamosKpiWidgetSaid)
+  | ({
+      kind: "kpi_scorecard";
+      rows: {
+        kpi_id: string;
+        name: string;
+        target: string;
+        group: string;
+        goal: string;
+        weight: number;
+        how: string;
+        points: number | null;
+        mark: TTeamosKpiMark | null;
+        weighted: number | null;
+      }[];
+      total: number | null;
+      mark: TTeamosKpiMark | null;
+      scored: number;
+      /** The names of the people whose scores it shows (several: their mean). */
+      of: string[];
+    } & TTeamosKpiWidgetSaid)
+  | ({
+      kind: "kpi_people";
+      rows: {
+        id: string;
+        name: string;
+        role: string;
+        total: number;
+        mark: TTeamosKpiMark;
+        groups: { name: string; value: number | null }[];
+      }[];
+      more: number;
+    } & TTeamosKpiWidgetSaid)
   | {
       kind: "team";
       /** For each stretch of days: the viewer's mean time in progress (minutes) and the team's, and of how many. */
@@ -1159,3 +1330,269 @@ export type TTeamosLinearImport = {
 
 /** What starts a run. The key is sent, used and never read back. */
 export type TTeamosLinearStart = { key: string; team_id: string; preview: boolean; overwrite: boolean };
+
+/** KPIs a line manager scores (kpis.py). A score is a percent: 100 meets the expectation, more exceeds it. */
+/** How an individual goal went: 0, 1 or 2 points. */
+export type TTeamosKpiMark = "not_met" | "met" | "exceeded";
+
+/** What every KPI widget says besides its figures: the quarter in words, and how many people the reader may not read. */
+export type TTeamosKpiWidgetSaid = {
+  quarter: string;
+  hidden_people: number;
+  marks: Record<TTeamosKpiMark, string>;
+};
+
+/** A KPI on a role's form, with its group, the group's goal and its weight in percent. */
+export type TTeamosKpiFormRow = {
+  kpi_id: string;
+  name: string;
+  description: string;
+  target: string;
+  group: { id: string; name: string };
+  goal: { id: string; name: string };
+  /** What it counts for in this person's total; a person's weights total 100. */
+  weight: number;
+  /** As it was set on the role's form, or on the person's own goal; weight differs when they have goals of their own. */
+  form_weight?: number;
+  /** Marked from work items (true), or by hand. */
+  measured: boolean;
+  /** "By hand", or the measure in a line. */
+  how: string;
+  /** A goal of this person only, not of their role. */
+  personal?: boolean;
+};
+
+export type TTeamosGoalStatus = "open" | "achieved" | "missed";
+/** A company goal: department goals are under it and work items are linked to it (goals.py). */
+export type TTeamosKpiGoal = {
+  id: string;
+  name: string;
+  description: string;
+  target_date: string | null;
+  status: TTeamosGoalStatus;
+};
+export type TTeamosDepartmentName = { id: string; name: string };
+/** A role involved in a goal: the role of people its work items are assigned to, or of whoever created them.
+ * id null: people who are not in the org chart. */
+export type TTeamosGoalRole = {
+  id: string | null;
+  name: string;
+  department: string | null;
+  people: number;
+  names: string[];
+  work_items: number;
+  completed: number;
+  assignee: boolean;
+  creator: boolean;
+};
+/** A goal with how far it is, counted for the person looking: of its linked work items that are not cancelled,
+ * how many are completed. hidden: linked work items they may not open. */
+export type TTeamosGoal = TTeamosKpiGoal & {
+  status_label: string;
+  status_note: string;
+  status_by: string | null;
+  status_at: string | null;
+  progress: { total: number; completed: number; percent: number | null; hidden: number };
+  roles: TTeamosGoalRole[];
+  /** The names of the department goals under it. */
+  groups: string[];
+};
+/** GET …/goals/ */
+export type TTeamosGoals = {
+  can_edit: boolean;
+  statuses: Record<TTeamosGoalStatus, string>;
+  departments: TTeamosDepartmentName[];
+  goals: TTeamosGoal[];
+  /** This quarter: how many people have each mark on each individual goal. */
+  marked: {
+    quarter: string;
+    marks: Record<TTeamosKpiMark, string>;
+    kpis: Record<string, Record<TTeamosKpiMark, number>>;
+  };
+};
+/** GET …/goals/<id>/ */
+export type TTeamosGoalDetail = {
+  can_edit: boolean;
+  statuses: Record<TTeamosGoalStatus, string>;
+  departments: TTeamosDepartmentName[];
+  goal: TTeamosGoal;
+  work_items: {
+    id: string;
+    project_id: string;
+    key: string;
+    name: string;
+    state: string;
+    group: string;
+    assignees: string[];
+  }[];
+  more: number;
+};
+/** GET, PUT …/work-items/<id>/goal/: the goal a work item is linked to, and the open goals to choose from. */
+export type TTeamosWorkItemGoal = {
+  goal: { id: string; name: string; status: TTeamosGoalStatus } | null;
+  goals: { id: string; name: string }[];
+  can_edit: boolean;
+};
+/** A department goal, under a company goal. department_ids: the departments it is for; none: every department's. */
+export type TTeamosKpiGroup = { id: string; name: string; goal_id: string; department_ids: string[] };
+/** One condition of a measure: a state group, a label or a field of the project is, or contains, a value. */
+export type TTeamosKpiCondition = { on: string; how: "is" | "contains"; value: string };
+export type TTeamosKpiFigure = "count" | "completed" | "on_time" | "matching" | "average" | "hours" | "minutes";
+/** How an individual goal is marked from the work items of a project (kpi_measures.py). */
+export type TTeamosKpiMeasure = {
+  /** "assignee", or "field:<key>" of a field that names the person. */
+  who: string;
+  where: TTeamosKpiCondition[];
+  /** "due", "completed", "created" or "field:<key>" of a date field. */
+  dated: string;
+  figure: TTeamosKpiFigure;
+  direction: "at_least" | "at_most";
+  met: number;
+  exceeded: number | null;
+  match?: TTeamosKpiCondition;
+  field?: string;
+  start?: string;
+  end?: string;
+};
+/** GET …/kpis/measure-fields/?project=: the projects, and with a project its fields, labels and the words. */
+export type TTeamosKpiMeasureFields = {
+  projects: { id: string; name: string }[];
+  fields?: { key: string; label: string; type: string; options: string[] }[];
+  labels?: string[];
+  modules?: string[];
+  state_groups?: Record<string, string>;
+  figures?: Record<TTeamosKpiFigure, string>;
+  dates?: Record<string, string>;
+  directions?: Record<string, string>;
+};
+/** POST …/kpis/measure-preview/: what a measure counts in a quarter. */
+export type TTeamosKpiMeasurePreview = {
+  label: string;
+  counted: number;
+  unmatched: number;
+  rows: { id: string; full_name: string; figure: string; mark: TTeamosKpiMark | null }[];
+  marks: Record<TTeamosKpiMark, string>;
+};
+/** GET …/kpis/people/<id>/work-items/?kpi=: the work items behind a mark. counts: null when it is left out of the
+ * figure (not due yet), or every one counts alike. */
+export type TTeamosKpiWorkItems = {
+  project: { id: string; name: string };
+  work_items: {
+    id: string;
+    key: string;
+    name: string;
+    state: string;
+    due: string | null;
+    completed: string | null;
+    counts: boolean | null;
+    /** Why it counts or does not, in words; "" where every work item counts alike. */
+    why: string;
+  }[];
+  more: number;
+};
+export type TTeamosKpi = {
+  id: string;
+  name: string;
+  description: string;
+  target: string;
+  group_id: string;
+  /** The company goal it is under. */
+  goal_id: string;
+  /** The role it is a goal of: a goal is one role's, never shared. null: an older goal that has no role yet. */
+  role_id: string | null;
+  /** Whose alone it is, with the role they hold today; null: a goal of a role. */
+  person: { id: string; full_name: string; role_id: string } | null;
+  /** The weight of a person's own goal, in percent; a role's goal has its weight on the role's form. */
+  weight: number | null;
+  /** The departments of its department goal; none: every department's. */
+  department_ids: string[];
+  /** null: marked by hand. */
+  measure: TTeamosKpiMeasure | null;
+  project: { id: string; name: string } | null;
+  how: string;
+  /** How many roles have it on their form. */
+  roles: number;
+};
+export type TTeamosKpiRole = {
+  id: string;
+  name: string;
+  department: string | null;
+  department_id: string | null;
+  holders: string[];
+  can_edit: boolean;
+  form: TTeamosKpiFormRow[];
+  /** Its goals that were archived, which may be restored. */
+  archived: { id: string; name: string; goal_id: string; person: string | null }[];
+  total_weight: number;
+};
+export type TTeamosKpiPerson = {
+  id: string;
+  full_name: string;
+  role_id: string;
+  role_name: string;
+  can_score: boolean;
+  is_me: boolean;
+};
+
+/** GET …/kpis/: everything the KPIs page shows, and what the person looking may change. */
+export type TTeamosKpiLibrary = {
+  /** Whether the reader changes the goals of roles and people of the quarter shown; false once it has ended. */
+  can_edit: boolean;
+  /** Whether the reader changes company goals, which are not of a quarter. */
+  can_edit_goals: boolean;
+  is_manager: boolean;
+  me: string | null;
+  goals: TTeamosKpiGoal[];
+  departments: TTeamosDepartmentName[];
+  groups: TTeamosKpiGroup[];
+  kpis: TTeamosKpi[];
+  roles: TTeamosKpiRole[];
+  /** The people whose scores the person looking may read. */
+  people: TTeamosKpiPerson[];
+  /** The quarter whose goals, forms and archived goals this is; copy_from: the latest earlier quarter with
+   * goals, which the reader may copy into it (null: none, or it is not theirs to change). */
+  quarter: TTeamosKpiQuarter & { copy_from: TTeamosKpiQuarter | null };
+  /** The quarter today is in. */
+  today: { year: number; quarter: number; label: string };
+  /** The quarters to choose from, the latest first: the next one, today's and those before. */
+  quarters: TTeamosKpiQuarter[];
+  marks: Record<TTeamosKpiMark, string>;
+  /** After a copy: what was copied, in words. */
+  done?: string;
+};
+
+/** A quarter and how many goals of roles and people it has. when: it has ended, it is today's, or it is ahead. */
+export type TTeamosKpiQuarter = {
+  year: number;
+  quarter: number;
+  label: string;
+  goals: number;
+  when: "past" | "now" | "ahead";
+};
+
+/** GET …/kpis/people/<id>/scores/: a person's form with their scores of one quarter. */
+export type TTeamosKpiScorecard = {
+  person: { id: string; full_name: string };
+  role: { id: string; name: string };
+  year: number;
+  quarter: number;
+  label: string;
+  rows: (TTeamosKpiFormRow & {
+    mark: TTeamosKpiMark | null;
+    /** 0, 1 or 2. */
+    points: number | null;
+    /** What the work items say ("18 of 20 · 90%"), for a measured goal. */
+    figure: string | null;
+    weighted: number | null;
+    note: string;
+    scored_by: string | null;
+    scored_at: string | null;
+  })[];
+  /** The scores weighted, over the KPIs scored so far; null while none is. */
+  total: number | null;
+  mark: TTeamosKpiMark | null;
+  scored: number;
+  of: number;
+  can_score: boolean;
+  marks: Record<TTeamosKpiMark, string>;
+};

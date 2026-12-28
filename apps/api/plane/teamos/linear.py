@@ -5,7 +5,8 @@
 
 read_team() asks Linear's GraphQL API with a personal API key and returns the document linear_import.py writes into
 a workspace: the team, and a list for each of states, labels, users, cycles, projects, milestones, issues, comments,
-attachments (links to other systems), relations, documents and updates, each as Linear gives it. Archived rows are
+attachments (links to other systems), relations, documents and updates, each as Linear gives it, and moves: each
+time an issue was put in a cycle, moved to another or taken out, from the issue's history. Archived rows are
 read too; rows in Linear's trash are not.
 
 Nothing here writes to Linear, or to a workspace.
@@ -29,6 +30,10 @@ MAX_PAGES = 1000  # a guard against a cursor that never ends
 ID = "{ id }"
 TEAMS = """query($after: String) { teams(first: 50, after: $after) {
   nodes { id key name } pageInfo { hasNextPage endCursor } } }"""
+MOVE = "nodes { id createdAt actorId fromCycleId toCycleId } pageInfo { hasNextPage endCursor }"
+ISSUE_HISTORY = (
+    f"query($id: String!, $after: String) {{ issue(id: $id) {{ history(first: 50, after: $after) {{ {MOVE} }} }} }}"
+)
 TEAM = """query($id: String!) { team(id: $id) {
   id key name description timezone visibility defaultIssueState { id } organization { urlKey } } }"""
 
@@ -55,8 +60,8 @@ READS = {
         OF_TEAM,
         50,
         "id number identifier title description priority estimate dueDate createdAt updatedAt completedAt archivedAt "
-        f"trashed url labelIds state {ID} assignee {ID} creator {ID} parent {ID} cycle {ID} project {ID} "
-        f"projectMilestone {ID}",
+        f"addedToCycleAt trashed url labelIds state {ID} assignee {ID} creator {ID} parent {ID} cycle {ID} "
+        f"project {ID} projectMilestone {ID}",
     ),
     "comments": (
         "comments",
@@ -74,6 +79,13 @@ READS = {
         "{ issue: { team: { id: { eq: $team } } } }] }",
         20,
         f"id title content createdAt updatedAt trashed creator {ID} project {{ id name }} issue {{ id identifier }}",
+    ),
+    # The first of each issue's history: read_team() reads the rest of a long one, and keeps the cycle's changes.
+    "moves": (
+        "issues",
+        OF_TEAM,
+        20,
+        f"id trashed history(first: 50) {{ {MOVE} }}",
     ),
     "updates": ("projectUpdates", OF_PROJECT, 50, f"id body health createdAt updatedAt user {ID} project {ID}"),
 }
@@ -116,11 +128,13 @@ class Linear:
             raise LinearError(f"Linear refused the request: {said}")
         return answer["data"]
 
-    def pages(self, field, query, variables):
-        """Every row of a list, page after page."""
-        rows, after = [], None
+    def pages(self, field, query, variables, after=None, inside=None):
+        """Every row of a list, page after page: from the start, or after a cursor. inside: the field the list
+        is in, when it is one row's own list."""
+        rows = []
         for _ in range(MAX_PAGES):
-            page = self.ask(query, {**variables, "after": after})[field]
+            answer = self.ask(query, {**variables, "after": after})
+            page = (answer[inside] if inside else answer)[field]
             rows += page["nodes"]
             if not page["pageInfo"]["hasNextPage"]:
                 return rows
@@ -185,12 +199,33 @@ def read_team(linear, key=None, said=lambda line: None):
         query, of_team = query_for(name)
         rows = linear.pages(field, query, {"team": team_id} if of_team else {})
         document[name] = [row for row in rows if not row.get("trashed")]
+    document["moves"] = moves_of(linear, document["moves"])
     # Linear lists attachments and relations for the whole workspace: only the team's are kept.
     ours = {issue["id"] for issue in document["issues"]}
     document["attachments"] = [row for row in document["attachments"] if row["issue"]["id"] in ours]
     document["relations"] = [row for row in document["relations"] if row["issue"]["id"] in ours]
     said(f"Read from Linear, team {team['name']}: " + ", ".join(f"{len(document[name])} {name}" for name in READS))
     return document
+
+
+def moves_of(linear, issues):
+    """The changes of cycle in the issues' histories, the oldest first: {id, issue, createdAt, actorId, fromCycleId,
+    toCycleId}. A history longer than its first page is read to its end."""
+    moves = []
+    for issue in issues:
+        history = issue.get("history") or {"nodes": [], "pageInfo": {"hasNextPage": False}}
+        entries = list(history["nodes"])
+        if history["pageInfo"]["hasNextPage"]:
+            entries += linear.pages(
+                "history", ISSUE_HISTORY, {"id": issue["id"]}, after=history["pageInfo"]["endCursor"], inside="issue"
+            )
+        moves += [
+            {**entry, "issue": issue["id"]}
+            for entry in entries
+            if (entry.get("fromCycleId") or entry.get("toCycleId"))
+            and entry.get("fromCycleId") != entry.get("toCycleId")
+        ]
+    return sorted(moves, key=lambda move: move["createdAt"])
 
 
 # ---- Markdown ---------------------------------------------------------------------------------------

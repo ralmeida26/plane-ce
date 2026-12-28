@@ -121,9 +121,9 @@ def find(token, *, lock=False):
 
 def passwords_on():
     """God mode's "Passwords" is on: a new account chooses one. Off, it signs in by emailed code only."""
-    (value,) = get_configuration_value([
-        {"key": "ENABLE_EMAIL_PASSWORD", "default": os.environ.get("ENABLE_EMAIL_PASSWORD", "1")}
-    ])
+    (value,) = get_configuration_value(
+        [{"key": "ENABLE_EMAIL_PASSWORD", "default": os.environ.get("ENABLE_EMAIL_PASSWORD", "1")}]
+    )
     return value == "1"
 
 
@@ -233,16 +233,18 @@ class InvitedAccount(CredentialAdapter):
         self.last_name = last_name
 
     def set_user_data(self):
-        super().set_user_data({
-            "email": self.email,
-            "user": {
-                "avatar": "",
-                "first_name": self.first_name,
-                "last_name": self.last_name,
-                "provider_id": "",
-                "is_password_autoset": self.code is None,
-            },
-        })
+        super().set_user_data(
+            {
+                "email": self.email,
+                "user": {
+                    "avatar": "",
+                    "first_name": self.first_name,
+                    "last_name": self.last_name,
+                    "provider_id": "",
+                    "is_password_autoset": self.code is None,
+                },
+            }
+        )
 
 
 def cleaned_name(value, *, required):

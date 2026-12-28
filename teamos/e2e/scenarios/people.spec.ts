@@ -35,7 +35,9 @@ async function openPeople(page: Page, scenario: Scenario) {
   await page.goto(`/${scenario.slug}/teamos/`);
   const item = page
     .getByRole("link", { name: "People", exact: true })
-    .and(page.locator(`[href="/${scenario.slug}/teamos/people/"]`));
+    .and(page.locator(`[href="/${scenario.slug}/teamos/people/"]`))
+    // The sidebar's item; on the People page its "People" tab is a link to the same address.
+    .first();
   await item.click();
   await expect(page).toHaveURL(new RegExp(`/${scenario.slug}/teamos/people/?$`));
   await expect(item).toHaveAttribute("aria-current", "page");

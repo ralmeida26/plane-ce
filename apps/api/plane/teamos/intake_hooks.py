@@ -95,6 +95,7 @@ TARGETS = {
     "start_date": "Start date",
     "target_date": "Due date",
     "created_at": "Created date",
+    "completed_at": "Completed date",
     "assignees": "Assignees",
     "state": "State",
     "external_id": "External id",
@@ -276,19 +277,24 @@ def a_day(what, text, workspace):
         ) from None
 
 
-def created_moment(hook, payload):
-    """When the source says the record was made, or None: not mapped, or not in this record."""
-    pattern = hook.mapping.get("created_at")
+def source_moment(hook, payload, target):
+    """When the source says the record was made (created_at) or completed (completed_at), or None: not mapped,
+    or not in this record."""
+    pattern = hook.mapping.get(target)
     text = render(pattern, payload) if pattern else ""
     if not text:
         return None
     try:
-        return moment_of(text, hook.project.workspace, TARGETS["created_at"])
+        return moment_of(text, hook.project.workspace, TARGETS[target])
     except ValueError:
         raise invalid(
             "mapping",
-            f'{TARGETS["created_at"]}: "{text}" is not a date; send it as YYYY-MM-DD, or a date and time.',
+            f'{TARGETS[target]}: "{text}" is not a date; send it as YYYY-MM-DD, or a date and time.',
         ) from None
+
+
+def created_moment(hook, payload):
+    return source_moment(hook, payload, "created_at")
 
 
 def keep_created(issue, moment):
@@ -296,6 +302,19 @@ def keep_created(issue, moment):
     if moment is not None and issue.created_at != moment:
         Issue.objects.filter(pk=issue.pk).update(created_at=moment)
         issue.created_at = moment
+
+
+def keep_completed(issue, moment):
+    """A completed work item's completed date as the source's. Plane sets completed_at to the moment the state
+    changes, which for an import is when it came, so the source's is written after, and only when it is the
+    earlier of the two: a source that gives when a record was last edited then never moves a completion later."""
+    if moment is None:
+        return
+    stored = Issue.objects.filter(pk=issue.pk, state__group="completed").values_list("completed_at", flat=True)
+    stored = list(stored)
+    if stored and (stored[0] is None or moment < stored[0]):
+        Issue.objects.filter(pk=issue.pk).update(completed_at=moment)
+        issue.completed_at = moment
 
 
 def state_id_of(project, text):
@@ -910,7 +929,7 @@ def fill_from(hook, missing):
 def make(hook, actor, access, template, payload, external_id):
     project = hook.project
     data = plane_values(hook, payload)
-    made_at = created_moment(hook, payload)
+    made_at, done_at = created_moment(hook, payload), source_moment(hook, payload, "completed_at")
     values = field_values_of(hook, payload)
     if template is not None:
         data.setdefault("description_html", template.description_html or "<p></p>")
@@ -951,6 +970,7 @@ def make(hook, actor, access, template, payload, external_id):
     issue = create_work_item(actor, project, data, origin="teamos-hook")
     work_items.store(found, issue)
     keep_created(issue, made_at)
+    keep_completed(issue, done_at)
     return issue
 
 
@@ -958,7 +978,7 @@ def update(hook, actor, access, issue, payload):
     project = hook.project
     data = plane_values(hook, payload)
     data.pop("assignee_ids", None)  # people's own changes to who has it are kept
-    made_at = created_moment(hook, payload)
+    made_at, done_at = created_moment(hook, payload), source_moment(hook, payload, "completed_at")
     if data:
         issue = update_work_item(actor, issue, data, origin="teamos-hook")
     values = field_values_of(hook, payload)
@@ -977,6 +997,7 @@ def update(hook, actor, access, issue, payload):
     if kept:
         work_items.change(access, project, issue, {"values": kept})
     keep_created(issue, made_at)
+    keep_completed(issue, done_at)
     return issue
 
 

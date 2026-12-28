@@ -19,5 +19,9 @@ class TableColumns(WorkspaceModel):
     class Meta:
         db_table = "teamos_table_columns"
         constraints = [
-            models.UniqueConstraint(fields=["project", "user"], name="teamos_table_columns_unique"),
+            models.UniqueConstraint(
+                fields=["project", "user"],
+                name="teamos_table_columns_unique",
+                violation_error_message="This person's columns for this project are kept already.",
+            ),
         ]

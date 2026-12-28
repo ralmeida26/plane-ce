@@ -9,7 +9,7 @@ import json
 import pytest
 from rest_framework.test import APIClient
 
-from plane.db.models import Issue
+from plane.db.models import Issue, State
 from plane.teamos import intake_hooks
 from plane.teamos.models import Audit, FieldValue, IntakeDelivery, IntakeHook
 from plane.teamos.system import USERNAME
@@ -113,7 +113,7 @@ class TestHooks:
             (
                 {"title": "{x}"},
                 'The mapping has no "title": it fills name, description, priority, start_date, '
-                "target_date, created_at, assignees, state, external_id and fields.",
+                "target_date, created_at, completed_at, assignees, state, external_id and fields.",
             ),
             ({"name": "{alert.title"}, 'Name: a brace is not closed in "{alert.title".'),
             ({"name": "{ }"}, "Name: name a field of the sender's JSON between the braces, such as {alert.title}."),
@@ -247,6 +247,33 @@ class TestDeliveries:
             'Created date: "soon" is not a date; send it as YYYY-MM-DD, or a date and time.'
         )
         assert Issue.objects.get(id=item["id"]).name == "Disk full on web-1"
+
+    def test_the_completed_date_is_the_senders_when_it_is_earlier(self, claims):
+        """Plane dates a completion at the moment it came. The sender's date replaces it when it is earlier, on a
+        new work item and on one that came before the date was mapped; a later one never moves it."""
+        State.objects.create(
+            project=claims["project"], workspace=claims["ws"], name="Done", group="completed", sequence=5
+        )
+        mapping = {**MAPPING, "state": "{alert.status}", "completed_at": "{alert.closed}"}
+        hook, secret = made(claims, mapping=mapping)
+
+        def completed(item):
+            return Issue.objects.get(id=item["id"]).completed_at
+
+        done = again(ALERT, status="Done", closed="2025-09-20T10:00:00Z")
+        item = send(hook, done, secret).json()["work_item"]
+        assert completed(item).isoformat() == "2025-09-20T10:00:00+00:00"
+        assert send(hook, again(done, closed="2026-01-05"), secret).status_code == 200
+        assert completed(item).isoformat() == "2025-09-20T10:00:00+00:00"
+        assert send(hook, again(done, closed="2025-09-19"), secret).status_code == 200
+        assert completed(item).isoformat() == "2025-09-19T00:00:00+00:00"
+        # A work item that is not completed has no completed date, whatever the sender says.
+        other = again(ALERT, id="A-2", title="Open one", status="Todo", closed="2025-09-20")
+        assert completed(send(hook, other, secret).json()["work_item"]) is None
+        refused = send(hook, again(done, closed="soon"), secret)
+        assert refused.json()["error"] == (
+            'Completed date: "soon" is not a date; send it as YYYY-MM-DD, or a date and time.'
+        )
 
     def test_the_created_date_corrects_one_made_before_it_was_mapped(self, claims):
         hook, secret = made(claims)

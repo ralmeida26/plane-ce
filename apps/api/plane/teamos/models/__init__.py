@@ -9,6 +9,7 @@ from .dashboards import Dashboard, Widget
 from .fields import Field, FieldOption, FieldValue
 from .flow import EscalationStep, TaskSchedule, TaskTypeTransition
 from .intake import IntakeDelivery, IntakeHook
+from .kpis import GoalStatus, GoalWorkItem, Kpi, KpiGoal, KpiGroup, KpiGroupDepartment, KpiScore, RoleKpi
 from .invitations import InstanceAdminInvitation, InvitationLink, InvitationName
 from .linear import LinearRun, LinearRunStatus
 from .org import Department, Level, ManagerSnapshot, Person, PersonHistory, Role
@@ -32,6 +33,13 @@ __all__ = [
     "InstanceAdminInvitation",
     "InvitationLink",
     "InvitationName",
+    "GoalStatus",
+    "GoalWorkItem",
+    "Kpi",
+    "KpiGoal",
+    "KpiGroup",
+    "KpiGroupDepartment",
+    "KpiScore",
     "Level",
     "LinearRun",
     "LinearRunStatus",
@@ -42,6 +50,7 @@ __all__ = [
     "PersonHistory",
     "RememberedBrowser",
     "Role",
+    "RoleKpi",
     "Setting",
     "TableColumns",
     "Task",

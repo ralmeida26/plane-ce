@@ -3,12 +3,14 @@
 
 """The template fields as columns of Plane's table of work items (the spreadsheet layout).
 
-A project's columns are the fields of its templates. Each person chooses which of them they see
-(teamos_table_columns), as they do Plane's own columns; none until they choose. The table asks for the values of
-the rows on screen, many at a time.
+A project's columns are the company goal each work item is linked to (goals.py), which every project has, and the
+fields of its templates. Each person chooses which of them they see (teamos_table_columns), as they do Plane's own
+columns; until they choose, the company goal alone. The table asks for the values of the rows on screen, many at
+a time.
 
 The table also sorts by one of them: order_by=teamos_field__<field id> (a leading - for descending) in Plane's own
 request for the work items, which a marked block of plane/utils/order_queryset.py hands to order_by_field().
+The company goal's column is named "goal" where a field has its id.
 """
 
 import uuid
@@ -20,13 +22,15 @@ from rest_framework.response import Response
 
 from . import field_values, work_items
 from .errors import TeamosError
-from .models import Field, FieldValue, TableColumns, WorkItemTemplateField
+from .models import Field, FieldValue, GoalWorkItem, TableColumns, WorkItemTemplateField
 from .plane import ROLE, Issue
 from .views import WorkspaceEndpoint
 
 MAX_WORK_ITEMS = 100  # in one request for values
 ORDER = "teamos_field__"  # order_by=teamos_field__<field id>
 SORT_NAME = "teamos_field_value"
+GOAL = "goal"  # the company goal's column, where a field has its id
+GOAL_COLUMN = {"field_id": GOAL, "key": "company_goal", "label": "Company goal", "type": "choice", "options": []}
 # What a field of each type is sorted by: text without regard to case, a choice by its label, a person by name.
 SORT_VALUES = {
     "text": Lower("value_text"),
@@ -48,18 +52,25 @@ def order_by_field(queryset, param):
     bare = param[1:] if descending else param
     if not bare.startswith(ORDER):
         return None
-    try:
-        field_id = uuid.UUID(bare[len(ORDER) :])
-    except ValueError:
-        return None
-    field = Field.objects.filter(id=field_id).first()
-    if field is None or field.type not in SORT_VALUES:
-        return None
-    value = (
-        FieldValue.objects.filter(issue_id=OuterRef("pk"), field_id=field.id)
-        .annotate(sort_value=SORT_VALUES[field.type])
-        .values("sort_value")[:1]
-    )
+    if bare == ORDER + GOAL:
+        value = (
+            GoalWorkItem.objects.filter(issue_id=OuterRef("pk"), goal__retired_at__isnull=True)
+            .annotate(sort_value=Lower("goal__name"))
+            .values("sort_value")[:1]
+        )
+    else:
+        try:
+            field_id = uuid.UUID(bare[len(ORDER) :])
+        except ValueError:
+            return None
+        field = Field.objects.filter(id=field_id).first()
+        if field is None or field.type not in SORT_VALUES:
+            return None
+        value = (
+            FieldValue.objects.filter(issue_id=OuterRef("pk"), field_id=field.id)
+            .annotate(sort_value=SORT_VALUES[field.type])
+            .values("sort_value")[:1]
+        )
     order = F(SORT_NAME).desc(nulls_last=True) if descending else F(SORT_NAME).asc(nulls_last=True)
     queryset = queryset.annotate(**{SORT_NAME: Subquery(value)}).order_by(order, "-created_at")
     return queryset, f"-{SORT_NAME}" if descending else SORT_NAME
@@ -78,11 +89,22 @@ def fields_of(project):
 def columns(access, project):
     fields = fields_of(project)
     row = TableColumns.objects.filter(project=project, user=access.user).first()
-    chosen = set(row.fields) if row else set()
+    chosen = set(row.fields) if row else {GOAL}
+    options = field_values.options_by_field(fields)
     return {
         "fields": [
-            {"field_id": str(f.id), "key": f.key, "label": f.label, "type": f.type, "shown": str(f.id) in chosen}
-            for f in fields
+            {**GOAL_COLUMN, "shown": GOAL in chosen},
+            *(
+                {
+                    "field_id": str(f.id),
+                    "key": f.key,
+                    "label": f.label,
+                    "type": f.type,
+                    "options": [{"id": str(o.id), "label": o.label} for o in options.get(f.id, [])],
+                    "shown": str(f.id) in chosen,
+                }
+                for f in fields
+            ),
         ]
     }
 
@@ -91,7 +113,7 @@ def choose(access, project, body):
     shown = body.get("shown") if isinstance(body, dict) else None
     if not isinstance(shown, list) or any(not isinstance(item, str) for item in shown):
         raise TeamosError('Send the columns to show as "shown": [field id, …].', fields={"shown": "required"})
-    known = [str(field.id) for field in fields_of(project)]
+    known = [GOAL, *(str(field.id) for field in fields_of(project))]
     if any(item not in known for item in shown):
         raise TeamosError(
             f"One of these columns is no longer a field of the {project.name} project's templates: reload the page.",
@@ -106,8 +128,10 @@ def choose(access, project, body):
 
 
 def values(access, project, raw):
-    """{work item id: {field id: its value as a person reads it}} of the project's work items among raw (ids with
-    commas). A guest who sees only their own work items in Plane gets only those."""
+    """values: {work item id: {field id: its value as a person reads it}} of the project's work items among raw
+    (ids with commas), and raw: the same with each value as a form sends it back, for every field the work item
+    has (None for one left empty), so the table changes it in its cell. A guest who sees only their own work
+    items in Plane gets only those."""
     ids = [part for part in (raw or "").split(",") if part]
     try:
         ids = [uuid.UUID(part) for part in ids]
@@ -123,10 +147,16 @@ def values(access, project, raw):
     rows = FieldValue.objects.filter(issue_id__in=list(out)).select_related(
         "field", "field__workspace", "value_option", "value_user"
     )
+    sent = {pk: {} for pk in out}
     for row in rows:
-        if text := field_values.shown(row.field, row, [])["text"]:
-            out[str(row.issue_id)][str(row.field_id)] = text
-    return {"values": out}
+        said = field_values.shown(row.field, row, [])
+        sent[str(row.issue_id)][str(row.field_id)] = said["value"]
+        if said["text"]:
+            out[str(row.issue_id)][str(row.field_id)] = said["text"]
+    links = GoalWorkItem.objects.filter(issue_id__in=list(out), goal__retired_at__isnull=True)
+    for issue_id, name in links.values_list("issue_id", "goal__name"):
+        out[str(issue_id)][GOAL] = name
+    return {"values": out, "raw": sent}
 
 
 class TableColumnList(WorkspaceEndpoint):

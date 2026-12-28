@@ -175,6 +175,7 @@ def document():
             {"id": "a1", "title": "PR 5", "subtitle": None, "url": "https://example.com/pr/5", "issue": {"id": "i9"}}
         ],
         "relations": [{"id": "r1", "type": "blocks", "issue": {"id": "i7"}, "relatedIssue": {"id": "i9"}}],
+        "moves": [],
         "documents": [
             {
                 "id": "d1",
@@ -272,7 +273,7 @@ class TestImport:
         assert CycleIssue.objects.get(issue=issue).cycle.name == "Cycle 1"
         assert ModuleIssue.objects.get(issue=issue).module.name == "Portal"
         assert set(IssueLink.objects.filter(issue=issue).values_list("title", flat=True)) == {"PR 5", "ENG-9 in Linear"}
-        created = IssueActivity.objects.get(issue=issue)
+        created = IssueActivity.objects.get(issue=issue, field=None)
         assert created.verb == "created" and created.actor == company["head"]
 
         done = item(7)
@@ -294,6 +295,61 @@ class TestImport:
         # Midnight to midnight in Shanghai, 5 to 11 January; the same days in Dubai (UTC+4).
         assert cycle.start_date.isoformat() == "2026-01-04T20:00:01+00:00"
         assert cycle.end_date.isoformat() == "2026-01-11T19:59:00+00:00"
+
+    def test_an_issue_made_in_its_cycle_joined_when_linear_says(self, company, document):
+        document["issues"][1]["addedToCycleAt"] = "2026-01-06T09:00:00.000Z"
+        done = run(company, document)
+        joined = IssueActivity.objects.get(field="cycles")
+        assert (joined.issue, joined.verb, joined.comment) == (item(9), "created", "added cycle Cycle 1")
+        assert joined.new_identifier == Cycle.objects.get().id and joined.actor == company["head"]
+        assert (
+            joined.created_at.isoformat()
+            == "2026-01-06T09:00:00+00:00"
+            == CycleIssue.objects.get().created_at.isoformat()
+        )
+        assert done.made["cycle changes"] == 1
+
+    def test_an_issue_with_no_date_for_its_cycle_joined_when_it_was_made(self, company, document):
+        run(company, document)
+        assert IssueActivity.objects.get(field="cycles").created_at.isoformat() == "2026-01-05T08:00:00+00:00"
+
+    def test_an_issues_changes_of_cycle_are_its_activity(self, company, document):
+        document["cycles"].append({**document["cycles"][0], "id": "c2", "number": 2, "name": "Second"})
+        document["issues"][1]["cycle"] = {"id": "c2"}
+
+        def move(at, old, new, issue="i9"):
+            return {
+                "id": at,
+                "issue": issue,
+                "createdAt": at,
+                "actorId": "u-head",
+                "fromCycleId": old,
+                "toCycleId": new,
+            }
+
+        document["moves"] = [
+            move("2026-01-05T09:00:00.000Z", None, "c1"),
+            move("2026-01-12T09:00:00.000Z", "c1", "c2"),
+            move("2026-01-06T09:00:00.000Z", None, "c1", issue="i7"),
+            move("2026-01-07T09:00:00.000Z", "c1", None, issue="i7"),
+            move("2026-01-08T09:00:00.000Z", None, "gone", issue="i12"),  # a cycle that is not read: nothing to say
+        ]
+        done = run(company, document)
+        rows = IssueActivity.objects.filter(field="cycles").order_by("created_at")
+        assert [(r.issue.sequence_id, r.verb, r.old_value, r.new_value) for r in rows] == [
+            (9, "created", "", "Cycle 1"),
+            (7, "created", "", "Cycle 1"),
+            (7, "deleted", "Cycle 1", ""),
+            (9, "updated", "Cycle 1", "Second"),
+        ]
+        second = Cycle.objects.get(name="Second")
+        assert (rows[3].old_identifier, rows[3].new_identifier) == (Cycle.objects.get(name="Cycle 1").id, second.id)
+        assert rows[3].comment == "updated cycle from Cycle 1 to Second"
+        assert CycleIssue.objects.get().created_at.isoformat() == "2026-01-12T09:00:00+00:00"
+        assert done.made["cycle changes"] == 4
+
+        again = run(company, document, overwrite=True)
+        assert not again.made and IssueActivity.objects.filter(field="cycles").count() == 4
 
     def test_a_module(self, company, document):
         run(company, document)
@@ -493,6 +549,38 @@ class TestReading:
 
         with pytest.raises(LinearError, match=r"ENG \(Engineering\), OPS \(Ops\)"):
             read_team(Linear("the-key"))
+
+    def test_the_changes_of_cycle_in_a_history_however_long(self, monkeypatch):
+        def entry(n, old, new):
+            return {"id": f"h{n}", "createdAt": f"2026-01-0{n}T09:00:00.000Z", "fromCycleId": old, "toCycleId": new}
+
+        def reply(body):
+            query, after = body["query"], body["variables"].get("after")
+            if "team(id:" in query:
+                return {"data": {"team": {"id": "t1", "key": "ENG", "name": "Engineering"}}}
+            if "issue(id:" in query:  # the rest of the one long history
+                assert (body["variables"]["id"], after) == ("i1", "more")
+                page = {"nodes": [entry(1, None, "c1")], "pageInfo": {"hasNextPage": False, "endCursor": None}}
+                return {"data": {"issue": {"history": page}}}
+            field = "teams" if " teams(" in query else query.split("{ ", 1)[1].split("(")[0]
+            nodes = []
+            if field == "teams":
+                nodes = [{"id": "t1", "key": "ENG", "name": "Engineering"}]
+            elif field == "issues" and "history" in query:
+                first = [entry(3, "c1", "c2"), entry(2, None, None), entry(4, "c2", "c2")]  # one change of cycle
+                nodes = [
+                    {"id": "i1", "history": {"nodes": first, "pageInfo": {"hasNextPage": True, "endCursor": "more"}}}
+                ]
+            elif field == "issues":
+                nodes = [{"id": "i1"}]
+            return {"data": {field: {"nodes": nodes, "pageInfo": {"hasNextPage": False, "endCursor": None}}}}
+
+        self.answer(monkeypatch, reply)
+        moves = read_team(Linear("the-key"))["moves"]
+        assert [(m["id"], m["issue"], m["fromCycleId"], m["toCycleId"]) for m in moves] == [
+            ("h1", "i1", None, "c1"),
+            ("h3", "i1", "c1", "c2"),
+        ]
 
     def test_linears_reason_is_said(self, monkeypatch):
         self.answer(monkeypatch, lambda body: {"errors": [{"message": "Query too complex"}]})

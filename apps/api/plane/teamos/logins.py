@@ -287,9 +287,9 @@ def end_uninvited(workspace, actor, email, today):
 def return_rejoined(workspace, today):
     """Bring back (bring_back, as the System user) each person the System took out of the chart because their
     login left, whose login is an active member of the workspace again."""
-    members = WorkspaceMember.objects.filter(
-        workspace=workspace, is_active=True, member__is_active=True
-    ).values("member_id")
+    members = WorkspaceMember.objects.filter(workspace=workspace, is_active=True, member__is_active=True).values(
+        "member_id"
+    )
     system_leave = PersonHistory.objects.filter(
         person=OuterRef("pk"),
         kind=HistoryKind.LEAVE,

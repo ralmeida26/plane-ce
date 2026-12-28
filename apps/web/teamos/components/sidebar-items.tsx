@@ -11,12 +11,12 @@ import useSWR from "swr";
 import { ListItem, ListItemLabel } from "@makeplane/propel/components/list";
 import { ListItemLink } from "@makeplane/propel/elements/list";
 import {
+  AnalyticsOutline,
   AutoReminderOutline,
   DashboardsOutline,
   HierarchyOutline,
   MembersOutline,
   ShieldOutline,
-  WorkgraphOutline,
 } from "@makeplane/propel/icons";
 import { EUserPermissionsLevel } from "@plane/constants";
 import { EUserWorkspaceRoles } from "@plane/types";
@@ -37,12 +37,18 @@ type TeamosSidebarItem = {
   icon: ReactNode;
   /** Whether the item is the current page: this page alone, or this page and the pages under it. */
   exact: boolean;
+  /** Other pages the item is current on: the tabs of its page that have an address of their own. */
+  also?: string[];
   /** A TeamOS permission the person needs too (an admin of the workspace has every one). */
   permission?: TTeamosPermission;
 };
 
 /** Whether Plane's own "Stickies" item shows in the sidebar: TeamOS leaves it out (and out of "Customize navigation"). */
 export const TEAMOS_SHOWS_STICKIES = false;
+
+/** Whether Plane's own "Workspace" section (Projects, Views, Analytics, Archives, More) shows in the sidebar:
+ * TeamOS leaves it out. The projects are listed under it as before, and the pages keep their addresses. */
+export const TEAMOS_SHOWS_WORKSPACE_MENU = false;
 
 const EVERYONE = [EUserWorkspaceRoles.ADMIN, EUserWorkspaceRoles.MEMBER, EUserWorkspaceRoles.GUEST];
 
@@ -65,11 +71,11 @@ export const TEAMOS_SIDEBAR_ITEMS: TeamosSidebarItem[] = [
     exact: false,
   },
   {
-    key: "teamos-chart",
-    label: "My chart",
-    href: "/teamos/chart/",
-    access: EVERYONE,
-    icon: <WorkgraphOutline className="size-4 flex-shrink-0" />,
+    key: "teamos-kpis",
+    label: "KPIs",
+    href: "/teamos/kpis/",
+    access: [EUserWorkspaceRoles.ADMIN, EUserWorkspaceRoles.MEMBER],
+    icon: <AnalyticsOutline className="size-4 flex-shrink-0" />,
     exact: false,
   },
   {
@@ -79,6 +85,8 @@ export const TEAMOS_SIDEBAR_ITEMS: TeamosSidebarItem[] = [
     access: EVERYONE,
     icon: <MembersOutline className="size-4 flex-shrink-0" />,
     exact: false,
+    // "My chart" is a tab of People, with an address of its own.
+    also: ["/teamos/chart/"],
   },
   {
     key: "teamos-structure",
@@ -150,7 +158,11 @@ export const TeamosSidebarItems = observer(function TeamosSidebarItems() {
               href={href}
               render={<Link href={href} />}
               onClick={handleLinkClick}
-              aria-current={isCurrent(item, pathname, href) ? "page" : undefined}
+              aria-current={
+                [item.href, ...(item.also ?? [])].some((path) => isCurrent(item, pathname, joinUrlPath(slug, path)))
+                  ? "page"
+                  : undefined
+              }
             >
               {item.icon}
               <ListItemLabel>{item.label}</ListItemLabel>

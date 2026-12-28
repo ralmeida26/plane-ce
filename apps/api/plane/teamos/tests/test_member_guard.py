@@ -117,8 +117,12 @@ class TestAMemberOfTheWorkspace:
             new = client.post(f"{WS}/projects/", {"name": "Mine", "identifier": "MINE"}, format="json")
             refused(new, member_guard.PROJECTS)
             refused(client.patch(f"{WS}/projects/{project.id}/", {"name": "X"}, format="json"), member_guard.PROJECTS)
-            refused(client.post(f"{harbour['base']}/states/", {"name": "Blocked"}, format="json"), member_guard.PROJECTS)
-            refused(client.post(f"{harbour['base']}/issue-labels/", {"name": "VIP"}, format="json"), member_guard.PROJECTS)
+            refused(
+                client.post(f"{harbour['base']}/states/", {"name": "Blocked"}, format="json"), member_guard.PROJECTS
+            )
+            refused(
+                client.post(f"{harbour['base']}/issue-labels/", {"name": "VIP"}, format="json"), member_guard.PROJECTS
+            )
             refused(client.delete(f"{harbour['base']}/issue-labels/{harbour['urgent'].id}/"), member_guard.PROJECTS)
         assert not Project.objects.filter(identifier="MINE").exists()
         assert Project.objects.get(id=project.id).name == "Claims"

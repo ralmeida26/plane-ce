@@ -28,6 +28,8 @@ import {
 import { InputField } from "@makeplane/propel/components/input-field";
 import { SelectField } from "@makeplane/propel/components/select-field";
 import { setToast } from "@plane/blocks/toast";
+import { ExportButton, ImportButton } from "@/teamos/components/setup-file";
+import { setupFileService } from "@/teamos/services/setup-file.service";
 import { copyTextToClipboard, renderFormattedDate, renderFormattedTime } from "@plane/utils";
 import { PageError } from "@/teamos/components/page-error";
 import { RowActions, StructureDialog, StructureTable, cell } from "@/teamos/components/structure/common";
@@ -71,6 +73,10 @@ export const TARGET_HELP: Record<TTeamosHookTarget, { example: string; hint?: st
   created_at: {
     example: "{alert.created}",
     hint: "When the sender made it: a date, or a date and time. Empty: when it came. For Notion: {created_time}.",
+  },
+  completed_at: {
+    example: "{alert.closed}",
+    hint: "When the sender completed it: a date, or a date and time. Used for a completed work item when it is earlier than when it came. For Notion: a date property, or {last_edited_time}.",
   },
   assignees: {
     example: "{alert.owner}",
@@ -551,7 +557,19 @@ export function TeamosProjectHooks({ workspaceSlug, projectId }: { workspaceSlug
             makes them, with the template's rules. Each hook's page has its source and its delivery log.
           </p>
         </div>
-        <Button variant="primary" size="sm" stretch="auto" label="Add a hook" onClick={actions.add} />
+        <div className="flex flex-wrap gap-2">
+          <ExportButton
+            what="the hooks"
+            fileName={`${data.project.identifier}-hooks`}
+            onExport={() => setupFileService.ofProject(workspaceSlug, projectId, "hooks")}
+          />
+          <ImportButton
+            what="hooks"
+            onImport={(file) => setupFileService.intoProject(workspaceSlug, projectId, "hooks", file)}
+            onDone={() => void mutate()}
+          />
+          <Button variant="primary" size="sm" stretch="auto" label="Add a hook" onClick={actions.add} />
+        </div>
       </div>
       <StructureTable head={["Hook", "Template", "Secret", "Last delivery", ""]} empty="No hooks yet.">
         {data.hooks.map((hook) => (

@@ -36,16 +36,14 @@ const managersAbove = (scenario: Scenario, person: ScenarioPerson) => {
   return count;
 };
 
-/** Opens My chart from Plane's sidebar. */
+/** Opens My chart, a tab of the People page. */
 async function openChart(page: Page, scenario: Scenario) {
-  await page.goto(`/${scenario.slug}/teamos/`);
-  const item = page
-    .getByRole("link", { name: "My chart", exact: true })
-    .and(page.locator(`[href="/${scenario.slug}/teamos/chart/"]`));
+  await page.goto(`/${scenario.slug}/teamos/people/`);
+  const item = page.getByRole("navigation", { name: "People" }).getByRole("link", { name: "My chart", exact: true });
   await item.click();
   await expect(page).toHaveURL(new RegExp(`/${scenario.slug}/teamos/chart/?$`));
   await expect(item).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("heading", { level: 1, name: "My chart" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "People" })).toBeVisible();
   return page.getByRole("tree", { name: "Org chart" });
 }
 
