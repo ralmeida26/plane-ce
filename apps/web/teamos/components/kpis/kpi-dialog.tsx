@@ -56,7 +56,7 @@ function Choice({
   );
 }
 
-/** An individual goal of one role, under a company goal: its name, its target and how it is marked. The same
+/** An individual goal of one role, under a company goal: its name and how it is marked. The same
  * dialog wherever a goal is added or changed (the Goals tab, a role's form, a person's results), so nobody goes to
  * another tab for it. */
 export function KpiDialog({
@@ -155,15 +155,6 @@ export function KpiDialog({
         required
         value={kpi.name}
         onChange={(event) => setKpi({ ...kpi, name: event.target.value })}
-      />
-      <InputField
-        size="lg"
-        orientation="vertical"
-        name="target"
-        label="Target"
-        placeholder="For example: 90% on time"
-        value={kpi.target}
-        onChange={(event) => setKpi({ ...kpi, target: event.target.value })}
       />
       {personId && (
         <InputField
