@@ -1,6 +1,6 @@
 # 0041. A shared dashboard is for its project's members
 
-- Status: Accepted
+- Status: Accepted; amended by [0045](0045-a-shared-dashboard-of-no-project-is-for-everyone.md) (a shared dashboard of no project is seen by everyone in the workspace)
 - Date: 2026-12-27
 - Amends: [0010](0010-dashboards-read-plane-live.md) (who sees a shared dashboard)
 

@@ -32,6 +32,7 @@ from .rolemap import RoleMap
 from .widgets import Kind, Option, register, yes_no
 
 NOT_IN_CHART = "You are not in the org chart, so you have no goals of your own."
+NO_COMPANY_GOALS = "There are no company goals to show: add one on the KPIs page."
 GONE = "What this widget was set to show is no longer in the workspace: edit the widget and choose again."
 
 
@@ -330,7 +331,8 @@ def state_of(marks):
 def progress_data(access, config):
     """Each company goal with how the people working towards it did in a quarter. A person counts once a company
     goal, by the weighted total of the goals they hold under it; the rows behind every figure come with it, so the
-    page opens them without asking again."""
+    page opens them without asking again. Someone who is no admin gets their own company goals (ADR 0045): those
+    that they, or the people whose marks they may read, hold a goal under in that quarter."""
     reading = Reading(access, config)
     scores, roles, departments = reading.scores(), reading.rolemap.roles, reading.rolemap.departments
     goals = KpiGoal.objects.filter(workspace=reading.workspace, retired_at__isnull=True).order_by("name")
@@ -364,6 +366,8 @@ def progress_data(access, config):
             if goal_id in under:
                 part = total_of((row["weight"], row["points"]) for row in rows)
                 under[goal_id].append({**who, "total": part, "mark": mark_of(part), "goals": rows})
+    if not access.sees_everyone:
+        goals = [goal for goal in goals if under[goal.id]]
     kpis = Kpi.objects.filter(workspace=reading.workspace, retired_at__isnull=True, group__goal__in=goals)
     kpis = kpis.filter(year=reading.year, quarter=reading.quarter)
     held, places = {}, {}
@@ -402,8 +406,18 @@ def progress_data(access, config):
         "states": STATES,
         "people": overall,
         **reading.said(),
-        "note": reading.note or (None if rows else "There are no company goals to show: add one on the KPIs page."),
+        "note": reading.note or (None if rows else nothing_said(access, reading)),
     }
+
+
+def nothing_said(access, reading):
+    """Why the widget lists no company goal, for whoever is looking."""
+    if access.sees_everyone:
+        return NO_COMPANY_GOALS
+    if reading.seat.me is None:
+        return NOT_IN_CHART
+    whose = "You and the people under you have" if reading.seat.under else "You have"
+    return f"{whose} no goals under a company goal in {quarter_label(reading.year, reading.quarter)}."
 
 
 for _kind in (

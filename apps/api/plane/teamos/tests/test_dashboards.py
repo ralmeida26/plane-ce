@@ -142,9 +142,9 @@ class TestDashboards:
         assert refused.json() == {"error": dashboards.NOT_YOURS, "code": "not_allowed"}
         assert handler.delete(one(made["id"])).status_code == 403
 
-    def test_a_shared_one_is_for_its_projects_members_and_the_instance_admin(self, board):
-        """ADR 0041. Hugo is in Claims and not in Survey; Harper is the instance admin; the newcomer is in no
-        project."""
+    def test_a_shared_one_is_for_its_projects_members_and_one_of_no_project_for_everyone(self, board):
+        """ADR 0041, 0045. Hugo is in Claims and not in Survey; Harper is the instance admin; the newcomer is in
+        no project."""
         head = board["head"]
         ids = {
             name: make(head, name=name, sharing="workspace", project=project)["id"]
@@ -156,16 +156,17 @@ class TestDashboards:
         }
         sees = lambda who: [d["name"] for d in client_for(board[who]).get(LIST).json()["dashboards"]]  # noqa: E731
         assert sees("head") == ["Claims", "Company", "Survey"]  # her own
-        assert sees("handler") == ["Claims"]
-        assert sees("newcomer") == [] and sees("admin") == []  # an admin of the workspace who is in no project
+        assert sees("handler") == ["Claims", "Company"]
+        # The newcomer and this admin of the workspace are in no project: the one of no project is theirs too.
+        assert sees("newcomer") == ["Company"] and sees("admin") == ["Company"]
         assert sees("hr") == ["Claims", "Company", "Survey"]  # the instance admin
         handler = client_for(board["handler"])
-        for name in ("Survey", "Company"):
-            refused = handler.get(one(ids[name]))
-            assert refused.status_code == 404 and refused.json()["error"] == dashboards.NOT_FOUND
-        # Leaving the project takes its dashboards away.
+        assert handler.get(one(ids["Company"])).status_code == 200
+        refused = handler.get(one(ids["Survey"]))
+        assert refused.status_code == 404 and refused.json()["error"] == dashboards.NOT_FOUND
+        # Leaving the project takes its dashboards away, and leaves the one of no project.
         ProjectMember.objects.filter(project=board["project"], member=board["handler"]).update(is_active=False)
-        assert sees("handler") == []
+        assert sees("handler") == ["Company"]
 
     def test_an_admin_keeps_shared_dashboards_only(self, company):
         make_instance_admin(company["admin"])  # who sees every shared dashboard, whatever its project
@@ -190,7 +191,7 @@ class TestDashboards:
         assert listed["widths"] == [3, 4, 6, 8, 12] and listed["heights"] == [1, 2, 3, 4]
         assert listed["sharing"] == [
             {"id": "private", "label": "Only me"},
-            {"id": "workspace", "label": "The members of its project; with no project, the instance admin"},
+            {"id": "workspace", "label": "The members of its project; with no project, everyone in the workspace"},
         ]
 
     def test_names_and_refusals(self, company):

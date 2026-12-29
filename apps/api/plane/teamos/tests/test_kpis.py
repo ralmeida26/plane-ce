@@ -4,6 +4,7 @@
 """KPIs a line manager or an admin scores (kpis.py) and their widgets (kpi_widgets.py)."""
 
 import pytest
+from django.utils import timezone
 
 from plane.db.models import ProjectMember
 from plane.teamos import kpi_widgets, kpis
@@ -616,13 +617,36 @@ class TestKpiWidgets:
         assert [(p["name"], p["mark"]) for p in shown["people"]] == [("Hugo", "met")]
         give(form, on_time="not_met", quality="not_met", service="not_met")
         assert self.figures(form["head"], board, progress)["goals"][0]["state"] == "behind"
-        # The newcomer may not read Hugo's marks: he is left out of every figure, and counted as hidden.
-        theirs = self.figures(form["newcomer"], board, progress)
-        assert theirs["goals"][0]["people"] == [] and theirs["people"] == [] and theirs["hidden_people"] == 3
-        # Hugo reads his own, and nobody else's.
-        own = self.figures(form["handler"], board, progress)
-        assert [p["name"] for p in own["people"]] == ["Hugo"] and own["hidden_people"] == 2
         assert kpi_widgets.state_of(["met", "not_met", None]) == "at_risk"
+
+    def test_company_goals_progress_shows_someone_who_is_no_admin_their_own(self, form):
+        """ADR 0045. "Save" is a company goal nobody has a goal under; Hugo's three goals are under "Grow"."""
+        board, (progress,) = self.board(form, {"kind": "goal_progress", "title": "Company goals"})
+        post(form["head"], "goals/", name="Save")
+        give(form, on_time="exceeded", quality="met", service="not_met")
+        names = lambda who: [g["name"] for g in self.figures(form[who], board, progress)["goals"]]  # noqa: E731
+        assert names("head") == ["Grow", "Save"] and names("hr") == ["Grow", "Save"]  # the admins: every one
+        # Hugo gets the company goal he works towards, with his own marks and nobody else's.
+        own = self.figures(form["handler"], board, progress)
+        assert [g["name"] for g in own["goals"]] == ["Grow"]
+        assert [p["name"] for p in own["goals"][0]["people"]] == ["Hugo"]
+        assert [p["name"] for p in own["people"]] == ["Hugo"] and own["hidden_people"] == 2
+        # The newcomer is not in the org chart: no company goal is theirs.
+        theirs = self.figures(form["newcomer"], board, progress)
+        assert theirs["goals"] == [] and theirs["people"] == [] and theirs["hidden_people"] == 3
+        assert theirs["note"] == "You are not in the org chart, so you have no goals of your own."
+        # Lena, once she is no admin, is a line manager: the company goals of the people under her, Hugo's here.
+        make_workspace_member(form["ws"], form["head"])
+        hers = self.figures(form["head"], board, progress)
+        assert [g["name"] for g in hers["goals"]] == ["Grow"] and [p["name"] for p in hers["people"]] == ["Hugo"]
+        # With the goals gone, each reads whose there are none of.
+        Kpi.objects.filter(workspace=form["ws"]).update(retired_at=timezone.now())
+        quarter = kpis.quarter_label(*kpis.quarter_of(workspace_today(form["ws"])))
+        own = self.figures(form["handler"], board, progress)
+        assert own["goals"] == [] and own["note"] == f"You have no goals under a company goal in {quarter}."
+        assert self.figures(form["head"], board, progress)["note"] == (
+            f"You and the people under you have no goals under a company goal in {quarter}."
+        )
 
     def test_the_editor_offers_the_workspaces_own_choices(self, form):
         give(form, on_time="met")

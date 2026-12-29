@@ -61,7 +61,8 @@ export const heightWords = (rows: number) => plural(rows, "row");
 
 export const SHARING_NOTE: Record<TTeamosSharing, string> = {
   private: "Only you see it.",
-  workspace: "The members of its project see it (with no project, the instance admin), each with their own figures.",
+  workspace:
+    "The members of its project see it (with no project, everyone in the workspace), each with their own figures.",
 };
 
 const BLANK_FILTERS: TTeamosWidgetFilters = {

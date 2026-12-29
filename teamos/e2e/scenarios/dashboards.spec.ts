@@ -34,7 +34,8 @@ type Board = { id: string; name: string; widgets?: { title: string; width: numbe
  * dashboard on that project, picked first, shared with the workspace, and two Number widgets: all its work items (3) and the
  * overdue ones (1). They arrange them (the second first, the other half the width), and the layout is kept. A member
  * who is in another project, not that one, opens the shared dashboard: the same widgets count nothing for them, and
- * say why, and they cannot change it. The owner removes a widget and deletes the dashboard; both projects are archived at the end.
+ * say why, and they cannot change it. A shared dashboard of no project is among that member's tabs too. The owner
+ * removes a widget and deletes the dashboard; both projects are archived at the end.
  */
 test("Dashboards: made, shared and arranged, each viewer counting only what they may see", async ({
   scenario,
@@ -45,6 +46,7 @@ test("Dashboards: made, shared and arranged, each viewer counting only what they
   if (!root || !member) throw new Error(`${scenario.company.id} needs an admin and a member.`);
   const code = `D${Date.now().toString(36).slice(-5).toUpperCase()}`;
   const name = `Ops ${code}`;
+  const forAll = `Company ${code}`;
   const all = `All of ${code}`;
   const late = `Overdue in ${code}`;
   const base = `/api/teamos/workspaces/${scenario.slug}/dashboards/`;
@@ -103,7 +105,7 @@ test("Dashboards: made, shared and arranged, each viewer counting only what they
     await page.getByRole("option", { name: `Dash ${code} (${code})` }).click();
     await dialog.getByRole("textbox", { name: "Name" }).fill(name);
     await dialog
-      .getByRole("radio", { name: "The members of its project; with no project, the instance admin" })
+      .getByRole("radio", { name: "The members of its project; with no project, everyone in the workspace" })
       .click();
     await dialog.getByRole("button", { name: "Make the dashboard" }).click();
     await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
@@ -145,6 +147,12 @@ test("Dashboards: made, shared and arranged, each viewer counting only what they
     await other.goto(page.url());
     await expect(other.getByText("a shared dashboard is seen by the members of its project")).toBeVisible();
 
+    // A shared dashboard of no project is for everyone in the workspace (ADR 0045): it is among their tabs.
+    const open = await call(page, "POST", base, { name: forAll, sharing: "workspace" });
+    expect(open.status).toBe(201);
+    await other.goto(`/${scenario.slug}/teamos/dashboards/`);
+    await expect(other.getByRole("link", { name: forAll, exact: true })).toBeVisible();
+
     // The owner removes a widget, then deletes the dashboard.
     await page.getByRole("button", { name: `Remove ${late}` }).click();
     await dialog.getByRole("button", { name: "Remove the widget" }).click();
@@ -156,7 +164,8 @@ test("Dashboards: made, shared and arranged, each viewer counting only what they
     await expect(page.getByRole("heading", { level: 1, name: "Dashboards" })).toBeVisible();
     await expect(page.getByRole("link", { name, exact: true })).toHaveCount(0);
   } finally {
-    const left = ((await call(page, "GET", base)).body.dashboards as Board[]).filter((d) => d.name === name);
+    const ours = new Set([name, forAll]);
+    const left = ((await call(page, "GET", base)).body.dashboards as Board[]).filter((d) => ours.has(d.name));
     await Promise.all(left.map((d) => call(page, "DELETE", `${base}${d.id}/`)));
     const archived = await Promise.all(
       [projectId, sideId]

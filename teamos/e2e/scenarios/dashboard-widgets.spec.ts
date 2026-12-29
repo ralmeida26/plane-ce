@@ -89,7 +89,7 @@ test("Dashboard widgets: the kinds, a template and a copy", async ({ scenario, s
     await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("Work overview");
     await dialog.getByRole("textbox", { name: "Name" }).fill(name);
     await dialog
-      .getByRole("radio", { name: "The members of its project; with no project, the instance admin" })
+      .getByRole("radio", { name: "The members of its project; with no project, everyone in the workspace" })
       .click();
     await dialog.getByRole("button", { name: "Make the dashboard" }).click();
     await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();

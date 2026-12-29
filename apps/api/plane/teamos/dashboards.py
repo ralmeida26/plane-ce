@@ -15,9 +15,9 @@ they are in.
 A new dashboard starts empty, from a template (dashboard_templates.py) or as a copy of a dashboard the member
 sees, whose widgets it copies; either way it is then theirs to change.
 
-Who (ADR 0041): a dashboard is seen by its owner and, when it is shared, by the members of its project. A shared
-dashboard of no project, which counts across projects (the company's goals, say), is seen by the instance admin
-only, who sees every shared dashboard. Its owner changes
+Who (ADR 0041, 0045): a dashboard is seen by its owner and, when it is shared, by the members of its project. A
+shared dashboard of no project, which counts across projects (the company's goals, say), is seen by everyone in
+the workspace. The instance admin sees every shared dashboard. Its owner changes
 it; an admin of the workspace may change or delete a shared one too, so a dashboard whose owner has left can
 still be kept. Dashboards are not in the audit trail: like saved filters, they are people's own views and change
 none of the company's data.
@@ -43,7 +43,7 @@ NAME_LIMIT, DESCRIPTION_LIMIT, TITLE_LIMIT = 120, 2000, 120
 MAX_DASHBOARDS, MAX_WIDGETS = 50, 40
 NOT_FOUND = (
     "There is no such dashboard, or it is not shared with you: a shared dashboard is seen by the members of its "
-    "project, and one of no project by the instance admin. It may also have been deleted or made private."
+    "project, and one of no project by everyone in the workspace. It may also have been deleted or made private."
 )
 NOT_YOURS = (
     "You may not change this dashboard: only its owner changes it, or an admin of the workspace when it is shared."
@@ -51,7 +51,7 @@ NOT_YOURS = (
 ADMINS_ONLY = "You may not add or change dashboards: only an admin of the workspace does. You read them."
 SHARING_WORDS = {
     Sharing.PRIVATE: "Only me",
-    Sharing.WORKSPACE: "The members of its project; with no project, the instance admin",
+    Sharing.WORKSPACE: "The members of its project; with no project, everyone in the workspace",
 }
 
 
@@ -66,12 +66,12 @@ def seen_by(access):
 
 def shared_with(access):
     """The shared dashboards someone sees beside their own: the instance admin every one, anyone else those of
-    the projects they are a member of. One of no project is the instance admin's alone."""
+    the projects they are a member of and those of no project, which are for everyone in the workspace (ADR 0045)."""
     shared = Q(sharing=Sharing.WORKSPACE)
     if access.edits_chart:
         return shared
     mine = widgets.visible_projects(access.user, access.workspace).values("id")
-    return shared & Q(project_id__in=mine)
+    return shared & (Q(project__isnull=True) | Q(project_id__in=mine))
 
 
 def may_edit(access, dashboard):
