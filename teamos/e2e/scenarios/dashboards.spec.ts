@@ -85,6 +85,12 @@ test("Dashboards: made, shared and arranged, each viewer counting only what they
     });
     expect(joined.status).toBe(201);
 
+    // The member's filter for a project's work items starts on those assigned to them; the admin's on none
+    // (ADR 0043).
+    const properties = `/api/workspaces/${scenario.slug}/projects/${sideId}/user-properties/`;
+    expect((await call(other, "GET", properties)).body.rich_filters).toEqual({ and: [{ assignee_id__in: memberId }] });
+    expect((await call(page, "GET", properties)).body.rich_filters).toEqual({});
+
     // From Plane's sidebar: a new dashboard, shared with the workspace.
     await page
       .getByRole("link", { name: "Dashboards", exact: true })

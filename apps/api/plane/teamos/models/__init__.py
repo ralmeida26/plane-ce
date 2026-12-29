@@ -4,7 +4,7 @@
 """The TeamOS tables, all named teamos_* (teamos/docs/backend.md, "Tables")."""
 
 from .activity import Audit, Notification, NotificationPref, Setting
-from .columns import TableColumns
+from .columns import StartingFilter, TableColumns
 from .dashboards import Dashboard, Widget
 from .fields import Field, FieldOption, FieldValue
 from .flow import EscalationStep, TaskSchedule, TaskTypeTransition

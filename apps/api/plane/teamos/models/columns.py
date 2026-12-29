@@ -25,3 +25,22 @@ class TableColumns(WorkspaceModel):
                 violation_error_message="This person's columns for this project are kept already.",
             ),
         ]
+
+
+class StartingFilter(WorkspaceModel):
+    """That one person's filter for a project's work items was started for them (work_item_filters.py, ADR 0043).
+    The row is what makes it happen once: whoever clears the filter afterwards keeps it cleared. The filter
+    itself is Plane's (its project user properties)."""
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name=PLANE)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name=PLANE)
+
+    class Meta:
+        db_table = "teamos_starting_filter"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "user"],
+                name="teamos_starting_filter_unique",
+                violation_error_message="This person's filter for this project was started already.",
+            ),
+        ]
