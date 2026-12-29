@@ -21,6 +21,8 @@ That is Plane's 13 containers and no more. The Compose project is named `teamos`
    teamos/deploy/build-images.sh dev backend  # only one of them
    ```
 
+   To look at a change to the web app on an installation that is already running, `teamos/deploy/quick-web.sh` is faster: it builds the web app on this machine and copies the built files into the running web container, in about a minute, and fetches nothing from the npm registry (an image build checks every package of the lockfile there, which can take minutes). Reload the page afterwards. The container has its image's files again once it is recreated, so build the image before anything is deployed.
+
 2. Make the env file. `teamos/deploy/plane.env` is ignored by git:
 
    ```bash
