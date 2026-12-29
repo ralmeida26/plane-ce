@@ -40,6 +40,8 @@ export type TeamosPage = {
   also?: string[];
   /** A TeamOS permission the person needs too (an admin of the workspace has every one). */
   permission?: TTeamosPermission;
+  /** Drawn right under Plane's Home, before Plane's other items, and not with the rest. */
+  underHome?: boolean;
 };
 
 /** Whether Plane's own "Stickies" item shows in the sidebar: TeamOS leaves it out (and out of "Customize navigation"). */
@@ -51,8 +53,8 @@ export const TEAMOS_SHOWS_WORKSPACE_MENU = false;
 
 const EVERYONE = [EUserWorkspaceRoles.ADMIN, EUserWorkspaceRoles.MEMBER, EUserWorkspaceRoles.GUEST];
 
-/** The TeamOS pages in Plane's sidebar, in this order, after Plane's own. A feature adds its page here, or to
- * the menu below. */
+/** The TeamOS pages in Plane's sidebar, in this order, after Plane's own; one marked underHome sits right under
+ * Home instead. A feature adds its page here, or to the menu below. */
 export const TEAMOS_SIDEBAR_ITEMS: TeamosPage[] = [
   {
     key: "teamos-notifications",
@@ -69,6 +71,7 @@ export const TEAMOS_SIDEBAR_ITEMS: TeamosPage[] = [
     access: EVERYONE,
     icon: DashboardsOutline,
     exact: false,
+    underHome: true,
   },
   {
     key: "teamos-admin",
@@ -149,12 +152,14 @@ export function useTeamosPages(items: TeamosPage[]) {
 
 /**
  * The TeamOS items of Plane's sidebar menu, drawn with the same list components and the same click
- * behaviour as Plane's own items (SidebarItemBase), so the menu reads as one. One marked line in
- * Plane's components/workspace/sidebar/sidebar-menu-items.tsx renders it.
+ * behaviour as Plane's own items (SidebarItemBase), so the menu reads as one. Plane's
+ * components/workspace/sidebar/sidebar-menu-items.tsx renders it twice, in marked lines: the items that go under
+ * Home (underHome), and the rest after Plane's own.
  */
-export const TeamosSidebarItems = observer(function TeamosSidebarItems() {
+export const TeamosSidebarItems = observer(function TeamosSidebarItems({ underHome = false }: { underHome?: boolean }) {
   const { toggleSidebar, isExtendedSidebarOpened, toggleExtendedSidebar } = useAppTheme();
-  const { slug, pages } = useTeamosPages(TEAMOS_SIDEBAR_ITEMS);
+  const { slug, pages: all } = useTeamosPages(TEAMOS_SIDEBAR_ITEMS);
+  const pages = all.filter(({ item }) => !!item.underHome === underHome);
   // The unread count beside "Notifications", read again each minute and whenever the window comes back.
   const { data: unread } = useSWR(
     slug ? unreadKey(slug) : null,

@@ -104,12 +104,15 @@ export const SidebarMenuItems = observer(function SidebarMenuItems() {
     [workspacePreferences]
   );
 
-  // TEAMOS: begin (no "Workspace" section in the sidebar: only the items above it)
+  // TEAMOS: begin (no "Workspace" section in the sidebar: only the items above it, Dashboards right under Home)
   if (!TEAMOS_SHOWS_WORKSPACE_MENU)
     return (
       <div className="flex w-full flex-col gap-px">
         {filteredStaticNavigationItems.map((item) => (
-          <SidebarItemBase key={`static_${item.key}`} item={item} />
+          <React.Fragment key={`static_${item.key}`}>
+            <SidebarItemBase item={item} />
+            {item.key === "home" && <TeamosSidebarItems underHome />}
+          </React.Fragment>
         ))}
         <TeamosSidebarItems />
       </div>
