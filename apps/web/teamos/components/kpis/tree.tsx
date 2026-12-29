@@ -5,10 +5,10 @@
 
 import { useState } from "react";
 import { Button } from "@makeplane/propel/components/button";
-import { StructureDialog, StructureTable, cell } from "@/teamos/components/structure/common";
+import { StructureDialog } from "@/teamos/components/structure/common";
 import { kpisService } from "@/teamos/services/kpis.service";
 import type { TTeamosGoal, TTeamosGoals, TTeamosKpi, TTeamosKpiLibrary, TTeamosKpiRole } from "@/teamos/types";
-import { HowTag, Marks, RowMenu, attempt } from "./common";
+import { MarkDots, RowMenu, STATE_BAR, attempt } from "./common";
 import { KpiDialog } from "./kpi-dialog";
 import type { TKpiDialog } from "./kpi-dialog";
 
@@ -39,8 +39,12 @@ export function goalRows(library: TTeamosKpiLibrary, goalId: string): TGoalRow[]
   return rows;
 }
 
-/** Under a company goal: one table of its goals for roles, a row a goal with its role, the role's department, how
- * it is marked and this quarter's marks. A goal is edited, archived (it keeps its marks and can be restored) or
+/** A goal's row: its name over its role, the people who have it, and its menu. */
+const ROW = "grid grid-cols-[minmax(0,1fr)_168px_28px] items-center gap-x-4 px-4 py-2.5";
+
+/** Under a company goal: its goals for roles in one tinted list, a row a goal with its role under its name a bar
+ * on its left edge by how the goal is going (STATE_BAR), and a dot for each person who has it, coloured by their
+ * mark this quarter (MarkDots). A goal is edited, archived (it keeps its marks and can be restored) or
  * deleted for good from its row's menu. department: only the rows of that department. */
 export function GoalTable({
   workspaceSlug,
@@ -68,84 +72,89 @@ export function GoalTable({
 
   return (
     <div className="flex flex-col gap-3">
-      <StructureTable
-        head={["Goal", "Role", "Department", "Marked", "Marks", ""]}
-        empty="No goals for a role under this company goal yet."
-      >
-        {rows.map(({ role, department, kpi, archived }) => {
-          const canEdit = library.can_edit && (role ? role.can_edit : true);
-          const another = role
-            ? [{ label: `Add a goal for ${role.name}`, onClick: () => setDialog({ goalId: goal.id, roleId: role.id }) }]
-            : [];
-          if (kpi) {
+      {rows.length === 0 ? (
+        <p className="text-body-sm-regular text-tertiary">No goals for a role under this company goal yet.</p>
+      ) : (
+        <ul
+          aria-label={`Goals for roles under ${goal.name}`}
+          className="divide-y divide-subtle overflow-hidden rounded-md border border-subtle bg-surface-1"
+        >
+          {rows.map(({ role, kpi, archived }) => {
+            const canEdit = library.can_edit && (role ? role.can_edit : true);
+            const another = role
+              ? [
+                  {
+                    label: `Add a goal for ${role.name}`,
+                    onClick: () => setDialog({ goalId: goal.id, roleId: role.id }),
+                  },
+                ]
+              : [];
+            if (kpi) {
+              return (
+                <li key={kpi.id} className={`${ROW} relative`}>
+                  <span
+                    className={`absolute inset-y-0 left-0 w-[3px] bg-current ${STATE_BAR[marked.kpis[kpi.id]?.state ?? "no_marks"]}`}
+                    aria-hidden="true"
+                  />
+                  <div className="flex min-w-0 flex-col">
+                    <span className="text-body-sm-medium text-primary">{kpi.name}</span>
+                    <span className="text-body-xs-regular text-secondary">
+                      {role?.name ?? "No role yet"}
+                      {kpi.person && ` · only ${kpi.person.full_name}`}
+                    </span>
+                  </div>
+                  <MarkDots workspaceSlug={workspaceSlug} people={marked.kpis[kpi.id]?.people} words={marked.marks} />
+                  <span className="flex size-7 items-center justify-center">
+                    {canEdit && (
+                      <RowMenu
+                        label={`Actions for the goal ${kpi.name}`}
+                        items={[
+                          { label: "Edit", onClick: () => setDialog({ kpi }) },
+                          ...another,
+                          {
+                            label: "Archive",
+                            onClick: () =>
+                              void send("post", `items/${kpi.id}/archive/`, `Archived the goal "${kpi.name}".`),
+                          },
+                          { label: "Delete", danger: true, onClick: () => setDoomed(kpi) },
+                        ]}
+                      />
+                    )}
+                  </span>
+                </li>
+              );
+            }
+            if (!archived) return null;
             return (
-              <tr key={kpi.id}>
-                <td className={cell}>
-                  {kpi.name}
-                  {kpi.person && (
-                    <span className="ml-2 text-body-xs-regular text-tertiary">Only {kpi.person.full_name}</span>
-                  )}
-                </td>
-                <td className={cell}>{role?.name ?? "No role yet"}</td>
-                <td className={`${cell} text-secondary`}>{department || "—"}</td>
-                <td className={cell}>
-                  <HowTag measured={kpi.measure != null} how={kpi.how} />
-                </td>
-                <td className={cell}>
-                  <Marks counts={marked.kpis[kpi.id]} words={marked.marks} />
-                </td>
-                <td className={`${cell} w-10`}>
+              <li key={archived.id} className={`${ROW} text-tertiary`}>
+                <div className="flex min-w-0 flex-col">
+                  <span className="text-body-sm-medium">{archived.name}</span>
+                  <span className="text-body-xs-regular">
+                    {role?.name}
+                    {archived.person && ` · only ${archived.person}`}
+                  </span>
+                </div>
+                <span className="text-body-xs-regular">Archived</span>
+                <span className="flex size-7 items-center justify-center">
                   {canEdit && (
                     <RowMenu
-                      label={`Actions for the goal ${kpi.name}`}
+                      label={`Actions for the archived goal ${archived.name}`}
                       items={[
-                        { label: "Edit", onClick: () => setDialog({ kpi }) },
-                        ...another,
                         {
-                          label: "Archive",
+                          label: "Restore",
                           onClick: () =>
-                            void send("post", `items/${kpi.id}/archive/`, `Archived the goal "${kpi.name}".`),
+                            void send("post", `items/${archived.id}/restore/`, `Restored the goal "${archived.name}".`),
                         },
-                        { label: "Delete", danger: true, onClick: () => setDoomed(kpi) },
+                        { label: "Delete", danger: true, onClick: () => setDoomed(archived) },
                       ]}
                     />
                   )}
-                </td>
-              </tr>
+                </span>
+              </li>
             );
-          }
-          if (!archived) return null;
-          return (
-            <tr key={archived.id} className="text-tertiary">
-              <td className={cell}>
-                {archived.name}
-                {archived.person && <span className="ml-2 text-body-xs-regular">Only {archived.person}</span>}
-              </td>
-              <td className={cell}>{role?.name}</td>
-              <td className={cell}>{department}</td>
-              <td className={cell}>
-                <span className="rounded-sm bg-layer-1 px-1.5 py-0.5 text-body-xs-regular">Archived</span>
-              </td>
-              <td className={cell} />
-              <td className={`${cell} w-10`}>
-                {canEdit && (
-                  <RowMenu
-                    label={`Actions for the archived goal ${archived.name}`}
-                    items={[
-                      {
-                        label: "Restore",
-                        onClick: () =>
-                          void send("post", `items/${archived.id}/restore/`, `Restored the goal "${archived.name}".`),
-                      },
-                      { label: "Delete", danger: true, onClick: () => setDoomed(archived) },
-                    ]}
-                  />
-                )}
-              </td>
-            </tr>
-          );
-        })}
-      </StructureTable>
+          })}
+        </ul>
+      )}
       {mayAdd && (
         <div>
           <Button

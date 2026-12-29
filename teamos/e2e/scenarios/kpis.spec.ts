@@ -94,14 +94,15 @@ test("KPIs: three levels of goals, a role's form, a quarter's marks, and who rea
     });
     expect(whole.status).toBe(200);
 
-    // The company goal opens to a table of its goals for roles, each with its department.
+    // The company goal opens to its goals for roles, each with a dot for every person who has it: a ring, and the
+    // person's name, while they have no mark.
     await admin.goto(`/${scenario.slug}/teamos/kpis/?part=goals`);
     const card = admin.getByRole("article", { name: `Growth ${code}` });
     const toggle = card.getByRole("button", { name: `Growth ${code}`, exact: true });
     if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
-    const goalRow = card.getByRole("row").filter({ hasText: `On time ${code}` });
-    await expect(goalRow.getByText(`Delivery ${code}`)).toBeVisible();
-    await expect(goalRow.getByText("By hand")).toBeVisible();
+    const goalRow = card.getByRole("listitem").filter({ hasText: `On time ${code}` });
+    await expect(goalRow.getByRole("link", { name: /· No mark yet$/ })).toBeVisible();
+    await expect(card.getByText("No marks yet")).toBeVisible();
 
     // The admin marks the member: exceeded (2) at 60 and met (1) at 40 weigh 1.6, which is exceeded.
     await admin.goto(`/${scenario.slug}/teamos/kpis/?part=results&person=${me.id}`);

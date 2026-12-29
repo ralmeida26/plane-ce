@@ -300,9 +300,21 @@ class TestMeasuredGoals:
         give(work, quality="exceeded")
         seen = client_for(work["handler"]).get("/api/teamos/workspaces/harbour/goals/").json()["marked"]
         assert seen["quarter"].startswith("Q") and seen["marks"]["not_met"] == "Not met"
-        assert seen["kpis"][work["kpi"]["On time"]] == {"not_met": 0, "met": 1, "exceeded": 0}
-        assert seen["kpis"][work["kpi"]["Quality"]] == {"not_met": 0, "met": 0, "exceeded": 1}
-        assert seen["kpis"][work["kpi"]["Service"]] == {"not_met": 0, "met": 0, "exceeded": 0}
+        # Hugo reads his own marks alone: he is the one person of each goal, by name, with his mark.
+        hugo = seen["kpis"][work["kpi"]["On time"]]["people"][0]["id"]
+        for goal, mark in (("On time", "met"), ("Quality", "exceeded"), ("Service", None)):
+            counts = {key: int(key == mark) for key in ("not_met", "met", "exceeded")}
+            people = [{"id": hugo, "name": "Hugo", "mark": mark}]
+            state = "on_track" if mark else "no_marks"
+            assert seen["kpis"][work["kpi"][goal]] == {**counts, "people": people, "state": state}
+        # Under the company goal he is there once, with the mark of his goals under it together.
+        assert seen["states"]["on_track"] == "On track"
+        (going,) = seen["goals"].values()
+        assert going["state"] == "on_track" and [p["name"] for p in going["people"]] == ["Hugo"]
+        assert going["people"][0]["mark"] in ("met", "exceeded")
+        # An admin has everyone who holds a goal.
+        everyone = client_for(work["admin"]).get("/api/teamos/workspaces/harbour/goals/").json()["marked"]
+        assert len(next(iter(everyone["goals"].values()))["people"]) >= 1
 
 
 @pytest.mark.django_db

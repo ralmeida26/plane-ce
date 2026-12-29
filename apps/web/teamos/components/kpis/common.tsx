@@ -3,12 +3,20 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+import Link from "next/link";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@makeplane/propel/components/menu";
 import { MoreHorizontalOutline } from "@makeplane/propel/icons";
 import { setToast } from "@plane/blocks/toast";
 import { STATE_GROUPS } from "@plane/constants";
 import { toTeamosError } from "@/teamos/services/api.service";
-import type { TTeamosGoal, TTeamosGoalStatus, TTeamosKpiLibrary, TTeamosKpiMark } from "@/teamos/types";
+import type {
+  TTeamosGoal,
+  TTeamosGoalState,
+  TTeamosGoalStatus,
+  TTeamosKpiLibrary,
+  TTeamosKpiMark,
+  TTeamosMarkedPerson,
+} from "@/teamos/types";
 
 export const MARK_WORDS: Record<TTeamosKpiMark, string> = {
   exceeded: "Exceeded",
@@ -42,31 +50,65 @@ export function MarkBadge({
   );
 }
 
-const MARK_TEXT: Record<TTeamosKpiMark, string> = {
+/** The people of a goal, a dot a person: green once they met or exceeded it, red when they did not, a ring while
+ * they have no mark. A dot says who and which mark, and opens the person on the Performance tab. */
+export function MarkDots({
+  workspaceSlug,
+  people,
+  words = MARK_WORDS,
+}: {
+  workspaceSlug: string;
+  people?: TTeamosMarkedPerson[];
+  words?: Record<string, string>;
+}) {
+  if (!people?.length) return <span className="text-body-xs-regular whitespace-nowrap text-tertiary">Nobody yet</span>;
+  return (
+    <ul aria-label="People and their marks" className="flex flex-wrap gap-1.5">
+      {people.map((person) => {
+        const said = `${person.name} · ${person.mark ? (words[person.mark] ?? MARK_WORDS[person.mark]) : "No mark yet"}`;
+        return (
+          <li key={person.id} className="flex">
+            <Link
+              href={`/${workspaceSlug}/teamos/kpis/?part=results&person=${person.id}`}
+              title={said}
+              aria-label={said}
+              className={`size-3 rounded-full hover:opacity-70 ${
+                person.mark ? `bg-current ${DOT_TEXT[person.mark]}` : "border-[1.5px] border-strong"
+              }`}
+            />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+const DOT_TEXT: Record<TTeamosKpiMark, string> = {
   exceeded: "text-success-primary",
-  met: "text-accent-primary",
+  met: "text-success-primary",
   not_met: "text-danger-primary",
 };
 
-/** How many people have each mark, a dot and "1 exceeded" a mark; a mark nobody has is left out, and with no
- * marks at all it says "None yet". */
-export function Marks({
-  counts,
-  words = MARK_WORDS,
-}: {
-  counts?: Record<string, number>;
-  words?: Record<string, string>;
-}) {
-  const given = (["exceeded", "met", "not_met"] as const).filter((key) => (counts?.[key] ?? 0) > 0);
-  if (given.length === 0) return <span className="whitespace-nowrap text-tertiary">None yet</span>;
+const STATE_CLASSES: Record<TTeamosGoalState, string> = {
+  on_track: "border-success-primary text-success-primary",
+  at_risk: "border-warning-primary text-warning-primary",
+  behind: "border-danger-primary text-danger-primary",
+  no_marks: "border-subtle text-tertiary",
+};
+
+/** The bar on the left edge of a goal's row, by how the goal is going: green, amber, red, or grey with no marks. */
+export const STATE_BAR: Record<TTeamosGoalState, string> = {
+  on_track: "text-success-primary",
+  at_risk: "text-warning-primary",
+  behind: "text-danger-primary",
+  no_marks: "text-tertiary opacity-30",
+};
+
+/** How a company goal is going, in a word, from the marks of its people. */
+export function GoalStateBadge({ state, words }: { state: TTeamosGoalState; words: Record<string, string> }) {
   return (
-    <span className="flex flex-wrap gap-x-3 gap-y-0.5 tabular-nums">
-      {given.map((key) => (
-        <span key={key} className="inline-flex items-center gap-1.5 whitespace-nowrap">
-          <span className={`size-2 rounded-full bg-current ${MARK_TEXT[key]}`} aria-hidden="true" />
-          {counts?.[key]} {(words[key] ?? MARK_WORDS[key]).toLowerCase()}
-        </span>
-      ))}
+    <span className={`rounded-full border px-2 py-0.5 text-body-xs-medium whitespace-nowrap ${STATE_CLASSES[state]}`}>
+      {words[state] ?? state}
     </span>
   );
 }

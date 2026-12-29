@@ -1483,13 +1483,21 @@ export type TTeamosGoals = {
   statuses: Record<TTeamosGoalStatus, string>;
   departments: TTeamosDepartmentName[];
   goals: TTeamosGoal[];
-  /** This quarter: how many people have each mark on each individual goal. */
+  /** This quarter, of the people whose marks the reader may read: who has each individual goal and their mark
+   * (kpis, with how many have each mark), and under each company goal everyone with a goal there, once, with the
+   * mark of their goals under it together, and what those add up to (goals). */
   marked: {
     quarter: string;
     marks: Record<TTeamosKpiMark, string>;
-    kpis: Record<string, Record<TTeamosKpiMark, number>>;
+    states: Record<TTeamosGoalState, string>;
+    kpis: Record<string, Record<TTeamosKpiMark, number> & { people: TTeamosMarkedPerson[]; state: TTeamosGoalState }>;
+    goals: Record<string, { state: TTeamosGoalState; people: TTeamosMarkedPerson[] }>;
   };
 };
+/** A person on the Goals tab: their mark of a goal, or of their goals under a company goal; null until marked. */
+export type TTeamosMarkedPerson = { id: string; name: string; mark: TTeamosKpiMark | null };
+/** How a company goal is going, from the marks of its people. */
+export type TTeamosGoalState = "on_track" | "at_risk" | "behind" | "no_marks";
 /** GET …/goals/<id>/ */
 export type TTeamosGoalDetail = {
   can_edit: boolean;

@@ -33,6 +33,7 @@ from .kpis import (
     Forms,
     Results,
     departments_of,
+    mark_of,
     one_at_a_time,
     one_of_ours,
     quarter_in,
@@ -40,6 +41,7 @@ from .kpis import (
     quarter_of,
     seat_of,
     text_in,
+    total_of,
 )
 from .models import GoalStatus, GoalWorkItem, KpiGoal, KpiGroup
 from .permissions import workspace_today
@@ -197,25 +199,43 @@ def listing(access, only_open=False):
 
 
 def marked(access, period=None):
-    """How the individual goals went in a quarter (today's when none is named), for the Goals tab: {quarter, kpis:
-    {individual goal id:
-    {not_met, met, exceeded}}}, the people with each mark, over everyone who has the goal on their form. People
-    are counted, never named. Only the people whose marks the viewer may read are counted (kpis.Seat): everyone for
-    an admin, a line manager's people and themself, or the viewer alone."""
+    """How the goals went in a quarter (today's when none is named), for the Goals tab: {quarter, marks, states,
+    kpis: {individual goal id: {not_met, met, exceeded, people, state}}, goals: {company goal id: {state, people}}}.
+    people is everyone who has the goal on their form, each {id, name, mark} with mark None until they have one;
+    under a company goal a person is there once, with the mark of their goals under it weighted together, and state
+    is what those marks add up to (kpi_widgets.state_of). Only the people whose marks the viewer may read are there
+    (kpis.Seat): everyone for an admin, a line manager's people and themself, or the viewer alone."""
     workspace, rolemap, seat = access.workspace, access.rolemap, seat_of(access)
     year, quarter = period or quarter_of(workspace_today(workspace))
     forms = Forms(workspace, None, (year, quarter))
     results = Results(workspace, rolemap, year, quarter)
-    counts = {}
-    for person in rolemap.active.values():
+    counts, under = {}, {}
+    for person in sorted(rolemap.active.values(), key=lambda p: p["full_name"].lower()):
         if not seat.reads_person(person["id"]):
             continue
+        who = {"id": str(person["id"]), "name": person["full_name"]}
+        mine = {}
         for row in forms.of(person):
             points = results.points(person["id"], row)
-            tally = counts.setdefault(str(row["kpi_id"]), dict.fromkeys(MARK_KEYS, 0))
+            tally = counts.setdefault(str(row["kpi_id"]), {**dict.fromkeys(MARK_KEYS, 0), "people": []})
             if points is not None:
                 tally[MARK_KEYS[points]] += 1
-    return {"quarter": quarter_label(year, quarter), "marks": MARKS, "kpis": counts}
+            tally["people"].append({**who, "mark": MARK_KEYS[points] if points is not None else None})
+            mine.setdefault(str(row["goal"]["id"]), []).append((row["weight"], points))
+        for goal_id, pairs in mine.items():
+            under.setdefault(goal_id, []).append({**who, "mark": mark_of(total_of(pairs))})
+    for tally in counts.values():
+        tally["state"] = kpi_widgets.state_of([p["mark"] for p in tally["people"]])
+    return {
+        "quarter": quarter_label(year, quarter),
+        "marks": MARKS,
+        "states": kpi_widgets.STATES,
+        "kpis": counts,
+        "goals": {
+            goal_id: {"state": kpi_widgets.state_of([p["mark"] for p in people]), "people": people}
+            for goal_id, people in under.items()
+        },
+    }
 
 
 def answer_of(access, period=None):

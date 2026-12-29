@@ -17,7 +17,7 @@ import { RowActions, StructureDialog, StructureTable, cell } from "@/teamos/comp
 import { toTeamosError } from "@/teamos/services/api.service";
 import { goalsKey, kpisKey, kpisService } from "@/teamos/services/kpis.service";
 import type { TTeamosGoal, TTeamosGoalStatus, TTeamosKpiLibrary } from "@/teamos/types";
-import { GOAL_STATUS_WORDS, GoalProgress, GoalRoles, GoalStatusBadge, Marks, RowMenu, attempt } from "./common";
+import { GOAL_STATUS_WORDS, GoalProgress, GoalStateBadge, GoalStatusBadge, MarkDots, RowMenu, attempt } from "./common";
 import { GoalTable, goalRows } from "./tree";
 
 type TDialog = { kind: "edit"; goal?: TTeamosGoal } | { kind: "status"; goal: TTeamosGoal } | null;
@@ -304,17 +304,16 @@ function GoalDetail({ workspaceSlug, goalId, onBack }: { workspaceSlug: string; 
   );
 }
 
-/** The columns of a company goal's row, and of the headings above the rows. */
-const COLUMNS = "grid grid-cols-[16px_minmax(0,1fr)_100px_210px_64px_190px] items-center gap-x-4";
 const ALL = "";
 const chip = (on: boolean) =>
   `rounded-full border px-3 py-1 text-body-xs-medium ${
     on ? "border-strong bg-layer-2 text-primary" : "border-subtle text-secondary hover:bg-layer-1"
   }`;
 
-/** Goals › Goals: a row a company goal, with its target date, how far its linked work items are, how many goals
- * for roles it has and how many people have each mark this quarter. A row opens to one table of its goals for
- * roles (tree.tsx). Whoever does not see everyone's goals has only the company goals they have a goal under.
+/** Goals › Goals: a row a company goal, with its target date, a dot for each person with a goal under it, coloured
+ * by their mark this quarter, and what those marks add up to in a word (On track, At risk, Behind). No counts or
+ * percentages: a dot says who it is and opens them on Performance. A row opens to its goals for roles
+ * (tree.tsx). Whoever does not see everyone's goals has only the company goals they have a goal under.
  * Department, above the rows, keeps only that department's goals, and the company goals it
  * has a part in. The actions of a row are in its menu. The instance admin or an admin of the workspace changes
  * them. */
@@ -397,99 +396,67 @@ export function KpiGoals({
         </p>
       )}
       {shown.length > 0 && (
-        <div className="overflow-x-auto">
-          <div className="min-w-[920px] divide-y divide-subtle rounded-md border border-subtle">
-            <div className="flex items-center gap-2 bg-layer-1 py-2 pr-2 pl-4 text-body-xs-medium text-tertiary">
-              <div className={`${COLUMNS} min-w-0 flex-1`}>
-                <span />
-                <span>Company goal</span>
-                <span>Target</span>
-                <span>Linked work items</span>
-                <span>For roles</span>
-                <span>Marks in {data.marked.quarter}</span>
-              </div>
-              <span className="size-7 flex-shrink-0" />
-            </div>
-            {shown.map(({ goal, rows }, n) => {
-              const open = isOpen(goal.id, n);
-              const goals = rows.filter((row) => row.kpi);
-              const counts: Record<string, number> = {};
-              for (const row of goals) {
-                for (const [mark, count] of Object.entries(data.marked.kpis[row.kpi?.id ?? ""] ?? {})) {
-                  counts[mark] = (counts[mark] ?? 0) + count;
-                }
-              }
-              return (
-                <article key={goal.id} aria-label={goal.name}>
-                  <div className="flex items-center gap-2 py-1 pr-2 pl-4 hover:bg-layer-1">
-                    <button
-                      type="button"
-                      aria-expanded={open}
-                      aria-label={goal.name}
-                      className={`${COLUMNS} min-h-12 min-w-0 flex-1 py-1.5 text-left text-body-sm-regular text-primary`}
-                      onClick={() => setOpened({ ...opened, [goal.id]: !open })}
-                    >
-                      <ChevronRightOutline
-                        className={`size-4 text-tertiary transition-transform ${open ? "rotate-90" : ""}`}
-                        aria-hidden="true"
-                      />
-                      <span className="flex min-w-0 flex-col">
-                        <span className="flex min-w-0 items-center gap-2">
-                          <span className="truncate text-body-md-medium">{goal.name}</span>
-                          {goal.status !== "open" && <GoalStatusBadge status={goal.status} />}
-                        </span>
-                        {goal.description && (
-                          <span className={`text-body-xs-regular text-secondary ${open ? "" : "truncate"}`}>
-                            {goal.description}
-                          </span>
-                        )}
+        <div className="flex flex-col gap-2">
+          {shown.map(({ goal, rows }, n) => {
+            const open = isOpen(goal.id, n);
+            const going = data.marked.goals[goal.id];
+            return (
+              <article key={goal.id} aria-label={goal.name} className="rounded-lg border border-subtle bg-layer-1">
+                <div className="flex items-center gap-4 px-3 py-3">
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    aria-label={goal.name}
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    onClick={() => setOpened({ ...opened, [goal.id]: !open })}
+                  >
+                    <ChevronRightOutline
+                      className={`size-4 flex-shrink-0 text-tertiary transition-transform ${open ? "rotate-90" : ""}`}
+                      aria-hidden="true"
+                    />
+                    <span className="flex min-w-0 flex-col">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="truncate text-body-md-medium text-primary">{goal.name}</span>
+                        {goal.status !== "open" && <GoalStatusBadge status={goal.status} />}
                       </span>
-                      <span className={goal.target_date ? "tabular-nums" : "text-tertiary"}>
-                        {goal.target_date ? day(goal.target_date) : "No date"}
+                      <span className="text-body-xs-regular text-secondary">
+                        {goal.target_date ? `Due ${day(goal.target_date)}` : "No target date"}
                       </span>
-                      <span className="min-w-0">
-                        {goal.progress.percent == null && goal.progress.hidden === 0 ? (
-                          <span className="text-tertiary">None linked</span>
-                        ) : (
-                          <GoalProgress progress={goal.progress} />
-                        )}
-                      </span>
-                      <span className="tabular-nums">{plural(goals.length, "goal")}</span>
-                      <Marks counts={counts} words={data.marked.marks} />
-                    </button>
-                    <RowMenu
-                      label={`Actions for the company goal ${goal.name}`}
-                      items={[
-                        { label: "Work items and roles", onClick: () => onOpen(goal.id) },
-                        ...(data.can_edit ? [{ label: "Edit", onClick: () => setDialog({ kind: "edit", goal }) }] : []),
-                      ]}
+                    </span>
+                  </button>
+                  <div className="w-[168px] flex-shrink-0">
+                    <MarkDots workspaceSlug={workspaceSlug} people={going?.people} words={data.marked.marks} />
+                  </div>
+                  <div className="flex w-[112px] flex-shrink-0">
+                    <GoalStateBadge state={going?.state ?? "no_marks"} words={data.marked.states} />
+                  </div>
+                  <RowMenu
+                    label={`Actions for the company goal ${goal.name}`}
+                    items={[
+                      { label: "Work items and roles", onClick: () => onOpen(goal.id) },
+                      ...(data.can_edit ? [{ label: "Edit", onClick: () => setDialog({ kind: "edit", goal }) }] : []),
+                    ]}
+                  />
+                </div>
+                {open && (
+                  <div className="flex flex-col gap-3 pr-11 pb-4 pl-10">
+                    {goal.description && <p className="text-body-xs-regular text-secondary">{goal.description}</p>}
+                    <GoalTable
+                      workspaceSlug={workspaceSlug}
+                      library={library}
+                      goal={goal}
+                      rows={rows}
+                      marked={data.marked}
+                      onChanged={(next) => {
+                        onChanged(next);
+                        void mutate();
+                      }}
                     />
                   </div>
-                  {open && (
-                    <div className="flex flex-col gap-3 pt-1 pr-11 pb-4 pl-12">
-                      {goal.roles.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-2 text-body-xs-regular text-secondary">
-                          <span>Work items by role</span>
-                          <GoalRoles roles={goal.roles} />
-                        </div>
-                      )}
-                      <GoalTable
-                        workspaceSlug={workspaceSlug}
-                        library={library}
-                        goal={goal}
-                        rows={rows}
-                        marked={data.marked}
-                        onChanged={(next) => {
-                          onChanged(next);
-                          void mutate();
-                        }}
-                      />
-                    </div>
-                  )}
-                </article>
-              );
-            })}
-          </div>
+                )}
+              </article>
+            );
+          })}
         </div>
       )}
       <GoalDialogs workspaceSlug={workspaceSlug} dialog={dialog} onClose={() => setDialog(null)} onChanged={changed} />
