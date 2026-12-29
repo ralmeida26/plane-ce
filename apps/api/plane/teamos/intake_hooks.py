@@ -419,6 +419,8 @@ def hook_dict(request, hook):
         "pulled_at": hook.pulled_at,
         "pull_error": hook.pull_error,
         "pull_since": (hook.pull_state or {}).get("since"),
+        # The last pull stopped part-way through a long source: the next one goes on from there.
+        "pull_more": intake_sources.more_to_read(hook),
         "url": address(request, hook),
         "secret_hint": hook.secret_hint,
         "secret_made_at": hook.secret_made_at,

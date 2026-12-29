@@ -497,6 +497,8 @@ export type TTeamosHook = {
   pulled_at: string | null;
   pull_error: string | null;
   pull_since: string | null;
+  /** The last pull stopped part-way through a long source: the next one goes on from there. */
+  pull_more: boolean;
   /** Where another system sends its deliveries. */
   url: string;
   /** The secret's last four characters. */
@@ -552,11 +554,69 @@ export type TTeamosHookInput = {
   pending_verification?: null;
 };
 
-/** POST …/hooks/<id>/pull/: what one pull did. */
+/** POST …/hooks/<id>/pull/: what one pull did. more: it read one part of a long source; the next pull goes on. */
 export type TTeamosHookPullResult = {
   counts: Record<TTeamosDeliveryResult, number>;
   pages: number;
   error: string | null;
+  more: boolean;
+};
+
+/** A file as the API takes a table (apps/api/plane/teamos/intake_csv.py): a CSV, or the zip it was exported in,
+ * as base64; saved: the day the file was last saved, which says what year a date without one is of. */
+export type TTeamosCsvFile = { name: string; content: string; saved: string };
+
+/** A column of a table's file: what its rows hold, and what it would fill ("field": a field of the template). */
+export type TTeamosCsvColumn = {
+  name: string;
+  filled: number;
+  samples: string[];
+  is_date: boolean;
+  /** The samples as dates, as they will be kept; empty when the column is not all dates. */
+  read_as: (string | null)[];
+  /** Its different values, each with the project's state of that name or the group a new one would get; null when
+   * it has too many to be states. */
+  values: { value: string; rows: number; state: string | null; group: string }[] | null;
+  to: string;
+  field: { key: string; label: string; type: string; known: boolean };
+};
+
+/** POST …/hooks/csv/ with the file alone: how it reads, and what a plan may choose from. Nothing is made. */
+export type TTeamosCsvReading = {
+  file: string;
+  title: string;
+  rows: number;
+  year: number;
+  columns: TTeamosCsvColumn[];
+  found_by: string[];
+  names: { hook: string; template: string };
+  parts: { key: string; label: string }[];
+  field_types: { key: string; label: string }[];
+  groups: string[];
+  states: { name: string; group: string }[];
+  part: number;
+};
+
+/** What to make of a table: where each column goes, what a row is found again by, and the group of each new state. */
+export type TTeamosCsvPlan = {
+  hook: string;
+  template: string;
+  columns: { name: string; to: string; key: string; label: string; type: string }[];
+  found_by: string[];
+  states: { name: string; group: string }[];
+};
+
+/** POST …/hooks/csv/ with a plan: the hook made for the table, and how many of each thing were made. */
+export type TTeamosCsvSetup = { hook: TTeamosHook; made: Record<string, number>; already: Record<string, number> };
+
+/** POST …/hooks/<id>/csv/: what one part of a file's rows did. more: the next request goes on at "next". */
+export type TTeamosCsvRows = {
+  rows: number;
+  start: number;
+  next: number;
+  more: boolean;
+  counts: Record<TTeamosDeliveryResult, number>;
+  refused: { row: number; reason: string }[];
 };
 
 /** A hook with its secret: the answer that adds one or makes a new secret, the only time the secret is shown. */

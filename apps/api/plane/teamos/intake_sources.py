@@ -429,6 +429,12 @@ def with_since(value, since):
     return value
 
 
+def more_to_read(hook):
+    """Whether the hook's last pull stopped at MAX_PAGES with more of the source to read: the next pull goes on
+    from there (the cursor it kept), and until then the work items are those of the source's first part only."""
+    return bool((hook.pull_state or {}).get("cursor"))
+
+
 def pull_pages(hook):
     """Yield (records, state) for each page the source gives, at most MAX_PAGES. state is what the next pull
     starts from, once every record before it is handled."""

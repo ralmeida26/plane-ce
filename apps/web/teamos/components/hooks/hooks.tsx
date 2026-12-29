@@ -6,7 +6,7 @@
 /**
  * A project's inbound webhooks, in Plane's project settings ("Hooks", after Templates): the list, the hook's form
  * with its mapping, the secret shown once, and the confirmations for a new secret and a removal. The hook's own
- * page, with its delivery log, is hook.tsx.
+ * page, with its delivery log, is hook.tsx; a table imported from a CSV file, table.tsx.
  */
 
 import { useState } from "react";
@@ -35,6 +35,7 @@ import { PageError } from "@/teamos/components/page-error";
 import { RowActions, StructureDialog, StructureTable, cell } from "@/teamos/components/structure/common";
 import { toTeamosError } from "@/teamos/services/api.service";
 import { TeamosHooksService } from "@/teamos/services/hooks.service";
+import { ImportTableButton } from "./table";
 import type {
   TTeamosDeliveryResult,
   TTeamosHook,
@@ -566,6 +567,12 @@ export function TeamosProjectHooks({ workspaceSlug, projectId }: { workspaceSlug
           <ImportButton
             what="hooks"
             onImport={(file) => setupFileService.intoProject(workspaceSlug, projectId, "hooks", file)}
+            onDone={() => void mutate()}
+          />
+          <ImportTableButton
+            workspaceSlug={workspaceSlug}
+            projectId={projectId}
+            projectName={data.project.name}
             onDone={() => void mutate()}
           />
           <Button variant="primary" size="sm" stretch="auto" label="Add a hook" onClick={actions.add} />

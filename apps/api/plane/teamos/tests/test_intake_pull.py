@@ -2,12 +2,18 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """A hook's pulls (intake_pull.py): "Pull now" reads what changed in the source since the last pull, and a pull
-from the start reads every record again, which makes what is missing and updates the rest."""
+from the start reads every record again, which makes what is missing and updates the rest. A source longer than
+one pull reads is read a part at a time, to its end."""
 
+from urllib.parse import parse_qs, urlsplit
+
+import psycopg
 import pytest
+from django.db import connection, transaction
+from django.utils import timezone
 
 from plane.db.models import Issue, ProjectMember
-from plane.teamos import intake_sources
+from plane.teamos import intake_pull, intake_sources
 from plane.teamos.models import Audit, FieldValue, IntakeHook
 
 from .harbour import client_for
@@ -103,3 +109,126 @@ class TestPullFromTheStart:
         hook = pulling(claims)
         assert pull(claims, hook, who="handler", from_start=True).status_code == 403
         assert source["asked"] == []
+
+
+NONE = {"created": 0, "updated": 0, "refused": 0, "ignored": 0}
+
+
+@pytest.fixture
+def long_source(monkeypatch):
+    """A source of three records that answers one a page, with the next page's place, read by pulls of two pages
+    at most: a pull leaves the third record for the next one. Like `source`, it gives nothing to a pull that
+    names a time. With "down" it cannot be read."""
+    there = {
+        "records": [ALERT, again(ALERT, id="A-18", title="Fan failing on web-2"), again(ALERT, id="A-19")],
+        "asked": [],
+        "down": False,
+    }
+
+    def fetch_json(method, address, headers, body=None):
+        there["asked"].append(address)
+        if there["down"]:
+            raise intake_sources.SourceError("alerts.example.com did not answer: ConnectTimeout.")
+        asked = parse_qs(urlsplit(address).query, keep_blank_values=True)
+        if asked["since"][0]:
+            return {"alerts": [], "next": None}
+        page = int(asked.get("page", ["0"])[0])
+        return {"alerts": there["records"][page : page + 1], "next": page + 1 if page + 1 < 3 else None}
+
+    monkeypatch.setattr(intake_sources, "fetch_json", fetch_json)
+    monkeypatch.setattr(intake_sources, "MAX_PAGES", 2)
+    return there
+
+
+def long_pulling(claims):
+    """A hook that pulls the long source every hour."""
+    paged = {"url": SOURCE, "records_path": "alerts", "cursor_path": "next", "cursor_param": "page"}
+    hook, _ = made(claims, pull={**paged, "every_minutes": 60})
+    return hook
+
+
+def shown(claims, hook):
+    return client_for(claims["head"]).get(f"{url(claims)}{hook['id']}/").json()["hook"]
+
+
+@pytest.mark.django_db
+class TestALongSource:
+    def test_a_pull_reads_a_part_and_says_there_is_more(self, claims, long_source):
+        hook = long_pulling(claims)
+        first = pull(claims, hook).json()
+        assert (first["counts"], first["pages"], first["more"]) == ({**NONE, "created": 2}, 2, True)
+        assert shown(claims, hook)["pull_more"] is True
+        second = pull(claims, hook).json()
+        assert (second["counts"], second["pages"], second["more"]) == ({**NONE, "created": 1}, 1, False)
+        assert shown(claims, hook)["pull_more"] is False
+        assert sorted(Issue.objects.values_list("external_id", flat=True)) == ["A-17", "A-18", "A-19"]
+        # Read to its end: the pulls after it read what changed since.
+        assert pull(claims, hook).json() == {"counts": NONE, "pages": 1, "error": None, "more": False}
+        assert parse_qs(urlsplit(long_source["asked"][-1]).query)["since"][0]
+
+    def test_from_the_start_the_next_pulls_go_on_to_the_source_s_end(self, claims, long_source):
+        """One request is one pull, so one part: whoever asks pulls again while the answer says more."""
+        hook = long_pulling(claims)
+        pull(claims, hook)
+        assert pull(claims, hook).json()["more"] is False
+        first = pull(claims, hook, from_start=True).json()
+        assert (first["counts"], first["more"]) == ({**NONE, "updated": 2}, True)
+        second = pull(claims, hook).json()
+        assert (second["counts"], second["more"]) == ({**NONE, "updated": 1}, False)
+        said = list(Audit.objects.filter(action="hook_pulled").order_by("created_at").values_list("summary", flat=True))
+        assert said[-2] == (
+            'Pulled the hook "Monitoring" of the Claims project from its start: 2 updated; the source has more, '
+            "left for the next pull"
+        )
+        assert said[-1] == 'Pulled the hook "Monitoring" of the Claims project: 1 updated'
+
+    def test_the_job_goes_on_at_its_next_run_whatever_the_hook_s_minutes(self, claims, long_source):
+        """Without this a long source pulled every hour took an hour for each part after the first."""
+        hook = long_pulling(claims)
+        assert pull(claims, hook).json()["more"] is True
+        row = IntakeHook.objects.get(id=hook["id"])
+        assert intake_pull.due(row, timezone.now())
+        assert intake_pull.pull_due(claims["ws"], None) == {"Monitoring": {**NONE, "created": 1}}
+        row.refresh_from_db()
+        # Read to its end: due every hour again.
+        assert not intake_pull.due(row, timezone.now())
+        assert intake_pull.pull_due(claims["ws"], None) == {}
+        assert len(long_source["asked"]) == 3
+
+    def test_a_source_that_cannot_be_read_waits_for_its_minutes(self, claims, long_source):
+        hook = long_pulling(claims)
+        assert pull(claims, hook).json()["more"] is True
+        long_source["down"] = True
+        stopped = pull(claims, hook).json()
+        assert stopped["error"] == "alerts.example.com did not answer: ConnectTimeout."
+        assert stopped["more"] is False
+        row = IntakeHook.objects.get(id=hook["id"])
+        assert not intake_pull.due(row, timezone.now())
+        assert intake_pull.pull_due(claims["ws"], None) == {}
+        # It kept its place: once the source answers, the pull goes on from there.
+        long_source["down"] = False
+        assert pull(claims, hook).json()["counts"] == {**NONE, "created": 1}
+
+    def test_a_pull_goes_on_from_where_another_stopped(self, claims, long_source):
+        """A pull that waited for another reads the hook's place again, not the one it knew before."""
+        hook = long_pulling(claims)
+        before = IntakeHook.objects.get(id=hook["id"])
+        assert pull(claims, hook).json()["more"] is True
+        with transaction.atomic():
+            assert intake_pull.hold(before) is True
+            result = intake_pull.pull_hook(before)
+        assert (result["counts"], result["more"]) == ({**NONE, "created": 1}, False)
+        assert len(long_source["asked"]) == 3
+
+    def test_the_job_leaves_a_hook_that_is_being_pulled(self, claims, long_source):
+        """The other pull is another connection's: a test's own pulls share one transaction, so one lock."""
+        hook = long_pulling(claims)  # never pulled yet, so due
+        other = psycopg.connect(**connection.get_connection_params())
+        try:
+            other.execute("SELECT pg_advisory_lock(%s, hashtext(%s))", (intake_pull.PULL_LOCK, hook["id"]))
+            assert intake_pull.pull_due(claims["ws"], None) == {}
+            assert long_source["asked"] == []
+            other.execute("SELECT pg_advisory_unlock(%s, hashtext(%s))", (intake_pull.PULL_LOCK, hook["id"]))
+            assert intake_pull.pull_due(claims["ws"], None) == {"Monitoring": {**NONE, "created": 2}}
+        finally:
+            other.close()

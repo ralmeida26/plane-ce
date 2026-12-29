@@ -8,6 +8,9 @@
  * secret or a signature), the credentials it fetches with, and what it pulls on a schedule, with "Pull now",
  * "Pull everything again" (the source from its beginning) and Notion's verification token. The settings are apps/api/plane/teamos/intake_sources.py's; keys and credentials
  * are write-only: the page says whether they are set, never what they are.
+ *
+ * One request pulls one part of a long source (apps/api/plane/teamos/intake_pull.py: "more"), so both buttons ask
+ * again until the source's end and say how far they are.
  */
 
 import { useState } from "react";
@@ -24,6 +27,7 @@ import { renderFormattedDate } from "@plane/utils";
 import { StructureDialog } from "@/teamos/components/structure/common";
 import { toTeamosError } from "@/teamos/services/api.service";
 import type {
+  TTeamosDeliveryResult,
   TTeamosHook,
   TTeamosHookAdapter,
   TTeamosHookInput,
@@ -509,6 +513,29 @@ export function SourceDialog({
 }
 
 // ---- on the hook's page ----------------------------------------------------------------------------------------
+/** The pulls one click makes of a long source, at most: the pulls on a schedule read what is left after them. */
+const MOST_PULLS = 50;
+
+const recordsOf = (result: TTeamosHookPullResult) => Object.values(result.counts).reduce((sum, n) => sum + n, 0);
+
+/** Two pulls as one: their counts and pages added up, with the later one's error and whether more is left. */
+function together(first: TTeamosHookPullResult, next: TTeamosHookPullResult): TTeamosHookPullResult {
+  const counts = { ...first.counts };
+  for (const key of Object.keys(next.counts) as TTeamosDeliveryResult[])
+    counts[key] = (counts[key] ?? 0) + next.counts[key];
+  return { counts, pages: first.pages + next.pages, error: next.error, more: next.more };
+}
+
+/** How far a pull of several parts is, while it runs. */
+function PullProgress({ read }: { read: number | null }) {
+  if (read === null) return null;
+  return (
+    <p role="status" className="text-body-sm-regular text-secondary">
+      Reading the source: {read.toLocaleString()} records so far. Keep this page open.
+    </p>
+  );
+}
+
 function adapterWords(data: TTeamosHooks, hook: TTeamosHook) {
   return data.adapters.find((a) => a.key === hook.adapter)?.label ?? hook.adapter;
 }
@@ -542,6 +569,8 @@ export function HookSource({
   const [editing, setEditing] = useState(false);
   const [opened, setOpened] = useState<boolean | null>(null);
   const [pulling, setPulling] = useState(false);
+  /** The records read so far by a pull that takes several requests; null when none is running. */
+  const [read, setRead] = useState<number | null>(null);
   const [startingOver, setStartingOver] = useState(false);
   const { mutate } = useSWRConfig();
   const reloadLog = () =>
@@ -555,30 +584,62 @@ export function HookSource({
 
   /** What a pull did, as a toast. A source that could not be read is the pull's own answer, not a refusal. */
   const say = (result: TTeamosHookPullResult) => {
-    if (result.error) return setToast({ type: "error", title: "The pull stopped", message: result.error });
     const done = Object.entries(result.counts)
       .filter(([, n]) => n)
       .map(([key, n]) => `${n} ${key}`)
       .join(", ");
-    setToast({ type: "success", title: "Pulled", message: done || "Nothing new." });
+    if (result.error) {
+      const message = done ? `${result.error} Before that: ${done}.` : result.error;
+      return setToast({ type: "error", title: "The pull stopped", message });
+    }
+    // Only after MOST_PULLS requests: the source is longer still.
+    const left = result.more ? ". The source has more: the next pulls go on from there." : "";
+    setToast({ type: "success", title: "Pulled", message: done ? `${done}${left}` : "Nothing new." });
+  };
+
+  /**
+   * Pull until the source's end. One request reads one part of a long source and says there is more, so this asks
+   * again, and shows how far it is. A refusal of the first request is thrown; a later one that fails ends the pull
+   * with its reason and what the parts before it did.
+   */
+  const pullToTheEnd = async (fromStart: boolean): Promise<TTeamosHookPullResult> => {
+    // One part after another, never two at once: each goes on from where the one before it stopped.
+    const goOn = async (all: TTeamosHookPullResult, part: number): Promise<TTeamosHookPullResult> => {
+      if (!all.more || all.error || part >= MOST_PULLS) return all;
+      setRead(recordsOf(all));
+      let next: TTeamosHookPullResult;
+      try {
+        next = await hooksService.pull(workspaceSlug, projectId, hook.id);
+      } catch (failure) {
+        return { ...all, error: toTeamosError(failure).message };
+      }
+      return goOn(together(all, next), part + 1);
+    };
+    setPulling(true);
+    try {
+      return await goOn(await hooksService.pull(workspaceSlug, projectId, hook.id, fromStart), 1);
+    } finally {
+      setRead(null);
+      setPulling(false);
+    }
   };
 
   const pullNow = async () => {
-    setPulling(true);
     try {
-      say(await hooksService.pull(workspaceSlug, projectId, hook.id));
+      say(await pullToTheEnd(false));
     } catch (failure) {
       setToast({ type: "error", title: "Not pulled", message: toTeamosError(failure).message });
-    } finally {
-      setPulling(false);
     }
     await Promise.all([refresh(), reloadLog()]);
   };
 
   // A refusal is thrown to the dialog, which shows the reason and stays open.
   const pullEverything = async () => {
-    say(await hooksService.pull(workspaceSlug, projectId, hook.id, true));
-    void Promise.all([refresh(), reloadLog()]);
+    try {
+      say(await pullToTheEnd(true));
+    } finally {
+      void Promise.all([refresh(), reloadLog()]);
+    }
   };
 
   const verified = async () => {
@@ -636,6 +697,8 @@ export function HookSource({
             />
           </div>
         </div>
+
+        {!startingOver && <PullProgress read={read} />}
 
         {hook.pending_verification_token && (
           <div role="status" className="flex flex-col gap-2 rounded-md border border-subtle bg-layer-1 p-3">
@@ -723,6 +786,7 @@ export function HookSource({
                 <span>
                   {hook.pulled_at ? when(hook.pulled_at) : "Not yet"}
                   {hook.pull_since ? ` · read up to ${when(hook.pull_since)}` : ""}
+                  {hook.pull_more ? " · a part of the source so far: the next pull goes on from there" : ""}
                 </span>
                 {hook.pull_error && <span className="text-danger-primary">{hook.pull_error}</span>}
               </dd>
@@ -743,9 +807,13 @@ export function HookSource({
           </p>
           <p className="text-body-sm-regular text-secondary">
             Each record updates the work item made for it, or makes one where there is none: a record that was refused
-            before, or one whose work item was deleted. A long source takes several pulls: this one reads the first
-            part, and the next pulls go on from there.
+            before, or one whose work item was deleted.
           </p>
+          <p className="text-body-sm-regular text-secondary">
+            A long source is read a part at a time, to its end: that can take a few minutes, so keep this page open. If
+            you leave before the end, the next pulls go on from where it stopped.
+          </p>
+          <PullProgress read={read} />
         </StructureDialog>
       </div>
     </Collapsible>

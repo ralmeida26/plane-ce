@@ -36,6 +36,7 @@ import type { TTeamosDeliveries, TTeamosDelivery, TTeamosDeliveryDetail, TTeamos
 import { HookExample, WhatGoesWhere, whatItDoes } from "./example";
 import { RESULT_BADGES, RESULT_LABELS, copy, hooksService, useHookActions, useHooks, when } from "./hooks";
 import { HookSource } from "./source";
+import { ImportFileButton } from "./table";
 
 const ALL = "all";
 const PAGE = 50;
@@ -390,6 +391,15 @@ export function TeamosHookPage({
             )}
           </div>
           <div className="flex flex-wrap gap-2">
+            {/* A file's rows are plain records, as a hook that reads JSON takes them. */}
+            {hook.adapter === "json" && (
+              <ImportFileButton
+                workspaceSlug={workspaceSlug}
+                projectId={projectId}
+                hook={hook}
+                onDone={() => void mutate()}
+              />
+            )}
             <Button variant="secondary" size="sm" stretch="auto" label="Edit" onClick={() => actions.edit(hook)} />
             <Button
               variant="secondary"

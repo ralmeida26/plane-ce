@@ -14,6 +14,7 @@ from .admin import AdminSetup
 from .setup_file import DashboardFile, DashboardsFile, GoalsFile, HooksFile, OrgFile, StatesFile, TemplatesFile
 from .dashboards import DashboardDetail, DashboardList, WidgetData, WidgetDetail, WidgetItems, WidgetList
 from .intake_hooks import HookDeliveries, HookDelivery, HookDeliveryDetail, HookDetail, HookList, HookSecret
+from .intake_csv import TableRows, TableSetup
 from .intake_pull import HookPull
 from .linear_runs import LinearImportState, LinearTeams, LinearUntie
 from .notify import NotificationPrefs, Notifications, NotificationsRead
@@ -186,6 +187,17 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/hooks/<uuid:hook_id>/pull/",
         HookPull.as_view(),
         name="teamos-hook-pull",
+    ),
+    # A table from a file (intake_csv.py): how a CSV reads and what it needs made, then its rows through a hook
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/hooks/csv/",
+        TableSetup.as_view(),
+        name="teamos-hook-table",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/hooks/<uuid:hook_id>/csv/",
+        TableRows.as_view(),
+        name="teamos-hook-table-rows",
     ),
     path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/hooks/<uuid:hook_id>/deliveries/",
