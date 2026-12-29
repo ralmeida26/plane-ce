@@ -17,8 +17,8 @@ import { RowActions, StructureDialog, StructureTable, cell } from "@/teamos/comp
 import { toTeamosError } from "@/teamos/services/api.service";
 import { goalsKey, kpisKey, kpisService } from "@/teamos/services/kpis.service";
 import type { TTeamosGoal, TTeamosGoalStatus, TTeamosKpiLibrary } from "@/teamos/types";
-import { GOAL_STATUS_WORDS, GoalProgress, GoalRoles, GoalStatusBadge, RowMenu, attempt } from "./common";
-import { GoalTree } from "./tree";
+import { GOAL_STATUS_WORDS, GoalProgress, GoalRoles, GoalStatusBadge, Marks, RowMenu, attempt } from "./common";
+import { GoalTable, goalRows } from "./tree";
 
 type TDialog = { kind: "edit"; goal?: TTeamosGoal } | { kind: "status"; goal: TTeamosGoal } | null;
 const NEW_GOAL = { name: "", description: "", target: "" };
@@ -235,15 +235,9 @@ function GoalDetail({ workspaceSlug, goalId, onBack }: { workspaceSlug: string; 
       </div>
 
       <section aria-labelledby="goal-roles" className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1">
-          <h3 id="goal-roles" className="text-body-md-medium text-primary">
-            Roles involved
-          </h3>
-          <p className="text-body-sm-regular text-secondary">
-            The roles of the people its work items are assigned to, and of whoever created them. Cancelled work items
-            are not counted.
-          </p>
-        </div>
+        <h3 id="goal-roles" className="text-body-md-medium text-primary">
+          Roles involved
+        </h3>
         <StructureTable
           head={["Role", "Department", "People", "Work items", "Completed", "How"]}
           empty="No role is involved yet: link work items to this goal."
@@ -310,10 +304,20 @@ function GoalDetail({ workspaceSlug, goalId, onBack }: { workspaceSlug: string; 
   );
 }
 
-/** Goals › Goals: the three levels in one tree. A company goal is a card that opens: its target date, how far its
- * linked work items are, its department goals (each with its departments) and under those the individual goals,
- * each "By hand" or "Automatic", with how many people have each mark this quarter. The actions of a row are in
- * its menu. A line manager or an admin changes them. */
+/** The columns of a company goal's row, and of the headings above the rows. */
+const COLUMNS = "grid grid-cols-[16px_minmax(0,1fr)_100px_210px_64px_190px] items-center gap-x-4";
+const ALL = "";
+const chip = (on: boolean) =>
+  `rounded-full border px-3 py-1 text-body-xs-medium ${
+    on ? "border-strong bg-layer-2 text-primary" : "border-subtle text-secondary hover:bg-layer-1"
+  }`;
+
+/** Goals › Goals: a row a company goal, with its target date, how far its linked work items are, how many goals
+ * for roles it has and how many people have each mark this quarter. A row opens to one table of its goals for
+ * roles (tree.tsx). Whoever does not see everyone's goals has only the company goals they have a goal under.
+ * Department, above the rows, keeps only that department's goals, and the company goals it
+ * has a part in. The actions of a row are in its menu. The instance admin or an admin of the workspace changes
+ * them. */
 export function KpiGoals({
   workspaceSlug,
   library,
@@ -331,6 +335,7 @@ export function KpiGoals({
   const { mutate: refresh } = useSWRConfig();
   const [dialog, setDialog] = useState<TDialog>(null);
   const [opened, setOpened] = useState<Record<string, boolean>>({});
+  const [department, setDepartment] = useState(ALL);
   const changed = async () => {
     await mutate();
     await refresh(kpisKey(workspaceSlug));
@@ -345,12 +350,38 @@ export function KpiGoals({
     );
   }
   if (!data) return <p className="text-body-sm-regular text-tertiary">Reading the goals…</p>;
+  const every = data.goals.map((goal) => ({ goal, rows: goalRows(library, goal.id) }));
+  const departments = [...new Set(every.flatMap(({ rows }) => rows.map((row) => row.department)))].filter(Boolean);
+  departments.sort((a, b) => a.localeCompare(b));
+  // A department that no longer has a goal (the last was deleted) falls back to all of them.
+  const only = departments.includes(department) ? department : ALL;
+  const shown = every
+    .map(({ goal, rows }) => ({ goal, rows: only ? rows.filter((row) => row.department === only) : rows }))
+    // Whoever does not see everyone's goals has only the company goals they have a goal under.
+    .filter(({ rows }) => (library.sees_everyone && !only) || rows.length > 0);
   // Only the first company goal is open, so the page starts short; the others open when they are asked for.
   const isOpen = (id: string, n: number) => opened[id] ?? n === 0;
   return (
     <section aria-label="Company goals" className="flex flex-col gap-3">
-      {data.can_edit && (
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {departments.length > 1 ? (
+          <div role="group" aria-label="Department" className="flex flex-wrap gap-1.5">
+            {[ALL, ...departments].map((name) => (
+              <button
+                key={name}
+                type="button"
+                aria-pressed={only === name}
+                className={chip(only === name)}
+                onClick={() => setDepartment(name)}
+              >
+                {name || "All"}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span />
+        )}
+        {data.can_edit && (
           <Button
             variant="primary"
             size="sm"
@@ -358,59 +389,109 @@ export function KpiGoals({
             label="Add company goal"
             onClick={() => setDialog({ kind: "edit" })}
           />
+        )}
+      </div>
+      {shown.length === 0 && (
+        <p className="text-body-sm-regular text-tertiary">
+          {library.sees_everyone ? "No company goals yet." : "You have no goals this quarter."}
+        </p>
+      )}
+      {shown.length > 0 && (
+        <div className="overflow-x-auto">
+          <div className="min-w-[920px] divide-y divide-subtle rounded-md border border-subtle">
+            <div className="flex items-center gap-2 bg-layer-1 py-2 pr-2 pl-4 text-body-xs-medium text-tertiary">
+              <div className={`${COLUMNS} min-w-0 flex-1`}>
+                <span />
+                <span>Company goal</span>
+                <span>Target</span>
+                <span>Linked work items</span>
+                <span>For roles</span>
+                <span>Marks in {data.marked.quarter}</span>
+              </div>
+              <span className="size-7 flex-shrink-0" />
+            </div>
+            {shown.map(({ goal, rows }, n) => {
+              const open = isOpen(goal.id, n);
+              const goals = rows.filter((row) => row.kpi);
+              const counts: Record<string, number> = {};
+              for (const row of goals) {
+                for (const [mark, count] of Object.entries(data.marked.kpis[row.kpi?.id ?? ""] ?? {})) {
+                  counts[mark] = (counts[mark] ?? 0) + count;
+                }
+              }
+              return (
+                <article key={goal.id} aria-label={goal.name}>
+                  <div className="flex items-center gap-2 py-1 pr-2 pl-4 hover:bg-layer-1">
+                    <button
+                      type="button"
+                      aria-expanded={open}
+                      aria-label={goal.name}
+                      className={`${COLUMNS} min-h-12 min-w-0 flex-1 py-1.5 text-left text-body-sm-regular text-primary`}
+                      onClick={() => setOpened({ ...opened, [goal.id]: !open })}
+                    >
+                      <ChevronRightOutline
+                        className={`size-4 text-tertiary transition-transform ${open ? "rotate-90" : ""}`}
+                        aria-hidden="true"
+                      />
+                      <span className="flex min-w-0 flex-col">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="truncate text-body-md-medium">{goal.name}</span>
+                          {goal.status !== "open" && <GoalStatusBadge status={goal.status} />}
+                        </span>
+                        {goal.description && (
+                          <span className={`text-body-xs-regular text-secondary ${open ? "" : "truncate"}`}>
+                            {goal.description}
+                          </span>
+                        )}
+                      </span>
+                      <span className={goal.target_date ? "tabular-nums" : "text-tertiary"}>
+                        {goal.target_date ? day(goal.target_date) : "No date"}
+                      </span>
+                      <span className="min-w-0">
+                        {goal.progress.percent == null && goal.progress.hidden === 0 ? (
+                          <span className="text-tertiary">None linked</span>
+                        ) : (
+                          <GoalProgress progress={goal.progress} />
+                        )}
+                      </span>
+                      <span className="tabular-nums">{plural(goals.length, "goal")}</span>
+                      <Marks counts={counts} words={data.marked.marks} />
+                    </button>
+                    <RowMenu
+                      label={`Actions for the company goal ${goal.name}`}
+                      items={[
+                        { label: "Work items and roles", onClick: () => onOpen(goal.id) },
+                        ...(data.can_edit ? [{ label: "Edit", onClick: () => setDialog({ kind: "edit", goal }) }] : []),
+                      ]}
+                    />
+                  </div>
+                  {open && (
+                    <div className="flex flex-col gap-3 pt-1 pr-11 pb-4 pl-12">
+                      {goal.roles.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-2 text-body-xs-regular text-secondary">
+                          <span>Work items by role</span>
+                          <GoalRoles roles={goal.roles} />
+                        </div>
+                      )}
+                      <GoalTable
+                        workspaceSlug={workspaceSlug}
+                        library={library}
+                        goal={goal}
+                        rows={rows}
+                        marked={data.marked}
+                        onChanged={(next) => {
+                          onChanged(next);
+                          void mutate();
+                        }}
+                      />
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
         </div>
       )}
-      {data.goals.length === 0 && <p className="text-body-sm-regular text-tertiary">No company goals yet.</p>}
-      {data.goals.map((goal, n) => {
-        const open = isOpen(goal.id, n);
-        return (
-          <article key={goal.id} aria-label={goal.name} className="rounded-md border border-subtle">
-            <div className="flex items-center gap-3 px-4 py-3">
-              <button
-                type="button"
-                aria-expanded={open}
-                aria-label={goal.name}
-                className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                onClick={() => setOpened({ ...opened, [goal.id]: !open })}
-              >
-                <ChevronRightOutline
-                  className={`size-4 flex-shrink-0 text-tertiary transition-transform ${open ? "rotate-90" : ""}`}
-                  aria-hidden="true"
-                />
-                <span className="truncate text-body-md-medium text-primary">{goal.name}</span>
-              </button>
-              <GoalStatusBadge status={goal.status} />
-              <RowMenu
-                label={`Actions for the company goal ${goal.name}`}
-                items={[
-                  { label: "Work items and roles", onClick: () => onOpen(goal.id) },
-                  ...(data.can_edit ? [{ label: "Edit", onClick: () => setDialog({ kind: "edit", goal }) }] : []),
-                ]}
-              />
-            </div>
-            {open && (
-              <div className="flex flex-col gap-4 border-t border-subtle px-4 py-3">
-                {(goal.progress.percent != null || goal.roles.length > 0) && (
-                  <div className="flex flex-wrap items-center gap-3 text-body-xs-regular text-secondary">
-                    {goal.progress.percent != null && <GoalProgress progress={goal.progress} />}
-                    {goal.roles.length > 0 && <GoalRoles roles={goal.roles} />}
-                  </div>
-                )}
-                <GoalTree
-                  workspaceSlug={workspaceSlug}
-                  library={library}
-                  goal={goal}
-                  marked={data.marked}
-                  onChanged={(next) => {
-                    onChanged(next);
-                    void mutate();
-                  }}
-                />
-              </div>
-            )}
-          </article>
-        );
-      })}
       <GoalDialogs workspaceSlug={workspaceSlug} dialog={dialog} onClose={() => setDialog(null)} onChanged={changed} />
     </section>
   );

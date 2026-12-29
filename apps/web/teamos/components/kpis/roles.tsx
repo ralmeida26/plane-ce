@@ -226,8 +226,8 @@ export function RoleFormFields({
   );
 }
 
-/** Goals › Role forms: a role's goals with their weights. A line manager changes the forms of the roles under
- * them, an admin any role's. The same list opens from a person's results. */
+/** Goals › Role forms: a role's goals with their weights, for the instance admin and the workspace's admins, who
+ * change any role's. The same list opens from a person's results. */
 export function KpiRoles({ workspaceSlug, library, onChanged }: TKpiTabProps) {
   const { roles, kpis } = library;
   const [roleId, setRoleId] = useState(() => (roles.find((r) => r.can_edit) ?? roles[0])?.id ?? "");
@@ -274,8 +274,7 @@ export function KpiRoles({ workspaceSlug, library, onChanged }: TKpiTabProps) {
       </div>
       {!role.can_edit && (
         <p className="max-w-2xl rounded-md border border-subtle bg-layer-1 px-3 py-2 text-body-sm-regular text-secondary">
-          A line manager changes the forms of the roles under them, and an admin of the workspace any role&apos;s. You
-          can read this form.
+          Only the instance admin or an admin of the workspace changes a role&apos;s form. You can read this form.
         </p>
       )}
       <RoleFormFields

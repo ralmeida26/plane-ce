@@ -23,7 +23,7 @@ import type { TTeamosKpiLibrary } from "@/teamos/types";
 const PARTS = [
   ["goals", "Goals"],
   ["roles", "Role forms"],
-  ["results", "Results"],
+  ["results", "Performance"],
 ] as const;
 type TPart = (typeof PARTS)[number][0];
 const isPart = (value: string | null): value is TPart => PARTS.some(([part]) => part === value);
@@ -31,7 +31,8 @@ const isPart = (value: string | null): value is TPart => PARTS.some(([part]) => 
 /**
  * /:workspaceSlug/teamos/kpis: goals in three levels. Goals: each company goal, its department goals and their
  * individual goals (?goal= opens a company goal). Role forms: each role's individual goals, with weights that
- * total 100%. Results: a person's marks of a quarter: Not met, Met or Exceeded, by hand or from work items.
+ * total 100%; only for those who see everyone's goals (the instance admin, an admin of the workspace). Performance
+ * (?part=results): a person's marks of a quarter: Not met, Met or Exceeded, by hand or from work items.
  * ?part= opens a tab and ?person= a person's results. Every quarter has its own goals of roles and people: the
  * quarter chosen at the top is the one every tab shows, the next one included, so its goals are set before it
  * begins. A quarter that has ended is read, not changed.
@@ -77,8 +78,11 @@ export default function TeamosKpisPage() {
     }
   };
   const shown = library?.quarter;
-  // "scores" was the Results tab's name: links kept from before still open it.
-  const part: TPart = isPart(asked) ? asked : asked === "scores" ? "results" : "goals";
+  // Role forms is for those who see everyone's goals: anyone else has Goals and Performance, their own.
+  const parts = PARTS.filter(([value]) => value !== "roles" || library?.sees_everyone);
+  // "scores" was the Performance tab's first name: links kept from before still open it.
+  const wanted: TPart = isPart(asked) ? asked : asked === "scores" ? "results" : "goals";
+  const part: TPart = parts.some(([value]) => value === wanted) ? wanted : "goals";
   const open = (next: TPart, person = personId) =>
     router.push(`/${slug}/teamos/kpis/?part=${next}${person ? `&person=${person}` : ""}`);
 
@@ -87,11 +91,22 @@ export default function TeamosKpisPage() {
       <PageHead title="KPIs" />
       <div className="flex size-full flex-col gap-6 overflow-y-auto p-6">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-h4-semibold text-primary">KPIs</h1>
-            <p className="max-w-2xl text-body-sm-regular text-secondary">
-              Company goals, broken down to departments and people, and marked every quarter.
-            </p>
+            {library && shown && (
+              <div className="w-56">
+                <SelectField<string>
+                  aria-label="Quarter"
+                  size="md"
+                  value={`${shown.year}-${shown.quarter}`}
+                  onValueChange={(value) => value && void choose(value)}
+                  options={library.quarters.map((q) => ({
+                    value: `${q.year}-${q.quarter}`,
+                    label: `${q.label}${q.when === "now" ? " · this quarter" : q.when === "ahead" ? " · next" : ""}`,
+                  }))}
+                />
+              </div>
+            )}
           </div>
           {library?.can_edit_goals && (
             <div className="flex flex-wrap gap-2">
@@ -114,21 +129,9 @@ export default function TeamosKpisPage() {
           </p>
         )}
         {!library && !error && <p className="text-body-sm-regular text-tertiary">Reading the goals…</p>}
-        {library && shown && (
+        {library && shown && (shown.copy_from || shown.when !== "now") && (
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-end gap-3">
-              <div className="w-56">
-                <SelectField<string>
-                  label="Quarter"
-                  size="md"
-                  value={`${shown.year}-${shown.quarter}`}
-                  onValueChange={(value) => value && void choose(value)}
-                  options={library.quarters.map((q) => ({
-                    value: `${q.year}-${q.quarter}`,
-                    label: `${q.label}${q.when === "now" ? " · this quarter" : q.when === "ahead" ? " · next" : ""}`,
-                  }))}
-                />
-              </div>
               {shown.copy_from && (
                 <Button
                   variant={shown.goals ? "secondary" : "primary"}
@@ -160,7 +163,7 @@ export default function TeamosKpisPage() {
             }}
           >
             <TabsList>
-              {PARTS.map(([value, label]) => (
+              {parts.map(([value, label]) => (
                 <Tab key={value} value={value} label={label} />
               ))}
             </TabsList>
@@ -190,15 +193,17 @@ export default function TeamosKpisPage() {
                 )}
               </div>
             </TabsPanel>
-            <TabsPanel value="roles">
-              <div className="pt-4">
-                <KpiRoles
-                  workspaceSlug={slug}
-                  library={library}
-                  onChanged={(next) => void mutate(next, { revalidate: false })}
-                />
-              </div>
-            </TabsPanel>
+            {library.sees_everyone && (
+              <TabsPanel value="roles">
+                <div className="pt-4">
+                  <KpiRoles
+                    workspaceSlug={slug}
+                    library={library}
+                    onChanged={(next) => void mutate(next, { revalidate: false })}
+                  />
+                </div>
+              </TabsPanel>
+            )}
           </Tabs>
         )}
       </div>

@@ -288,7 +288,8 @@ class TestMeasuredGoals:
         late = answer.json()["work_items"][1]
         assert late["due"] < late["completed"] and answer.json()["work_items"][0]["completed"] is None
         assert answer.json()["work_items"][0]["key"].startswith("CLM-")
-        assert client_for(work["hr"]).get(behind).status_code == 403
+        # The newcomer is no admin, and these are not their own.
+        assert client_for(work["newcomer"]).get(behind).status_code == 403
         by_hand = f"{BASE}people/{person_id(work, 'handler')}/work-items/?kpi={work['kpi']['Service']}"
         assert client_for(work["handler"]).get(by_hand).json()["error"] == (
             "This goal is marked by hand: no work items are counted for it."

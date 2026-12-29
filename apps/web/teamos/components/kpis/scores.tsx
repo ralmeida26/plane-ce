@@ -14,7 +14,7 @@ import { StructureDialog, StructureTable, cell } from "@/teamos/components/struc
 import { toTeamosError } from "@/teamos/services/api.service";
 import { kpisService } from "@/teamos/services/kpis.service";
 import type { TTeamosKpiLibrary, TTeamosKpiMark, TTeamosKpiScorecard } from "@/teamos/types";
-import { HowTag, MARK_KEYS, MarkBadge, RowMenu, attempt, markOf, points } from "./common";
+import { HowTag, MARK_KEYS, MarkBadge, RowMenu, attempt } from "./common";
 import { KpiDialog } from "./kpi-dialog";
 import type { TKpiDialog } from "./kpi-dialog";
 import { RoleFormFields, rowsOf, saveForm } from "./roles";
@@ -23,18 +23,6 @@ import type { TFormRow } from "./roles";
 type TEntry = { mark: TTeamosKpiMark | ""; note: string };
 type TRow = TTeamosKpiScorecard["rows"][number];
 const NO_ENTRY: TEntry = { mark: "", note: "" };
-
-/** The total of what is chosen, weighted over the goals with a mark, as the server counts it. */
-function totalOf(rows: { weight: number; points: number | null }[]) {
-  let weights = 0;
-  let sum = 0;
-  for (const row of rows) {
-    if (row.points == null) continue;
-    weights += row.weight;
-    sum += row.weight * row.points;
-  }
-  return weights ? Math.round((sum / weights) * 100) / 100 : null;
-}
 
 /** The work items behind a person's mark of a measured goal, for members of its project. */
 function WorkItems({
@@ -213,7 +201,7 @@ function ScoreRow({
   /** What is chosen and typed for it, not saved yet. */
   chosen: TEntry;
   canScore: boolean;
-  /** The reader changes goals (a line manager or an admin). */
+  /** The reader changes goals (the instance admin or an admin of the workspace). */
   canEdit: boolean;
   personName: string;
   role: TTeamosKpiLibrary["roles"][number] | undefined;
@@ -238,7 +226,7 @@ function ScoreRow({
       <td className={cell}>
         <WeightCell
           row={row}
-          own={Boolean(row.personal) && canScore}
+          own={Boolean(row.personal) && canScore && canEdit}
           personName={personName}
           role={role}
           onGoal={onGoal}
@@ -310,27 +298,6 @@ function WhoMarks({ me }: { me: boolean }) {
     <p className="max-w-2xl rounded-md border border-subtle bg-layer-1 px-3 py-2 text-body-sm-regular text-secondary">
       {me ? "Your line manager marks your goals." : "A person is marked by those above them in the org chart."}
     </p>
-  );
-}
-
-/** The quarter's total, weighed by the goals' weights, and its mark. */
-function ScoreTotal({
-  label,
-  total,
-  words,
-}: {
-  label: string;
-  total: number | null;
-  words: TTeamosKpiLibrary["marks"];
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-3">
-      <p className="text-body-md-medium text-primary">
-        Total for {label}: {points(total)} of 2
-      </p>
-      <MarkBadge mark={markOf(total)} words={words} />
-      <p className="text-body-xs-regular text-tertiary">Not met 0 · Met 1 · Exceeded 2, by weight.</p>
-    </div>
   );
 }
 
@@ -411,9 +378,9 @@ function WeightsDialog({
   );
 }
 
-/** Goals › Results: a person's goals of the quarter the page shows, with their marks. A goal marked by hand has a dropdown (Not
- * met, Met, Exceeded) and a note for the line manager; a goal marked from work items shows its figure and its
- * mark, and the work items behind it. The total weighs the marks: not met 0, met 1, exceeded 2. */
+/** KPIs › Performance: a person's goals of the quarter the page shows, with their marks. A goal marked by hand has a dropdown (Not
+ * met, Met, Exceeded) and a note for the line manager or admin who marks; a goal marked from work items shows its figure and its
+ * mark, and the work items behind it. */
 export function KpiScores({
   workspaceSlug,
   library,
@@ -453,7 +420,7 @@ export function KpiScores({
   if (!person) {
     return (
       <p className="max-w-2xl text-body-sm-regular text-tertiary">
-        You are not in the org chart, and nobody reports to you, so there are no results for you to read.
+        You are not in the org chart, so there are no results for you to read.
       </p>
     );
   }
@@ -465,9 +432,6 @@ export function KpiScores({
   const byHand = data?.rows.filter((row) => !row.measured) ?? [];
   const set = (kpiId: string, change: Partial<TEntry>) =>
     setEntries({ ...entries, [kpiId]: { ...(entries[kpiId] ?? NO_ENTRY), ...change } });
-  /** The mark shown for a row: what is chosen for a hand goal the reader may mark, else what is saved. */
-  const markIn = (row: TRow): TTeamosKpiMark | null =>
-    canScore && !row.measured ? (entries[row.kpi_id]?.mark ?? "") || null : row.mark;
   const archive = async (row: TRow) => {
     const next = await attempt(
       () => kpisService.change(workspaceSlug, "post", `items/${row.kpi_id}/archive/`),
@@ -499,14 +463,6 @@ export function KpiScores({
       setSaving(false);
     }
   };
-  const total = data
-    ? totalOf(
-        data.rows.map((row) => {
-          const mark = markIn(row);
-          return { weight: row.weight, points: mark ? MARK_KEYS.indexOf(mark) : null };
-        })
-      )
-    : null;
 
   return (
     <div className="flex flex-col gap-4">
@@ -566,7 +522,6 @@ export function KpiScores({
               />
             ))}
           </StructureTable>
-          {data.rows.length > 0 && <ScoreTotal label={data.label} total={total} words={words} />}
           <div className="flex flex-wrap gap-2">
             {canScore && byHand.length > 0 && (
               <Button

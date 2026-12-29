@@ -1,7 +1,7 @@
 # Copyright (c) 2026-present Axxion and contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""KPIs a line manager scores (kpis.py) and their widgets (kpi_widgets.py)."""
+"""KPIs a line manager or an admin scores (kpis.py) and their widgets (kpi_widgets.py)."""
 
 import pytest
 
@@ -11,11 +11,14 @@ from plane.teamos.create_rules import access_of
 from plane.teamos.models import Audit, Department, Kpi, KpiGroup, KpiScore, Person, Role
 from plane.teamos.permissions import workspace_today
 
-from .conftest import make_project
-from .harbour import client_for
+from .conftest import add_colleague, make_project
+from .harbour import client_for, make_workspace_admin, make_workspace_member
 
 BASE = "/api/teamos/workspaces/harbour/kpis/"
 DASHBOARDS = "/api/teamos/workspaces/harbour/dashboards/"
+
+
+ADMINS_ONLY = "Only the instance admin or an admin of the workspace changes goals."
 
 
 def person_id(company, name):
@@ -48,10 +51,11 @@ def post(someone, path, expect=201, **body):
 
 @pytest.fixture
 def form(company):
-    """Lena (head, Hugo's and Harper's line manager) made a company goal, two department goals and three
+    """Lena (head, an admin of the workspace here) made a company goal, two department goals and three
     individual goals, and put them on the
     Handler role's form: On time 50, Quality 30, Service 20."""
     head = company["head"]
+    make_workspace_admin(company["ws"], head)
     goal = post(head, "goals/", name="Grow")["goals"][0]["id"]
     made = post(head, "groups/", name="Delivery", goal_id=goal)
     delivery = next(g["id"] for g in made["groups"] if g["name"] == "Delivery")
@@ -108,13 +112,16 @@ def test_the_mark_follows_the_total():
 @pytest.mark.django_db
 class TestKpiLibrary:
     @pytest.mark.contract
-    def test_only_a_line_manager_or_an_admin_changes_goals(self, company):
+    def test_only_an_admin_changes_goals(self, company):
         refused = post(company["handler"], "goals/", expect=403, name="Grow")
-        assert refused["error"] == "Only a line manager or an admin of the workspace changes goals."
+        assert refused["error"] == ADMINS_ONLY
         assert post(company["newcomer"], "goals/", expect=403, name="Grow")["code"] == "not_allowed"
-        made = post(company["head"], "goals/", name="Grow")
-        assert made["can_edit"] and made["is_manager"] and [g["name"] for g in made["goals"]] == ["Grow"]
-        assert post(company["admin"], "goals/", name="Serve")["can_edit"]
+        # Lena is a line manager and no admin: she marks the people under her, and changes no goal (ADR 0043).
+        assert post(company["head"], "goals/", expect=403, name="Grow")["error"] == ADMINS_ONLY
+        made = post(company["admin"], "goals/", name="Grow")
+        assert made["can_edit"] and made["sees_everyone"] and [g["name"] for g in made["goals"]] == ["Grow"]
+        # Harper is the instance admin.
+        assert post(company["hr"], "goals/", name="Serve")["can_edit"]
         seen = client_for(company["handler"]).get(BASE).json()
         assert not seen["can_edit"] and [g["name"] for g in seen["goals"]] == ["Grow", "Serve"]
         assert Audit.objects.filter(action="kpi_goal_added").count() == 2
@@ -183,11 +190,11 @@ class TestKpiLibrary:
     @pytest.mark.contract
     def test_a_goal_of_one_person_alone_joins_their_results(self, form):
         """Lena gives Hugo a goal of his own, weight 50. It is on his results beside his role's goals and in his
-        total as half of his 100%, not on the role's form, and only those above him change it."""
+        total as half of his 100%, not on the role's form, and only an admin changes it."""
         head, hugo = form["head"], person_id(form, "handler")
         body = {"name": "Mentor a newcomer", "goal_id": form["goal"], "person_id": hugo, "weight": 50}
         refused = post(form["handler"], "items/", expect=403, **body)
-        assert refused["error"] == "Only a line manager or an admin of the workspace changes goals."
+        assert refused["error"] == ADMINS_ONLY
         assert post(head, "items/", expect=400, **{**body, "weight": 0})["fields"] == {
             "weight": "Weight: a whole number from 1 to 100."
         }
@@ -243,9 +250,10 @@ class TestKpiLibrary:
         assert client.delete(f"{BASE}items/{mine['id']}/").status_code == 200
         assert not KpiScore.objects.filter(kpi_id=mine["id"]).exists()
 
-    def test_a_line_manager_is_shown_the_roles_directly_under_them(self, form):
-        """Lena heads Claims: the Handler and the HR Officer report to her role. A role under the Handler's is two
-        levels down, so her page leaves it out, with its goals and its holder; an admin's shows every role."""
+    @pytest.mark.contract
+    def test_someone_who_is_no_admin_is_shown_their_own_role_and_goals(self, form):
+        """Hugo is a Handler and no admin: his page has his role with its goals, the goal that is his alone, and
+        nobody else's. The admins of the workspace and the instance admin have every role's."""
         handler = form["handler_role"]
         junior = Role.objects.create(
             workspace=form["ws"],
@@ -258,15 +266,37 @@ class TestKpiLibrary:
             workspace=form["ws"], full_name="Jun", email="jun@example.com", role=junior, start_date="2020-01-01"
         )
         post(form["admin"], "items/", name="Learn", goal_id=form["goal"], role_id=str(junior.id))
-        mine = client_for(form["head"]).get(BASE).json()
-        assert [r["name"] for r in mine["roles"]] == ["Handler", "HR Officer"]
-        assert "Learn" not in [k["name"] for k in mine["kpis"]]
-        assert [p["full_name"] for p in mine["people"]] == ["Harper", "Hugo", "Lena"]
-        everything = client_for(form["admin"]).get(BASE).json()
-        assert [r["name"] for r in everything["roles"]] == ["Handler", "Head of Claims", "HR Officer", "Junior Handler"]
-        assert "Learn" in [k["name"] for k in everything["kpis"]]
-        # Someone who manages nobody still reads every role.
-        assert len(client_for(form["handler"]).get(BASE).json()["roles"]) == 4
+        for name, whose in (("Mentor", "handler"), ("Audit", "hr")):
+            post(form["head"], "items/", name=name, goal_id=form["goal"], person_id=person_id(form, whose), weight=20)
+        mine = client_for(form["handler"]).get(BASE).json()
+        assert not mine["sees_everyone"] and not mine["can_edit"] and not mine["can_edit_goals"]
+        assert [r["name"] for r in mine["roles"]] == ["Handler"]
+        assert sorted(k["name"] for k in mine["kpis"]) == ["Mentor", "On time", "Quality", "Service"]
+        assert [p["full_name"] for p in mine["people"]] == ["Hugo"]
+        # The company goals are everybody's to read.
+        assert [g["name"] for g in mine["goals"]] == ["Grow"]
+        for who in ("head", "admin", "hr"):
+            everything = client_for(form[who]).get(BASE).json()
+            assert everything["sees_everyone"] and everything["can_edit_goals"]
+            assert [r["name"] for r in everything["roles"]] == [
+                "Handler",
+                "Head of Claims",
+                "HR Officer",
+                "Junior Handler",
+            ]
+            assert {"Learn", "Mentor", "Audit"} <= {k["name"] for k in everything["kpis"]}
+            assert {"Harper", "Hugo", "Lena"} <= {p["full_name"] for p in everything["people"]}
+        # Someone who is not in the org chart, and is no admin, has no role and no goals of their own.
+        outside = client_for(form["newcomer"]).get(BASE).json()
+        assert outside["roles"] == [] and outside["kpis"] == [] and outside["people"] == []
+        # Lena, when she is no admin, is a line manager: her own role and the roles directly under it, with the
+        # goals of the people in them; the role two levels down is left out.
+        make_workspace_member(form["ws"], form["head"])
+        hers = client_for(form["head"]).get(BASE).json()
+        assert not hers["sees_everyone"] and not hers["can_edit"] and not hers["can_edit_goals"]
+        assert [r["name"] for r in hers["roles"]] == ["Handler", "Head of Claims", "HR Officer"]
+        assert sorted(k["name"] for k in hers["kpis"]) == ["Audit", "Mentor", "On time", "Quality", "Service"]
+        assert [p["full_name"] for p in hers["people"]] == ["Harper", "Hugo", "Lena"]
 
     def test_a_goal_is_put_under_a_company_goal_for_its_roles_department(self, form):
         """Named by its company goal, a role's goal goes under a department goal of that company goal that is for
@@ -298,9 +328,9 @@ class TestKpiLibrary:
         }
         refused = post(head, "items/", expect=409, name="service", group_id=form["care"], role_id=role)
         assert refused["error"] == f'"Handler" has a goal called "service" in {said(now_of(form)[0])} already.'
-        # A line manager's own role is not under them.
-        own = post(head, "items/", expect=403, name="Speed", group_id=form["care"], role_id=str(form["head_role"].id))
-        assert own["error"].startswith("You may not change the goals of")
+        # Someone who is no admin adds no goal, to their own role either.
+        own = post(form["handler"], "items/", expect=403, name="Speed", group_id=form["care"], role_id=role)
+        assert own["error"] == ADMINS_ONLY
         # Another role has its own goal of the same name; it has no weight until its form is saved.
         made = post(head, "items/", name="Service", group_id=form["care"], role_id=str(officer.id))
         theirs = next(k for k in made["kpis"] if k["name"] == "Service" and k["role_id"] == str(officer.id))
@@ -318,7 +348,7 @@ class TestKpiLibrary:
         assert on.status_code == 200, on.json()
 
     @pytest.mark.contract
-    def test_a_form_totals_100_and_is_its_managers_to_change(self, form):
+    def test_a_form_totals_100_and_is_an_admins_to_change(self, form):
         role = f"{BASE}roles/{form['handler_role'].id}/"
         rows = [{"kpi_id": form["kpi"]["On time"], "weight": 60}, {"kpi_id": form["kpi"]["Quality"], "weight": 30}]
         answer = client_for(form["head"]).put(role, {"kpis": rows}, format="json")
@@ -336,9 +366,9 @@ class TestKpiLibrary:
         assert answer.status_code == 403 and answer.json()["error"].startswith(
             'You may not change the goals of "Handler"'
         )
-        # A line manager's own role is not under them; an admin changes any role's.
+        # An admin changes any role's form, their own role's too: these goals are another role's.
         own = f"{BASE}roles/{form['head_role'].id}/"
-        assert client_for(form["head"]).put(own, {"kpis": rows}, format="json").status_code == 403
+        assert client_for(form["head"]).put(own, {"kpis": rows}, format="json").json()["code"] == "other_role"
         assert client_for(form["admin"]).put(own, {"kpis": rows}, format="json").json()["code"] == "other_role"
         twice = [rows[0], rows[0]]
         assert client_for(form["admin"]).put(role, {"kpis": twice}, format="json").json()["error"] == (
@@ -397,7 +427,7 @@ class TestKpiScores:
         assert next(g for g in made["groups"] if g["name"] == "Hiring well")["department_ids"] == [str(people.id)]
 
     @pytest.mark.contract
-    def test_a_line_manager_marks_and_the_total_is_weighted(self, form):
+    def test_an_admin_marks_and_the_total_is_weighted(self, form):
         card = give(form, on_time="exceeded", quality="met")
         assert [(r["name"], r["mark"], r["points"], r["weighted"]) for r in card["rows"]] == [
             ("On time", "exceeded", 2, 1.0),
@@ -438,20 +468,54 @@ class TestKpiScores:
 
     @pytest.mark.contract
     def test_who_reads_and_who_marks(self, form):
+        """An admin of the workspace (Lena here, and the admin who is not in the chart) and the instance admin
+        (Harper) read and mark everyone. Hugo and June, who are no admins and have nobody under them, read their
+        own marks and mark nobody. Lena, once she is no admin, is a line manager: she reads and marks the people
+        under her, and changes no goal."""
+        form["june"] = add_colleague(form)
         give(form, on_time="met")
         own = client_for(form["handler"]).get(scores_url(form, "handler")).json()
         assert own["rows"][0]["mark"] == "met" and not own["can_score"] and own["label"].startswith("Q")
-        # Nobody marks themselves, and a colleague's marks are not read.
+        # Nobody who is no admin marks, themselves either, and a colleague's marks are not read.
         on_time = [{"kpi_id": form["kpi"]["On time"], "mark": "exceeded"}]
         refused = score(form["handler"], form, "handler", 403, scores=on_time)
-        assert refused["error"].startswith("You may not mark Hugo: a person is marked by those above them")
-        answer = client_for(form["hr"]).get(scores_url(form, "handler"))
-        assert answer.status_code == 403 and answer.json()["error"].startswith("A person's marks are read by")
-        assert client_for(form["admin"]).get(scores_url(form, "handler")).json()["can_score"]
+        assert refused["error"] == (
+            "You may not mark Hugo: a person is marked by those above them in the org chart, by the instance admin "
+            "and by admins of the workspace."
+        )
+        answer = client_for(form["june"]).get(scores_url(form, "handler"))
+        assert answer.status_code == 403 and answer.json()["error"] == (
+            "A person's marks are read by them, by those above them in the org chart, by the instance admin and by "
+            "admins of the workspace."
+        )
+        for who in ("admin", "head", "hr"):
+            assert client_for(form[who]).get(scores_url(form, "handler")).json()["can_score"]
+        score(form["hr"], form, "handler", scores=on_time)
+        assert client_for(form["handler"]).get(scores_url(form, "handler")).json()["rows"][0]["mark"] == "exceeded"
         # The page lists only the people whose marks the person looking may read.
         names = lambda who: [p["full_name"] for p in client_for(form[who]).get(BASE).json()["people"]]  # noqa: E731
-        assert names("handler") == ["Hugo"] and names("head") == ["Harper", "Hugo", "Lena"]
-        assert names("admin") == ["Harper", "Hugo", "Lena"] and names("newcomer") == []
+        everyone = ["Harper", "Hugo", "June", "Lena"]
+        assert names("handler") == ["Hugo"] and names("june") == ["June"] and names("newcomer") == []
+        assert names("admin") == everyone and names("head") == everyone and names("hr") == everyone
+
+        # Lena as a line manager and no admin: Harper, Hugo and June are under her.
+        make_workspace_member(form["ws"], form["head"])
+        hers = client_for(form["head"]).get(BASE).json()
+        assert not hers["sees_everyone"] and not hers["can_edit_goals"]
+        assert [(p["full_name"], p["can_score"]) for p in hers["people"]] == [
+            ("Harper", True),
+            ("Hugo", True),
+            ("June", True),
+            ("Lena", False),
+        ]
+        assert client_for(form["head"]).get(scores_url(form, "handler")).json()["can_score"]
+        marked = score(form["head"], form, "handler", scores=[{"kpi_id": form["kpi"]["On time"], "mark": "met"}])
+        assert marked["rows"][0]["mark"] == "met"
+        # She does not mark herself, and changes no goal.
+        assert score(form["head"], form, "head", 403, scores=[])["error"].startswith("You may not mark Lena")
+        assert post(form["head"], "goals/", expect=403, name="More")["error"] == ADMINS_ONLY
+        role = f"{BASE}roles/{form['handler_role'].id}/"
+        assert client_for(form["head"]).put(role, {"kpis": []}, format="json").status_code == 403
 
 
 @pytest.mark.django_db
@@ -513,10 +577,16 @@ class TestKpiWidgets:
         ]
         assert everyone["rows"][0]["groups"] == [{"name": "Care", "value": 0.0}, {"name": "Delivery", "value": 1.62}]
         assert everyone["hidden_people"] == 0 and everyone["more"] == 0
-        # Harper reads her own marks only: Hugo's row is left out, and counted.
-        hers = self.figures(form["hr"], board, people)
-        assert hers["rows"] == [] and hers["hidden_people"] == 2
-        assert self.figures(form["hr"], board, his)["hidden_people"] == 1
+        # Hugo is no admin and reads his own marks only: the others are left out, and counted.
+        own = self.figures(form["handler"], board, people)
+        assert [r["name"] for r in own["rows"]] == ["Hugo"] and own["hidden_people"] == 2
+        # The newcomer is not in the chart: Hugo's row is left out for them, and counted.
+        theirs = self.figures(form["newcomer"], board, people)
+        assert theirs["rows"] == [] and theirs["hidden_people"] == 3
+        assert self.figures(form["newcomer"], board, his)["hidden_people"] == 1
+        # Harper, the instance admin, reads everyone's, as Lena does.
+        assert [r["name"] for r in self.figures(form["hr"], board, people)["rows"]] == ["Hugo"]
+        assert self.figures(form["hr"], board, his)["value"] == 1.62
         assert self.figures(form["head"], board, his)["value"] == 1.62
 
     def test_company_goals_progress_with_the_people_behind_each_figure(self, form):
@@ -546,9 +616,12 @@ class TestKpiWidgets:
         assert [(p["name"], p["mark"]) for p in shown["people"]] == [("Hugo", "met")]
         give(form, on_time="not_met", quality="not_met", service="not_met")
         assert self.figures(form["head"], board, progress)["goals"][0]["state"] == "behind"
-        # Harper may not read Hugo's marks: he is left out of every figure, and counted as hidden.
-        hers = self.figures(form["hr"], board, progress)
-        assert hers["goals"][0]["people"] == [] and hers["people"] == [] and hers["hidden_people"] == 2
+        # The newcomer may not read Hugo's marks: he is left out of every figure, and counted as hidden.
+        theirs = self.figures(form["newcomer"], board, progress)
+        assert theirs["goals"][0]["people"] == [] and theirs["people"] == [] and theirs["hidden_people"] == 3
+        # Hugo reads his own, and nobody else's.
+        own = self.figures(form["handler"], board, progress)
+        assert [p["name"] for p in own["people"]] == ["Hugo"] and own["hidden_people"] == 2
         assert kpi_widgets.state_of(["met", "not_met", None]) == "at_risk"
 
     def test_the_editor_offers_the_workspaces_own_choices(self, form):
@@ -621,7 +694,7 @@ class TestQuarters:
         assert len(ahead["quarters"]) == 9
 
         refused = post(form["handler"], "copy/" + of(later), expect=403)
-        assert refused["error"] == "Only a line manager or an admin of the workspace changes goals."
+        assert refused["error"] == ADMINS_ONLY
         copied = post(head, "copy/" + of(later))
         assert copied["done"] == (
             f"Copied 4 goal(s) of {said(now)} into {said(later)}: 1 role(s), 1 person(s) with goals of their own."

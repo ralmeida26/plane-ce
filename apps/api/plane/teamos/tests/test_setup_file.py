@@ -405,7 +405,7 @@ class TestOrgStructureAndGoals:
         hr = client_for(elsewhere["hr"])
         org = hr.get("/api/teamos/workspaces/harbour/structure/file/").json()
         assert sorted(org) == ["departments", "exported_at", "levels", "roles", "teamos_setup"]
-        # Lena, a line manager, changes Harbour's goals; Harper is the admin of the other workspace.
+        # Lena, an admin of Harbour, changes its goals; Harper is the admin of the other workspace.
         goals = client_for(elsewhere["head"]).get("/api/teamos/workspaces/harbour/kpis/file/").json()
         assert sorted(goals) == ["company_goals", "department_goals", "exported_at", "goals", "teamos_setup"]
         # The goals before the structure they name: each is left out with its reason.

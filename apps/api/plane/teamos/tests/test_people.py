@@ -97,6 +97,13 @@ class TestReading:
         assert body["department_path"] == ["Claims"]
         assert names(body["reports"]) == ["Harper", "Hugo"]
         assert names(body["team"]) == ["Hugo"]
+        # The link to a person's goals is for them, for whoever is above them, and for those who see everyone's
+        # (ADR 0043): Hugo is under Lena, and Harper is the instance admin.
+        assert body["reads_goals"] is False
+        hugo = Person.objects.get(full_name="Hugo")
+        assert client_for(company["head"]).get(f"{URL}{lena.id}/").json()["reads_goals"] is True
+        assert client_for(company["head"]).get(f"{URL}{hugo.id}/").json()["reads_goals"] is True
+        assert client_for(company["hr"]).get(f"{URL}{lena.id}/").json()["reads_goals"] is True
 
     def test_the_image_is_the_login_s_picture_in_plane(self, company):
         User.objects.filter(id=company["head"].id).update(avatar="https://images.example.com/lena.png")

@@ -26,10 +26,6 @@ const MARK_CLASSES: Record<TTeamosKpiMark, string> = {
 /** A total on the scale from 0 to 2 ("1.3"), or a dash while there is no mark. */
 export const points = (value: number | null | undefined) => (value == null ? "—" : String(value));
 
-/** The mark of a total: 1.5 or more exceeded, 1 or more met, under 1 not met. */
-export const markOf = (total: number | null): TTeamosKpiMark | null =>
-  total == null ? null : total >= 1.5 ? "exceeded" : total >= 1 ? "met" : "not_met";
-
 /** A mark as a badge: not met, met or exceeded. Nothing while there is no mark. */
 export function MarkBadge({
   mark,
@@ -42,6 +38,35 @@ export function MarkBadge({
   return (
     <span className={`rounded-full border px-2 py-0.5 text-body-xs-medium whitespace-nowrap ${MARK_CLASSES[mark]}`}>
       {words[mark] ?? MARK_WORDS[mark]}
+    </span>
+  );
+}
+
+const MARK_TEXT: Record<TTeamosKpiMark, string> = {
+  exceeded: "text-success-primary",
+  met: "text-accent-primary",
+  not_met: "text-danger-primary",
+};
+
+/** How many people have each mark, a dot and "1 exceeded" a mark; a mark nobody has is left out, and with no
+ * marks at all it says "None yet". */
+export function Marks({
+  counts,
+  words = MARK_WORDS,
+}: {
+  counts?: Record<string, number>;
+  words?: Record<string, string>;
+}) {
+  const given = (["exceeded", "met", "not_met"] as const).filter((key) => (counts?.[key] ?? 0) > 0);
+  if (given.length === 0) return <span className="whitespace-nowrap text-tertiary">None yet</span>;
+  return (
+    <span className="flex flex-wrap gap-x-3 gap-y-0.5 tabular-nums">
+      {given.map((key) => (
+        <span key={key} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <span className={`size-2 rounded-full bg-current ${MARK_TEXT[key]}`} aria-hidden="true" />
+          {counts?.[key]} {(words[key] ?? MARK_WORDS[key]).toLowerCase()}
+        </span>
+      ))}
     </span>
   );
 }

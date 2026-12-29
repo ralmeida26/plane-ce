@@ -8,7 +8,7 @@ import pytest
 from plane.db.models import Issue, IssueAssignee, State
 from plane.teamos.models import Audit, GoalWorkItem
 
-from .harbour import client_for
+from .harbour import client_for, make_workspace_admin
 
 BASE = "/api/teamos/workspaces/harbour/"
 
@@ -36,11 +36,12 @@ def the_goal(someone, work, goal="goal"):
 
 @pytest.fixture
 def work(claims):
-    """Lena (head, a line manager) made the goals "Faster claims" (due 2027-03-31) and "Happier customers". The
-    Claims project has four work items: "Open" (Lena's, assigned to Hugo, the handler), "Done" (Lena's, assigned
-    to Hugo, completed), "Dropped" (Hugo's, cancelled) and "Admin's" (made by the workspace's admin, who is not
-    in the org chart, assigned to nobody)."""
+    """Lena (head, an admin of the workspace here) made the goals "Faster claims" (due 2027-03-31) and "Happier
+    customers". The Claims project has four work items: "Open" (Lena's, assigned to Hugo, the handler), "Done"
+    (Lena's, assigned to Hugo, completed), "Dropped" (Hugo's, cancelled) and "Admin's" (made by the workspace's
+    admin, who is not in the org chart, assigned to nobody)."""
     ws, project = claims["ws"], claims["project"]
+    make_workspace_admin(ws, claims["head"])
     done = State.objects.create(project=project, workspace=ws, name="Done", group="completed", sequence=2)
     dropped = State.objects.create(project=project, workspace=ws, name="Dropped", group="cancelled", sequence=3)
 
@@ -152,11 +153,11 @@ class TestGoals:
         ]
         assert one["goal"]["progress"]["percent"] == 50 and one["more"] == 0
 
-    def test_a_manager_or_an_admin_says_whether_it_was_achieved(self, work):
+    def test_an_admin_says_whether_it_was_achieved(self, work):
         url = f"{BASE}goals/{work['goal']}/status/"
         refused = client_for(work["handler"]).put(url, {"status": "achieved"}, format="json")
         assert refused.status_code == 403
-        assert refused.json()["error"] == "Only a line manager or an admin of the workspace changes goals."
+        assert refused.json()["error"] == "Only the instance admin or an admin of the workspace changes goals."
         wrong = client_for(work["head"]).put(url, {"status": "done"}, format="json")
         assert wrong.status_code == 400
         assert wrong.json()["error"] == "Status: choose one of open, achieved, missed."

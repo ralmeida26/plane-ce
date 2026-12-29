@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-25
 - Amends: [0011](0011-kpis-are-dashboards-of-measures.md) (a KPI that is counted stays a dashboard; a KPI that is judged gets tables and widgets of its own)
-- Amended by: [0031](0031-company-goals-linked-to-work-items.md) (a goal is linked to work items and has a status); [0032](0032-goals-in-three-levels-marked-from-work-items.md) (three levels; marks of 0, 1 or 2, by hand or from work items)
+- Amended by: [0031](0031-company-goals-linked-to-work-items.md) (a goal is linked to work items and has a status); [0032](0032-goals-in-three-levels-marked-from-work-items.md) (three levels; marks of 0, 1 or 2, by hand or from work items); [0043](0043-admins-see-everyones-figures-others-their-own.md) (the line manager still reads and marks their people; only the instance admin and the workspace's admins change goals and forms, and they mark anyone)
 
 ## Context
 

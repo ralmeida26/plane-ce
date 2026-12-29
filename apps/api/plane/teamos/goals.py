@@ -5,14 +5,14 @@
 
 A goal is one of the company goals department goals are under (kpis.py). Work items are linked to it, at most one goal a
 work item, and the goal shows how far it is from them: of its linked work items that are not cancelled, how many
-are completed. Whether it was achieved is said by hand, by a line manager or an admin of the workspace, with a
+are completed. Whether it was achieved is said by hand, by the instance admin or an admin of the workspace, with a
 note: nothing marks it by itself.
 
 The roles involved are the org chart roles of the people its work items are assigned to and of whoever created
 them. Everything is counted for whoever is looking, by the dashboards' rule (widgets.visible_work_items): a linked
 work item they could not open in Plane is counted as hidden, never named.
 
-Who changes what: a line manager or an admin adds and changes goals and their status (kpis.Seat); whoever may
+Who changes what: the instance admin or an admin adds and changes goals and their status (kpis.Seat); whoever may
 change a work item's fields links it to a goal or takes it off (work_items.require_edit).
 """
 
@@ -200,13 +200,16 @@ def marked(access, period=None):
     """How the individual goals went in a quarter (today's when none is named), for the Goals tab: {quarter, kpis:
     {individual goal id:
     {not_met, met, exceeded}}}, the people with each mark, over everyone who has the goal on their form. People
-    are counted, never named."""
-    workspace, rolemap = access.workspace, access.rolemap
+    are counted, never named. Only the people whose marks the viewer may read are counted (kpis.Seat): everyone for
+    an admin, a line manager's people and themself, or the viewer alone."""
+    workspace, rolemap, seat = access.workspace, access.rolemap, seat_of(access)
     year, quarter = period or quarter_of(workspace_today(workspace))
     forms = Forms(workspace, None, (year, quarter))
     results = Results(workspace, rolemap, year, quarter)
     counts = {}
     for person in rolemap.active.values():
+        if not seat.reads_person(person["id"]):
+            continue
         for row in forms.of(person):
             points = results.points(person["id"], row)
             tally = counts.setdefault(str(row["kpi_id"]), dict.fromkeys(MARK_KEYS, 0))

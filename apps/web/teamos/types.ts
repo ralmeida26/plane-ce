@@ -227,6 +227,8 @@ export type TTeamosProfile = {
   can_edit: boolean;
   /** As TTeamosPeople's: "Change" with the role, reporting role and manager only, for a workspace admin. */
   can_place: boolean;
+  /** The reader may read this person's goals and marks: their own, or anyone's for an admin. */
+  reads_goals: boolean;
   person: TTeamosPerson;
   department_path: string[];
   reports: TTeamosPersonCard[];
@@ -1409,7 +1411,7 @@ export type TTeamosLinearStart = { key: string; team_id: string; preview: boolea
 /** The answer to untying a project from its Linear team: the team it was tied to, and what to say. */
 export type TTeamosLinearUntied = { untied: TTeamosLinearTeam; message: string };
 
-/** KPIs a line manager scores (kpis.py). A score is a percent: 100 meets the expectation, more exceeds it. */
+/** KPIs a line manager or an admin scores (kpis.py). A score is a percent: 100 meets the expectation, more exceeds it. */
 /** How an individual goal went: 0, 1 or 2 points. */
 export type TTeamosKpiMark = "not_met" | "met" | "exceeded";
 
@@ -1618,7 +1620,9 @@ export type TTeamosKpiLibrary = {
   can_edit: boolean;
   /** Whether the reader changes company goals, which are not of a quarter. */
   can_edit_goals: boolean;
-  is_manager: boolean;
+  /** The instance admin and an admin of the workspace: everyone's goals, forms and marks are here. Anyone else has
+   * their own (a line manager those of the people under them too), and no Role forms tab. */
+  sees_everyone: boolean;
   me: string | null;
   goals: TTeamosKpiGoal[];
   departments: TTeamosDepartmentName[];

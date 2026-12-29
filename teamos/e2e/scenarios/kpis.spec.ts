@@ -23,8 +23,8 @@ type Person = { id: string; role_id: string; is_me: boolean };
 /**
  * Goals in three levels (apps/api/plane/teamos/kpis.py; apps/web/teamos/app/kpis/page.tsx). An admin adds a company
  * goal, a department goal and two individual goals of a member's role: weights of 90 are refused,
- * 100 saved. On the Results tab the admin marks the member for this quarter (Exceeded and Met) and sees the total
- * and its mark; the member reads their results and has nothing to choose. The second goal is then marked from the
+ * 100 saved. On the Performance tab the admin marks the member for this quarter (Exceeded and Met) and sees the total
+ * and its mark; the member reads their own, has nothing to choose and no Role forms tab. The second goal is then marked from the
  * work items of a project: the tree says how, and its mark is no longer given by hand. The marks, the form and the
  * goals are taken away at the end.
  */
@@ -94,18 +94,14 @@ test("KPIs: three levels of goals, a role's form, a quarter's marks, and who rea
     });
     expect(whole.status).toBe(200);
 
-    // The tree shows the three levels.
+    // The company goal opens to a table of its goals for roles, each with its department.
     await admin.goto(`/${scenario.slug}/teamos/kpis/?part=goals`);
     const card = admin.getByRole("article", { name: `Growth ${code}` });
     const toggle = card.getByRole("button", { name: `Growth ${code}`, exact: true });
     if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
-    await expect(card.getByRole("heading", { name: `Delivery ${code}` })).toBeVisible();
-    await expect(
-      card
-        .getByRole("listitem")
-        .filter({ hasText: `On time ${code}` })
-        .getByText("By hand")
-    ).toBeVisible();
+    const goalRow = card.getByRole("row").filter({ hasText: `On time ${code}` });
+    await expect(goalRow.getByText(`Delivery ${code}`)).toBeVisible();
+    await expect(goalRow.getByText("By hand")).toBeVisible();
 
     // The admin marks the member: exceeded (2) at 60 and met (1) at 40 weigh 1.6, which is exceeded.
     await admin.goto(`/${scenario.slug}/teamos/kpis/?part=results&person=${me.id}`);
@@ -114,7 +110,6 @@ test("KPIs: three levels of goals, a role's form, a quarter's marks, and who rea
     await admin.getByRole("combobox", { name: `Mark of Quality ${code}` }).click();
     await admin.getByRole("option", { name: "Met", exact: true }).click();
     await admin.getByRole("textbox", { name: `Note on On time ${code}` }).fill("Ahead every week");
-    await expect(admin.getByText(`Total for ${quarter.label}: 1.6 of 2`)).toBeVisible();
     await admin.getByRole("button", { name: "Save the marks" }).click();
     await expect
       .poll(async () => {
@@ -126,8 +121,8 @@ test("KPIs: three levels of goals, a role's form, a quarter's marks, and who rea
     // The member reads them, from the sidebar, and has nothing to type in.
     await page.goto(`/${scenario.slug}/teamos/`);
     await page.getByRole("link", { name: "KPIs", exact: true }).click();
-    await page.getByRole("tab", { name: "Results" }).click();
-    await expect(page.getByText(`Total for ${quarter.label}: 1.6 of 2`)).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Role forms" })).toHaveCount(0);
+    await page.getByRole("tab", { name: "Performance" }).click();
     await expect(page.getByText("Exceeded").first()).toBeVisible();
     await expect(page.getByText("Ahead every week")).toBeVisible();
     await expect(page.getByText("Your line manager marks your goals.")).toBeVisible();

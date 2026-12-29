@@ -229,14 +229,16 @@ function ProfilePage() {
           />
         )}
         <ProfileFacts facts={profileFacts(profile, slug)} />
-        <p className="text-body-sm-regular">
-          <Link
-            href={`/${slug}/teamos/kpis/?part=results&person=${person.id}`}
-            className="text-accent-primary hover:underline"
-          >
-            Goals and results
-          </Link>
-        </p>
+        {profile.reads_goals && (
+          <p className="text-body-sm-regular">
+            <Link
+              href={`/${slug}/teamos/kpis/?part=results&person=${person.id}`}
+              className="text-accent-primary hover:underline"
+            >
+              Goals and results
+            </Link>
+          </p>
+        )}
         <div className="grid max-w-4xl gap-8 md:grid-cols-2">
           <PeopleList
             id="profile-reports"

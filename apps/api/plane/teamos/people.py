@@ -28,6 +28,7 @@ from rest_framework.response import Response
 
 from . import audit, invitations, jobs, names, super_admin
 from .errors import TeamosError
+from .kpis import seat_of
 from .logins import check_email, check_login, login_state, lower, members_of, name_of, waiting
 from .models import Person, PersonHistory, Role
 from .models.org import HistoryKind
@@ -252,6 +253,9 @@ class People:
         return {
             "can_edit": self.can_edit,
             "can_place": self.can_place,
+            # Whether the page links to this person's goals and marks: their own, or anyone's for those who see
+            # everyone's (kpis.Seat).
+            "reads_goals": seat_of(self.access).reads_person(person["id"]),
             "person": view,
             "department_path": rm.department_path(department_id) if department_id else [],
             "reports": [self.view(p, full=False) for p in sorted(rm.reports_of(person["id"]), key=by_name)],

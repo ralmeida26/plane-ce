@@ -12,7 +12,7 @@ individual goals, each with a weight in percent; the weights total 100. A goal n
 the form, and can be restored.
 
 Each quarter every individual goal on a person's form gets a mark: not met (0), met (1) or exceeded (2). A goal
-marked by hand is marked by the person's line manager, with what the person did. A goal with a measure
+marked by hand is marked by the person's line manager or an admin, with what the person did. A goal with a measure
 (kpi_measures.py) is marked from the work items of a project, whenever it is read. The total is the marks
 weighted, from 0 to 2, over the goals marked so far. A person may also have goals of their own (ADR 0035), each
 with a weight that is part of their 100%: the role's goals then share what is left (fitted, ADR 0037).
@@ -22,10 +22,11 @@ goals are read for a quarter, and the next quarter's are set before it begins, f
 earlier quarter's. A quarter that has ended keeps its goals as they were: they are read, and marked, not changed.
 Company goals and department goals are not of a quarter.
 
-Who changes what: a line manager is anyone with people under them in the org chart today. Line managers and the
-workspace's admins add and change goals at every level; a line manager changes the form of a role under theirs,
-or one somebody under them holds, and marks the people under them; an admin does both for everyone. Every member
-reads the goals and forms; a person's marks are read by them, by those above them and by admins.
+Who sees and changes what (ADR 0043, which amends 0030): the instance admin and the workspace's admins see
+everyone's goals, forms and marks, add and change goals at every level, and mark everyone. A line manager, anyone
+with people under them in the org chart today, reads and marks those people, and sees the roles directly under
+them; they change no goal. Anyone else sees their own: the company and department goals, the goals of their own
+role and those that are theirs alone, and their own marks.
 """
 
 from django.db import connection, transaction
@@ -50,7 +51,7 @@ MAX_FORM = 30
 # The marks, by their points: 0, 1, 2.
 MARK_KEYS = ("not_met", "met", "exceeded")
 MARKS = {"exceeded": "Exceeded", "met": "Met", "not_met": "Not met"}
-MANAGERS_ONLY = "Only a line manager or an admin of the workspace changes goals."
+ADMINS_ONLY = "Only the instance admin or an admin of the workspace changes goals."
 
 
 # ---- quarters, marks and totals -------------------------------------------------------------------------
@@ -137,40 +138,58 @@ def below(rolemap, person_id):
 
 
 class Seat:
-    """What the person looking may do with goals and marks."""
+    """What the person looking may do with goals and marks (ADR 0043). The instance admin and an admin of the
+    workspace see everyone's, mark everyone and change the goals. A line manager, who has people under them in
+    the org chart today, reads and marks those people and changes no goal. Anyone else reads their own."""
 
     def __init__(self, access):
         self.access, self.rolemap = access, access.rolemap
         self.me = access.person["id"] if access.person else None
-        self.under = below(self.rolemap, self.me) if self.me else set()
-        self.is_manager = bool(self.under)
-        self.edits_library = access.is_admin or self.is_manager
-        mine = access.person["role_id"] if access.person else None
-        self.roles_under = {role["id"] for role in self.rolemap.roles_below(mine)} if self.is_manager else set()
-        self.roles_under |= {self.rolemap.active[pid]["role_id"] for pid in self.under}
-        # The roles directly under them: those that report to their role, and those of the people who report to
-        # them. A line manager's page shows these, not the roles further down.
-        managers = self.rolemap.managers()
-        self.roles_direct = {role["id"] for role in self.rolemap.children(mine)} if self.is_manager else set()
+        self.role = access.person["role_id"] if access.person else None
+        self.all = access.sees_everyone
+        self.edits_library = self.all
+        self.under = below(self.rolemap, self.me) if self.me and not self.all else set()
+        # The roles directly under a line manager: those that report to their role, and those of the people who
+        # report to them. Their page shows these beside their own, not the roles further down.
+        managers = self.rolemap.managers() if self.under else {}
+        self.roles_direct = {role["id"] for role in self.rolemap.children(self.role)} if self.under else set()
         self.roles_direct |= {self.rolemap.active[pid]["role_id"] for pid in self.under if managers.get(pid) == self.me}
 
+    def marks_person(self, person_id):
+        """Whether they give this person's marks: an admin anyone's, a line manager those of the people under
+        them."""
+        return self.all or person_id in self.under
+
     def manages_person(self, person_id):
-        return self.access.is_admin or person_id in self.under
+        """Whether they change this person's own goals: those who change goals."""
+        return self.all
 
     def reads_person(self, person_id):
-        return self.manages_person(person_id) or person_id == self.me
+        return self.marks_person(person_id) or person_id == self.me
 
     def manages_role(self, role_id):
-        return self.access.is_admin or role_id in self.roles_under
+        return self.all
 
     def shows_role(self, role_id):
-        """Whether the page lists a role: every one for an admin and for someone who manages nobody (who reads
-        them), and for a line manager the roles directly under them."""
-        return self.access.is_admin or not self.is_manager or role_id in self.roles_direct
+        """Whether the page lists a role: every one for those who see everyone's; for anyone else their own, and
+        for a line manager the roles directly under them too."""
+        return self.all or role_id == self.role or role_id in self.roles_direct
+
+    def shows_goal(self, kpi):
+        """Whether the page lists an individual goal: a goal of a role with that role, one that is a person's alone
+        for that person and for a line manager who is shown their role, and one that is neither's for everybody."""
+        if self.all:
+            return True
+        if kpi.person_id:
+            if kpi.person_id == self.me:
+                return True
+            theirs = self.rolemap.active.get(kpi.person_id)
+            return kpi.person_id in self.under and theirs is not None and self.shows_role(theirs["role_id"])
+        return kpi.role_id is None or self.shows_role(kpi.role_id)
 
     def require_library(self):
         if not self.edits_library:
-            raise TeamosError(MANAGERS_ONLY, code="not_allowed", status=403)
+            raise TeamosError(ADMINS_ONLY, code="not_allowed", status=403)
 
 
 # ---- reading ------------------------------------------------------------------------------------------
@@ -420,18 +439,12 @@ def library(access, period=None):
             "full_name": p["full_name"],
             "role_id": p["role_id"],
             "role_name": rolemap.roles[p["role_id"]]["name"],
-            "can_score": seat.manages_person(p["id"]),
+            "can_score": seat.marks_person(p["id"]),
             "is_me": p["id"] == seat.me,
         }
         for p in sorted(rolemap.active.values(), key=lambda p: (p["full_name"] or "").lower())
         if seat.reads_person(p["id"]) and (p["id"] == seat.me or seat.shows_role(p["role_id"]))
     ]
-
-    def listed(kpi):
-        """A goal is listed with its role, or with the role its person holds today; one with neither, always."""
-        owner = rolemap.active.get(kpi.person_id)
-        role_id = owner["role_id"] if owner else kpi.role_id
-        return role_id is None or seat.shows_role(role_id)
 
     year, quarter = period
     quarters = quarters_of(workspace, period)
@@ -442,7 +455,8 @@ def library(access, period=None):
         # Goals of roles and people are changed while their quarter has not ended; company goals, always.
         "can_edit": seat.edits_library and not ended,
         "can_edit_goals": seat.edits_library,
-        "is_manager": seat.is_manager,
+        # Whether everyone's goals, forms and marks are here; otherwise the viewer's own, and no forms to set.
+        "sees_everyone": seat.all,
         "me": seat.me,
         "goals": [
             {
@@ -483,7 +497,7 @@ def library(access, period=None):
                 "roles": used.get(k.id, 0),
             }
             for k in kpis
-            if listed(k)
+            if seat.shows_goal(k)
         ],
         "roles": roles,
         "people": people,
@@ -508,7 +522,8 @@ def scorecard(access, person_id, year, quarter, seat=None):
         raise TeamosError("This person is not in the org chart today.", code="not_found", status=404)
     if not seat.reads_person(person_id):
         raise TeamosError(
-            "A person's marks are read by them, by those above them in the org chart and by admins.",
+            "A person's marks are read by them, by those above them in the org chart, by the instance admin and by "
+            "admins of the workspace.",
             code="not_allowed",
             status=403,
         )
@@ -541,7 +556,7 @@ def scorecard(access, person_id, year, quarter, seat=None):
         "mark": mark_of(total),
         "scored": sum(1 for row in rows if row["points"] is not None),
         "of": len(rows),
-        "can_score": seat.manages_person(person_id),
+        "can_score": seat.marks_person(person_id),
         "marks": MARKS,
     }
 
@@ -737,8 +752,8 @@ def person_in(access, body):
 def marks_them(access, person):
     if not seat_of(access).manages_person(person["id"]):
         raise TeamosError(
-            f"You may not change the goals of {person['full_name']}: a person's own goals are changed by those "
-            "above them in the org chart, and by an admin of the workspace.",
+            f"You may not change the goals of {person['full_name']}: only the instance admin or an admin of the "
+            "workspace changes a person's goals.",
             code="not_allowed",
             status=403,
         )
@@ -806,8 +821,8 @@ def placed(access, body, role=None, current=None):
 def own(access, role_id, name):
     if not seat_of(access).manages_role(role_id):
         raise TeamosError(
-            f'You may not change the goals of "{name}": a line manager changes the forms of the roles '
-            "under them, and an admin of the workspace any role's.",
+            f'You may not change the goals of "{name}": only the instance admin or an admin of the workspace '
+            "changes a role's goals.",
             code="not_allowed",
             status=403,
         )
@@ -830,7 +845,7 @@ def fits(access, group, role):
 
 
 def goal_of(access, kpi_id, archived=False):
-    """An individual goal the person may change: any for an admin, their roles' for a line manager."""
+    """An individual goal the person may change: any, for those who change goals (Seat)."""
     workspace = access.workspace
     kpi = Kpi.objects.filter(workspace=workspace, id=kpi_id, retired_at__isnull=not archived).first()
     if kpi is None:
@@ -839,7 +854,7 @@ def goal_of(access, kpi_id, archived=False):
     role = access.rolemap.roles.get(kpi.role_id)
     if role is not None:
         own(access, role["id"], role["name"])
-    elif kpi.person_id is None and not access.is_admin:
+    elif kpi.person_id is None and not seat_of(access).all:
         # No role holds it (the role was removed, or it never had one) and it is nobody's own.
         raise TeamosError("Only an admin changes a goal that belongs to no role.", code="not_allowed", status=403)
     allowed(access, kpi)
@@ -853,7 +868,7 @@ def allowed(access, kpi):
     person = access.rolemap.active.get(kpi.person_id)
     if person is not None:
         marks_them(access, person)
-    elif not access.is_admin:
+    elif not seat_of(access).all:
         raise TeamosError("Only an admin changes the goal of a person who is not in the org chart.", status=403)
 
 
@@ -1352,8 +1367,9 @@ class KpiCopy(KpiEndpoint):
 
 class KpiPersonScores(KpiEndpoint):
     """GET .../kpis/people/<person_id>/scores/?year=&quarter=: the person's form with their marks of a quarter
-    (today's when none is named). PUT: their line manager's marks of the goals marked by hand. Body: year, quarter,
-    and scores, a list of {kpi_id, mark (not_met, met or exceeded; null takes the mark away), note}."""
+    (today's when none is named). PUT: the marks of the goals marked by hand, from their line manager or an admin.
+    Body: year, quarter, and scores, a list of {kpi_id, mark (not_met, met or exceeded; null takes the mark away),
+    note}."""
 
     def get(self, request, slug, person_id):
         year, quarter = quarter_in(request.query_params, workspace_today(self.access.workspace))
@@ -1365,10 +1381,10 @@ class KpiPersonScores(KpiEndpoint):
         person = access.rolemap.active.get(person_id)
         if person is None:
             raise TeamosError("This person is not in the org chart today.", code="not_found", status=404)
-        if not seat.manages_person(person_id):
+        if not seat.marks_person(person_id):
             raise TeamosError(
                 f"You may not mark {person['full_name']}: a person is marked by those above them in the org "
-                "chart, and by an admin of the workspace.",
+                "chart, by the instance admin and by admins of the workspace.",
                 code="not_allowed",
                 status=403,
             )
@@ -1494,7 +1510,8 @@ class KpiPersonWorkItems(KpiEndpoint):
         access, seat = self.access, seat_of(self.access)
         if person_id not in access.rolemap.active or not seat.reads_person(person_id):
             raise TeamosError(
-                "A person's marks are read by them, by those above them in the org chart and by admins.",
+                "A person's marks are read by them, by those above them in the org chart, by the instance admin and by "
+                "admins of the workspace.",
                 code="not_allowed",
                 status=403,
             )

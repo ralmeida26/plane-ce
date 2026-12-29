@@ -195,8 +195,9 @@ class RoleKpi(WorkspaceModel):
 
 
 class KpiScore(WorkspaceModel):
-    """What a line manager gave a person for one individual goal in one quarter: not met, met or exceeded, with
-    what the person did. A goal measured from work items has no row: its mark is counted when it is read."""
+    """What a line manager or an admin gave a person for one individual goal in one quarter: not met, met or
+    exceeded, with what the person did. A goal measured from work items has no row: its mark is counted when it is
+    read."""
 
     person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name="+")
     kpi = models.ForeignKey(Kpi, on_delete=models.CASCADE, related_name="scores")

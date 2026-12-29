@@ -252,7 +252,7 @@ urlpatterns = [
         WorkItemGoal.as_view(),
         name="teamos-work-item-goal",
     ),
-    # Goals a line manager marks (kpis.py)
+    # Goals marked each quarter (kpis.py)
     path("workspaces/<str:slug>/kpis/", KpiLibrary.as_view(), name="teamos-kpis"),
     path("workspaces/<str:slug>/kpis/goals/", KpiGoals.as_view(), name="teamos-kpi-goals"),
     path("workspaces/<str:slug>/kpis/goals/<uuid:goal_id>/", KpiGoalDetail.as_view(), name="teamos-kpi-goal"),
