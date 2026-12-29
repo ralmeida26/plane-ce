@@ -14,7 +14,7 @@ const TABS = [
 /**
  * The top of the People page: its heading and its two tabs, the list of everyone ("People") and the org chart
  * from where the reader is ("My chart"). Each tab is a page with its own address (/teamos/people/ and
- * /teamos/chart/), so a link to either still opens it; the sidebar has one item, "People", for both.
+ * /teamos/chart/), so a link to either still opens it; the top bar's menu has one item, "People", for both.
  */
 export function PeopleTabs({
   slug,

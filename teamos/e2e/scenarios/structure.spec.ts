@@ -6,7 +6,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { expect, test } from "../fixtures";
+import { expect, isCurrentCompanyPage, openCompanyPage, test } from "../fixtures";
 import type { Company, Scenario, ScenarioPerson } from "../fixtures";
 
 const companies = join(import.meta.dirname, "..", "companies");
@@ -27,15 +27,13 @@ const mayEdit = (person: ScenarioPerson) => person.instance_admin === true;
 const refusal =
   "You may not edit the org chart: only the instance admin changes its levels, departments, roles and people.";
 
-/** Opens Org structure from Plane's sidebar; an editor then opens one of its tabs (Roles is the first). */
+/** Opens Org structure from the nine-dot menu on Plane's top bar; an editor then opens one of its tabs (Roles is
+ * the first). */
 async function openStructure(page: Page, scenario: Scenario, tab = "Roles") {
   await page.goto(`/${scenario.slug}/teamos/`);
-  const item = page
-    .getByRole("link", { name: "Org structure", exact: true })
-    .and(page.locator(`[href="/${scenario.slug}/teamos/structure/"]`));
-  await item.click();
+  await openCompanyPage(page, "Org structure");
   await expect(page).toHaveURL(new RegExp(`/${scenario.slug}/teamos/structure/?$`));
-  await expect(item).toHaveAttribute("aria-current", "page");
+  expect(await isCurrentCompanyPage(page, "Org structure")).toBe(true);
   await expect(page.getByRole("heading", { level: 1, name: "Org structure" })).toBeVisible();
   if (tab !== "Roles") await page.getByRole("tab", { name: tab }).click();
   return page.getByRole("region", { name: tab });

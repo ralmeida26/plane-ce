@@ -149,3 +149,17 @@ export const test = base.extend<
 const sessionsByWorker = new Map<string, Sessions>();
 
 export { expect } from "@playwright/test";
+
+/** Opens one of the company's pages (KPIs, People, Org structure) from the nine-dot menu on Plane's top bar. */
+export async function openCompanyPage(page: Page, name: string) {
+  await page.getByRole("button", { name: "Company pages" }).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+}
+
+/** Whether the nine-dot menu marks a page as the one the person is on. Closes the menu again. */
+export async function isCurrentCompanyPage(page: Page, name: string) {
+  await page.getByRole("button", { name: "Company pages" }).click();
+  const current = await page.getByRole("menuitem", { name, exact: true }).getAttribute("aria-current");
+  await page.keyboard.press("Escape");
+  return current === "page";
+}

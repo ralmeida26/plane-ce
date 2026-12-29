@@ -46,6 +46,7 @@ Each file here records one decision about TeamOS: what we knew, what we chose, a
 | [0042](0042-a-workspaces-setup-is-a-file.md)                   | A workspace's setup (fields, templates, dashboards, hooks) can be exported to a file and imported                             | Accepted                                                    |
 | [0043](0043-admins-see-everyones-figures-others-their-own.md)  | Admins see everyone's figures and goals; anyone else their own, a line manager their people's marks too                       | Accepted                                                    |
 | [0033](0033-an-individual-goal-belongs-to-one-role.md)         | An individual goal belongs to one role and is never shared; one that is not wanted is archived and can be restored            | Accepted                                                    |
+| [0044](0044-company-pages-in-a-menu-on-the-top-bar.md)         | KPIs, People and Org structure are in a nine-dot menu on Plane's top bar, not in the sidebar                                  | Accepted                                                    |
 
 ## Adding one
 

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "../fixtures";
+import { expect, openCompanyPage, test } from "../fixtures";
 
 /** A call to our API as the signed-in person: the status and the answer. */
 async function call(page: Page, method: string, path: string, body?: object) {
@@ -118,9 +118,9 @@ test("KPIs: three levels of goals, a role's form, a quarter's marks, and who rea
       })
       .toEqual([1.6, "exceeded"]);
 
-    // The member reads them, from the sidebar, and has nothing to type in.
+    // The member reads them, from the top bar's menu, and has nothing to type in.
     await page.goto(`/${scenario.slug}/teamos/`);
-    await page.getByRole("link", { name: "KPIs", exact: true }).click();
+    await openCompanyPage(page, "KPIs");
     await expect(page.getByRole("tab", { name: "Role forms" })).toHaveCount(0);
     await page.getByRole("tab", { name: "Performance" }).click();
     await expect(page.getByText("Exceeded").first()).toBeVisible();
