@@ -130,13 +130,7 @@ function StructurePage() {
       <PageHead title="Org structure" />
       <div className="flex size-full flex-col gap-6 overflow-y-auto p-6">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="flex flex-col gap-2">
-            <h1 className="text-h4-semibold text-primary">Org structure</h1>
-            <p className="max-w-2xl text-body-sm-regular text-secondary">
-              The company&apos;s roles, each under the role it reports to. People hold roles; the org chart follows from
-              who reports to whom.
-            </p>
-          </div>
+          <h1 className="text-h4-semibold text-primary">Org structure</h1>
           {structure?.can_edit && (
             <div className="flex flex-wrap gap-2">
               <ExportButton

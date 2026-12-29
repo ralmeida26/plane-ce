@@ -137,7 +137,7 @@ export function ImportButton({
             ))}
           </ul>
           {result.notes.length > 0 && (
-            <ul aria-label="What to know" className="flex list-disc flex-col gap-1 pl-5">
+            <ul aria-label="Notes" className="flex list-disc flex-col gap-1 pl-5">
               {result.notes.map((note) => (
                 <li key={note} className="text-body-sm-regular text-secondary">
                   {note}

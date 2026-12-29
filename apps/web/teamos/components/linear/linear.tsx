@@ -95,7 +95,7 @@ function RunResult({ run }: { run: TTeamosLinearRun }) {
       )}
       {run.result && run.result.notes.length > 0 && (
         <div className="flex flex-col gap-1">
-          <p className="text-body-sm-medium text-primary">Worth knowing</p>
+          <p className="text-body-sm-medium text-primary">Notes</p>
           <ul className="list-disc pl-5 text-body-sm-regular text-secondary">
             {run.result.notes.map((note) => (
               <li key={note}>{note}</li>
@@ -298,10 +298,8 @@ export function TeamosLinearImport({ workspaceSlug, projectId }: { workspaceSlug
           Import from Linear
         </h2>
         <p className="text-body-sm-regular text-secondary">
-          Bring a Linear team into the {data.project.name} project ({data.project.identifier}): its issues as work
-          items, with their cycles, their Linear projects as modules, and their states, labels, estimates, comments,
-          sub-issues, links, files and documents. Nobody is notified. Importing again adds what is new and brings what
-          changed in Linear; nothing is ever deleted here because it is gone there.
+          Nobody is notified. Importing again adds what is new and brings what changed in Linear; nothing is ever
+          deleted here because it is gone there.
         </p>
         {data.team ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

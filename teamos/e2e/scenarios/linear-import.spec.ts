@@ -61,7 +61,7 @@ test("An admin opens Import from Linear in a project's settings, and a wrong key
     await admin.goto(`${settings}/hooks/`);
     await admin.getByRole("link", { name: "Import from Linear" }).click();
     await expect(admin.getByRole("heading", { name: "Import from Linear", exact: true })).toBeVisible();
-    await expect(admin.getByText(`Bring a Linear team into the Linear import ${code} project (${code})`)).toBeVisible();
+    await expect(admin.getByText("Nobody is notified.", { exact: false })).toBeVisible();
     const find = admin.getByRole("button", { name: "Find its teams" });
     await expect(find).toBeDisabled();
     await expect(admin.getByRole("button", { name: "Import", exact: true })).toHaveCount(0);

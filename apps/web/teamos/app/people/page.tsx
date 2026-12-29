@@ -150,8 +150,7 @@ function JoinQueues({ slug, people, onAdd }: { slug: string; people: TTeamosPeop
             Parked logins
           </h2>
           <p className="max-w-2xl text-body-sm-regular text-secondary">
-            Members of the workspace who are not in the chart: they can sign in to Plane, but have no place here. A
-            login whose email is on someone&apos;s record is linked by itself, so these are the ones no record names.
+            Members of the workspace who are not in the chart: they can sign in to Plane, but have no place here.
           </p>
         </div>
         <StructureTable head={["Member", "Email", ""]} empty="None: every member is in the chart.">
@@ -181,8 +180,7 @@ function JoinQueues({ slug, people, onAdd }: { slug: string; people: TTeamosPeop
             Invited, not joined yet
           </h2>
           <p className="max-w-2xl text-body-sm-regular text-secondary">
-            People invited to the workspace who are not in the chart. Add them now, and their login is linked when they
-            join. Invite someone in {membersSettings}.
+            Add them now, and their login is linked when they join. Invite someone in {membersSettings}.
           </p>
         </div>
         <StructureTable head={["Email", "Invited on", ""]} empty="Nobody is waiting to join.">
@@ -253,9 +251,6 @@ function PeoplePage() {
               )
             }
           />
-          <p className="max-w-2xl text-body-sm-regular text-secondary">
-            Everyone in the company&apos;s org chart: their role, their department and who they report to.
-          </p>
         </div>
         <PeopleStatus people={people} error={error} />
         {people && (

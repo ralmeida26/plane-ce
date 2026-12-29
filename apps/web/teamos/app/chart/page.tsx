@@ -62,13 +62,7 @@ function ChartPage() {
     <>
       <PageHead title="People · My chart" />
       <div className="flex size-full flex-col gap-6 overflow-y-auto p-6">
-        <div className="flex flex-col gap-4">
-          <PeopleTabs slug={slug} current="chart" />
-          <p className="max-w-2xl text-body-sm-regular text-secondary">
-            Who reports to whom today, from where you are: your manager above you, your reports below. A name centres
-            the chart on that person; a box opens their details beside the chart.
-          </p>
-        </div>
+        <PeopleTabs slug={slug} current="chart" />
         {!chart && error && (
           <p role="alert" className="text-body-sm-regular text-danger-primary">
             The org chart could not be read: {error.message}

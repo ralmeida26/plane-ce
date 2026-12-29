@@ -47,15 +47,9 @@ export const StructureRoles = observer(function StructureRoles({
   return (
     <section aria-labelledby="structure-roles" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-col gap-1">
-          <h2 id="structure-roles" className="text-body-md-medium text-primary">
-            Roles
-          </h2>
-          <p className="text-body-sm-regular text-secondary">
-            A role is a job title in one department, on one {words.level}, reporting to a role on a higher {words.level}
-            .
-          </p>
-        </div>
+        <h2 id="structure-roles" className="text-body-md-medium text-primary">
+          Roles
+        </h2>
         {canEdit && (
           <div className="flex items-center gap-2">
             {!ready && (

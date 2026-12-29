@@ -91,7 +91,7 @@ for (const key of KEYS) {
       await department.click();
       await expect(roles.getByRole("complementary")).toHaveCount(0);
     }
-    await expect(roles.getByText("Each box is a role, under the role it reports to.", { exact: false })).toBeVisible();
+    await expect(roles.getByText("Drag the background to move around", { exact: false })).toBeVisible();
 
     if (!mayEdit(person)) {
       await expect(page.getByText(refusal)).toBeVisible();

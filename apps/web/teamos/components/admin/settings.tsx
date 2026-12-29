@@ -104,15 +104,9 @@ export function AdminSettings({ workspaceSlug }: { workspaceSlug: string }) {
 
   return (
     <section aria-labelledby="admin-settings" className="flex max-w-3xl flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <h2 id="admin-settings" className="text-body-md-medium text-primary">
-          Settings
-        </h2>
-        <p className="text-body-sm-regular text-secondary">
-          The words, limits and thresholds the pages and the scheduled rules use in this workspace. A setting that was
-          never changed has its default.
-        </p>
-      </div>
+      <h2 id="admin-settings" className="text-body-md-medium text-primary">
+        Settings
+      </h2>
       {!data.can_edit && (
         <p className="rounded-md border border-subtle bg-layer-1 px-3 py-2 text-body-sm-regular text-secondary">
           You can read the settings but not change them: only an admin of the workspace, or a role that may manage the

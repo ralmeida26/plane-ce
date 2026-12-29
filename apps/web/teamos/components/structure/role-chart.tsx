@@ -157,8 +157,7 @@ export function RoleChart({ workspaceSlug, structure }: { workspaceSlug: string;
         }
       />
       <p className="text-body-xs-regular text-tertiary">
-        Each box is a role, under the role it reports to. Drag the background to move around; Ctrl or ⌘ with the wheel
-        zooms.
+        Drag the background to move around; Ctrl or ⌘ with the wheel zooms.
         {editor && " Drag a role onto another to change who it reports to, or click it and use the side panel."}
       </p>
       {move && (

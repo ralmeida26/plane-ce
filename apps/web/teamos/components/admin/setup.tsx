@@ -181,10 +181,7 @@ function RulesSection({ rules, ready, running, run, onRun }: TRulesSectionProps)
         <h2 id="admin-rules" className="text-body-md-medium text-primary">
           Scheduled rules
         </h2>
-        <p className="text-body-sm-regular text-secondary">
-          Every five minutes TeamOS runs these by itself. &quot;Run the rules now&quot; runs them at once instead of
-          waiting.
-        </p>
+        <p className="text-body-sm-regular text-secondary">Every five minutes TeamOS runs these by itself.</p>
       </div>
       <ul className="list-disc pl-5 text-body-sm-regular text-secondary">
         {rules.map((name) => (

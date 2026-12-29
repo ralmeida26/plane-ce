@@ -109,8 +109,7 @@ function Preferences({ slug }: { slug: string }) {
       <div className="flex flex-col gap-1">
         <h2 className="text-body-md-medium text-primary">How you are told</h2>
         <p className="text-body-sm-regular text-secondary">
-          Your own choice, in this workspace. Plane's Inbox keeps its own notifications, of changes people make in
-          Plane's screens.
+          Plane's Inbox keeps its own notifications, of changes people make in Plane's screens.
         </p>
       </div>
       {prefs.error && (
@@ -213,13 +212,7 @@ export default function TeamosNotificationsPage() {
     <>
       <PageHead title="Notifications" />
       <div className="flex size-full flex-col gap-6 overflow-y-auto p-6">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-h4-semibold text-primary">Notifications</h1>
-          <p className="max-w-xl text-body-sm-regular text-secondary">
-            What TeamOS tells you: tasks given to you or taken from you, deadlines, escalations, mentions, a new task in
-            your department's queue, and a new manager.
-          </p>
-        </div>
+        <h1 className="text-h4-semibold text-primary">Notifications</h1>
 
         <section aria-label="Inbox" className="flex max-w-3xl flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">

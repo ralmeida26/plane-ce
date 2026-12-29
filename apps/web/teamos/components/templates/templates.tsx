@@ -435,11 +435,11 @@ export function TeamosProjectTemplates({ workspaceSlug, projectId }: { workspace
           <h2 id="teamos-templates" className="text-body-md-medium text-primary">
             Templates
           </h2>
-          <p className="text-body-sm-regular text-secondary">
-            Work item templates of the {data.project.name} project ({data.project.identifier}): the title, description,
-            properties and fields a new work item starts with.
-            {!data.can_edit && " Only an admin of the project, or of the workspace, changes them."}
-          </p>
+          {!data.can_edit && (
+            <p className="text-body-sm-regular text-secondary">
+              Only an admin of the project, or of the workspace, changes them.
+            </p>
+          )}
         </div>
         {data.can_edit && (
           <div className="flex flex-wrap gap-2">

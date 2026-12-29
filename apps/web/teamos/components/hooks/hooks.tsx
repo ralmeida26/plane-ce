@@ -546,18 +546,9 @@ export function TeamosProjectHooks({ workspaceSlug, projectId }: { workspaceSlug
   return (
     <section aria-labelledby="teamos-hooks" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex max-w-3xl flex-col gap-1">
-          <h2 id="teamos-hooks" className="text-body-md-medium text-primary">
-            Hooks
-          </h2>
-          <p className="text-body-sm-regular text-secondary">
-            Inbound webhooks of the {data.project.name} project ({data.project.identifier}): another system posts its
-            own JSON to a hook's address, with the hook's secret, and a work item is made from it, or updated when the
-            same id comes again. A hook can also pull its records from a source itself, such as a Notion database, and
-            hooks that share a match key work on the same work items (a clock-in and its clock-out). The System user
-            makes them, with the template's rules. Each hook's page has its source and its delivery log.
-          </p>
-        </div>
+        <h2 id="teamos-hooks" className="text-body-md-medium text-primary">
+          Hooks
+        </h2>
         <div className="flex flex-wrap gap-2">
           <ExportButton
             what="the hooks"

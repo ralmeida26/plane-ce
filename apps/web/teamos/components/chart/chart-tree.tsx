@@ -243,7 +243,7 @@ function ChartTreeView({ workspaceSlug, model, focus, up, down, meId, canEdit, o
         }
       />
       <p className="text-body-xs-regular text-tertiary">
-        Each box is a person, under their manager. Drag the background to move around; Ctrl or ⌘ with the wheel zooms.
+        Drag the background to move around; Ctrl or ⌘ with the wheel zooms.
         {canEdit && " Drag a person onto someone else to change their manager, or click them and use the side panel."}
       </p>
       {move && (
