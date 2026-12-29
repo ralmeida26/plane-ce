@@ -4,10 +4,12 @@
 """What a dashboard's widgets show, counted from Plane's own tables when they are shown, for the person looking.
 
 The counting is a query on Plane's tables, with no copy of them, and the same rule as Plane's own work item list
-(IssueViewSet.list): visible_work_items() is what the viewer could open in Plane. A dashboard shared with the
-workspace therefore shows each person their own figures. A dashboard counts one project, picked when it is made
-(Dashboard.project), or all the projects of whoever is looking: its widgets do not pick their own. A dashboard on a
-project the viewer is not in counts nothing for them, and says so, without naming it.
+(IssueViewSet.list): visible_work_items() is what the viewer could open in Plane. The instance admin and an admin
+of the workspace are counted all of it; anyone else only the work items assigned to them, and is the only person
+a chart, a ranking or a table by assignee names (counted_work_items(), assignments(); ADR 0043). A dashboard
+shared with the workspace therefore shows each person their own figures. A dashboard counts one project, picked
+when it is made (Dashboard.project), or all the projects of whoever is looking: its widgets do not pick their own.
+A dashboard on a project the viewer is not in counts nothing for them, and says so, without naming it.
 
 A widget's kind (KINDS) says which settings it takes (its options, each a list of choices the editor offers),
 checks them (Kind.clean) and counts (data). Every kind that counts work items takes the same filters
@@ -103,6 +105,16 @@ def visible_work_items(user, workspace):
     )
 
 
+def counted_work_items(access):
+    """The work items the dashboards count for this viewer (ADR 0043): all those they could open in Plane for the
+    instance admin and an admin of the workspace, and for anyone else only those assigned to them."""
+    items = visible_work_items(access.user, access.workspace)
+    if access.sees_everyone:
+        return items
+    own = IssueAssignee.objects.filter(workspace=access.workspace, assignee=access.user, deleted_at__isnull=True)
+    return items.filter(id__in=own.values("issue_id"))
+
+
 # ---- the filters every counting kind takes ----------------------------------------------------------
 def a_list(config, key, allowed, what):
     value = config.get(key) or []
@@ -145,7 +157,7 @@ def period_start(period, now=None):
 
 def filtered(access, config):
     """(the work items the widget counts for this viewer, how many of its projects the viewer is not in)."""
-    items = visible_work_items(access.user, access.workspace)
+    items = counted_work_items(access)
     hidden = 0
     if config.get("projects"):
         mine = {str(i) for i in visible_projects(access.user, access.workspace).values_list("id", flat=True)}
@@ -182,9 +194,11 @@ def projects_in_scope(access, config):
     return projects.filter(id__in=config["projects"]) if config.get("projects") else projects
 
 
-def assignments(items):
-    """The live assignee rows of these work items."""
-    return IssueAssignee.objects.filter(issue_id__in=items.values("id"), deleted_at__isnull=True)
+def assignments(items, access):
+    """The live assignee rows of these work items. For a viewer who is shown their own figures only (ADR 0043),
+    their own rows: someone assigned to the same work item is not a bar, a row or a rank of theirs."""
+    rows = IssueAssignee.objects.filter(issue_id__in=items.values("id"), deleted_at__isnull=True)
+    return rows if access.sees_everyone else rows.filter(assignee=access.user)
 
 
 def unassigned(items):
@@ -213,10 +227,10 @@ def group_counts(items):
     return out
 
 
-def assignee_groups(items):
+def assignee_groups(items, access):
     """{assignee: {state group: n}} of these work items."""
     rows = (
-        assignments(items)
+        assignments(items, access)
         .values("assignee_id", "issue__state__group")
         .annotate(n=Count("issue_id", distinct=True))
         .order_by()
@@ -283,6 +297,9 @@ class Kind:
     options: tuple = field(default=())
     filters: bool = True  # whether it counts work items, with the filters every such kind takes
     figures: tuple = field(default=())  # Figure: what it shows, each with a label its readers may rename
+    # What its options must hold together, beyond each one's own choices: a function of the settings that raises
+    # invalid(...) with the reason. Asked when the settings are saved, not when a saved widget is read.
+    check: Callable = None
 
     def clean(self, workspace, config, strict=True):
         out = clean_filters(workspace, config, strict) if self.filters else {}
@@ -292,6 +309,8 @@ class Kind:
             raise invalid("compare", "Compare with the period before: choose a period; All time has none before it.")
         if self.figures:
             out["labels"] = clean_labels(config, self.figures)
+        if self.check and strict:
+            self.check(out)
         return out
 
 
@@ -479,10 +498,10 @@ def measured(items, measure, start, end, clock=None):
     return combined(per_item(items, measure, start, end, clock).values(), measure)
 
 
-def by_assignee(items, values):
+def by_assignee(items, values, access):
     """{assignee: [the values of their work items]}, from per_item's values."""
     out = defaultdict(list)
-    for issue_id, assignee_id in assignments(items).values_list("issue_id", "assignee_id"):
+    for issue_id, assignee_id in assignments(items, access).values_list("issue_id", "assignee_id"):
         if issue_id in values:
             out[assignee_id].append(values[issue_id])
     return out
@@ -560,6 +579,7 @@ def age_bars(items, clock):
                     "key": f"{rows[issue_id].project.identifier}-{rows[issue_id].sequence_id}",
                     "name": rows[issue_id].name,
                     "state": rows[issue_id].state.name if rows[issue_id].state else None,
+                    "state_group": rows[issue_id].state.group if rows[issue_id].state else None,
                     "assignees": sorted(people[issue_id], key=str.lower),
                     "since": since,
                 }
@@ -600,7 +620,7 @@ def bar_data(access, config):
         ]
         bars, more = ranked(bars, limit)
     else:
-        rows = assignee_groups(items)
+        rows = assignee_groups(items, access)
         names = names_of(rows)
         bars = [
             {"id": key, "label": names.get(key, "Former member"), "total": sum(c.values()), "counts": c}
@@ -625,6 +645,50 @@ def bar_data(access, config):
         "notes": notes,
         **extra,
     }
+
+
+# ---- Horizontal bars: by state, or the open ones by assignee -------------------------------------------
+ROWS_SHOW = Option(
+    "show",
+    "Show",
+    (("state", "Work items by state"), ("open_assignee", "Open work items by assignee")),
+    "state",
+)
+ROWS_LIMIT = Option(
+    "limit", "Bars at most", ((5, "5"), (10, "10"), (15, "15"), (20, "20")), 10, "For bars by assignee."
+)
+
+
+def open_only(items):
+    """Those not completed or cancelled."""
+    return items.filter(state__group__in=OPEN_GROUPS)
+
+
+def rows_data(access, config):
+    """Bars drawn sideways, the longest name readable: a bar for each state by its name, in the order of the
+    workflow (states of the same name in two projects are one bar), or a bar for each assignee of the work
+    items that are open, most first."""
+    items, extra = scoped(access, config)
+    show, more, notes = config["show"], 0, []
+    if show == "state":
+        counted = items.values_list("state__name", "state__group").annotate(n=Count("id")).order_by()
+        bars = [
+            {"id": name, "label": name, "total": n, "group": group} for name, group, n in counted if group in GROUPS
+        ]
+        bars.sort(key=lambda bar: (GROUPS.index(bar["group"]), -bar["total"], bar["label"].lower()))
+    else:
+        items = open_only(items)
+        rows = assignee_groups(items, access)
+        names = names_of(rows)
+        bars = [
+            {"id": key, "label": names.get(key, "Former member"), "total": sum(c.values())} for key, c in rows.items()
+        ]
+        bars, more = ranked(bars, config["limit"])
+        nobody = unassigned(items).count()
+        if nobody:
+            bars.append({"id": None, "label": "Unassigned", "total": nobody})
+        notes.append(TWICE)
+    return {"show": show, "bars": bars, "more": more, "total": items.count(), "notes": notes, **extra}
 
 
 # ---- Line chart: per day, week or month over the period --------------------------------------------------
@@ -814,12 +878,12 @@ def measure_rows(access, config):
         tail = []
     else:
         mine = defaultdict(set)
-        for issue_id, assignee_id in assignments(items).values_list("issue_id", "assignee_id"):
+        for issue_id, assignee_id in assignments(items, access).values_list("issue_id", "assignee_id"):
             if any(issue_id in v for v in values.values()):
                 mine[assignee_id].add(issue_id)
         names = names_of(mine)
         rows = [{"id": key, "label": names.get(key, "Former member"), **row(found)} for key, found in mine.items()]
-        alone = set().union(*values.values()) - set(assignments(items).values_list("issue_id", flat=True))
+        alone = set().union(*values.values()) - set(assignments(items, access).values_list("issue_id", flat=True))
         tail = [{"id": None, "label": "Unassigned", **row(alone)}] if alone else []
     rows = sorted(rows, key=lambda r: (-(r["completed"] or 0), -(r["total_time"] or 0), r["label"].lower()))
     rows, more = rows[:MAX_ROWS], max(0, len(rows) - MAX_ROWS)
@@ -855,9 +919,9 @@ def table_data(access, config):
         ]
         tail = []
     else:
-        groups = assignee_groups(items)
+        groups = assignee_groups(items, access)
         overdue = dict(
-            assignments(late).values_list("assignee_id").annotate(n=Count("issue_id", distinct=True)).order_by()
+            assignments(late, access).values_list("assignee_id").annotate(n=Count("issue_id", distinct=True)).order_by()
         )
         names = names_of(groups)
         rows = [
@@ -951,22 +1015,20 @@ def leaderboard_data(access, config):
     completed has no figure and is left out."""
     items, extra = scoped(access, {**config, "period": "all"})
     measure = config["measure"]
-    theirs = visible_work_items(access.user, access.workspace).filter(
-        project_id__in=projects_in_scope(access, config).values("id")
-    )
+    theirs = counted_work_items(access).filter(project_id__in=projects_in_scope(access, config).values("id"))
     people = (
         ProjectMember.objects.filter(
             project_id__in=projects_in_scope(access, config).values("id"),
             is_active=True,
             role__gte=ROLE.MEMBER.value,
             member__is_bot=False,
-            member_id__in=assignments(theirs).values("assignee_id"),
+            member_id__in=assignments(theirs, access).values("assignee_id"),
         )
         .values_list("member_id", flat=True)
         .distinct()
     )
     values = by_assignee(
-        items, per_item(items, measure, *window(config["period"], timezone.now()), config.get("clock"))
+        items, per_item(items, measure, *window(config["period"], timezone.now()), config.get("clock")), access
     )
     names = names_of(set(people))
     rows = [{"id": key, "name": name, "value": combined(values.get(key, []), measure)} for key, name in names.items()]
@@ -989,8 +1051,9 @@ TEAM_DAYS = (7, 30, 60)
 def team_data(access, config):
     """For each of the last 7, 30 and 60 days: the mean time in progress of the work items completed in it that
     are assigned to the viewer, and of all those completed in it (the team's, the viewer's among them), with how
-    many each is a mean of. A mean of none is None. Lower is faster."""
-    items = visible_work_items(access.user, access.workspace)
+    many each is a mean of. A mean of none is None. Lower is faster. The team's is for those who are shown
+    everyone's figures (ADR 0043): anyone else has their own, and none for the team."""
+    items = counted_work_items(access)
     hidden = 0
     if config.get("projects"):
         mine = {str(i) for i in visible_projects(access.user, access.workspace).values_list("id", flat=True)}
@@ -1003,11 +1066,11 @@ def team_data(access, config):
     minutes = {key: minutes_in(found) for key, found in stretches(done, now, config.get("clock")).items()}
     minutes = {key: value for key, value in minutes.items() if value > 0}
     at = dict(done.filter(id__in=minutes).values_list("id", "completed_at"))
-    own = set(assignments(done).filter(assignee=access.user).values_list("issue_id", flat=True))
+    own = set(assignments(done, access).filter(assignee=access.user).values_list("issue_id", flat=True))
     rows = []
     for days in TEAM_DAYS:
         start = now - datetime.timedelta(days=days)
-        team = [value for key, value in minutes.items() if at[key] >= start]
+        team = [value for key, value in minutes.items() if at[key] >= start] if access.sees_everyone else []
         me = [value for key, value in minutes.items() if at[key] >= start and key in own]
         rows.append(
             {
@@ -1032,8 +1095,9 @@ def people_data(access, config):
     """A row for each member (not a guest) of the projects it counts who has a figure, by name. For each of the
     last 7, 30 and 90 days: the mean time in progress of the work items completed in it that are assigned to them
     (mine, of count), the same for the stretch of the same length just before it (before), and the team's mean
-    for the period, everyone's work items among it. A mean of none is None. Lower is faster."""
-    items = visible_work_items(access.user, access.workspace)
+    for the period, everyone's work items among it. A mean of none is None. Lower is faster. Someone who is shown
+    their own figures only (ADR 0043) has their own row, and no mean for the team."""
+    items = counted_work_items(access)
     hidden = 0
     if config.get("projects"):
         seen = {str(i) for i in visible_projects(access.user, access.workspace).values_list("id", flat=True)}
@@ -1046,7 +1110,7 @@ def people_data(access, config):
     minutes = {key: value for key, value in minutes.items() if value > 0}
     at = dict(done.filter(id__in=minutes).values_list("id", "completed_at"))
     theirs = defaultdict(set)
-    for issue_id, assignee_id in assignments(done).values_list("issue_id", "assignee_id"):
+    for issue_id, assignee_id in assignments(done, access).values_list("issue_id", "assignee_id"):
         theirs[assignee_id].add(issue_id)
 
     def mean(start, end, only=None):
@@ -1056,7 +1120,10 @@ def people_data(access, config):
     spans = [
         (days, now - datetime.timedelta(days=days), now - datetime.timedelta(days=2 * days)) for days in PEOPLE_DAYS
     ]
-    periods = [{"days": days, "label": f"Last {days} days", "team": mean(start, now)[0]} for days, start, _ in spans]
+    periods = [
+        {"days": days, "label": f"Last {days} days", "team": mean(start, now)[0] if access.sees_everyone else None}
+        for days, start, _ in spans
+    ]
     members = (
         ProjectMember.objects.filter(
             project_id__in=projects_in_scope(access, config).values("id"),
@@ -1111,7 +1178,7 @@ def modules_data(access, config):
     ):
         inside[module_id].add(issue_id)
     theirs = defaultdict(set)
-    for issue_id, assignee_id in assignments(items).values_list("issue_id", "assignee_id"):
+    for issue_id, assignee_id in assignments(items, access).values_list("issue_id", "assignee_id"):
         theirs[issue_id].add(assignee_id)
     names = names_of({person for people in theirs.values() for person in people})
 
@@ -1166,6 +1233,15 @@ for _kind in (
         height=2,
         data=bar_data,
         options=(BAR_BY, BAR_STACK, BAR_LIMIT),
+    ),
+    Kind(
+        key="bar_rows",
+        label="Horizontal bar chart",
+        description="Its work items by state, or the open ones by assignee, a bar each, drawn sideways.",
+        width=6,
+        height=2,
+        data=rows_data,
+        options=(ROWS_SHOW, ROWS_LIMIT),
     ),
     Kind(
         key="line",

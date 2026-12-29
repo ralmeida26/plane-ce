@@ -14,14 +14,13 @@ import { setToast } from "@plane/blocks/toast";
 import { PageHead } from "@/components/core/page-title";
 import {
   DashboardDialog,
-  SHARING_NOTE,
   WIDTH_WORDS,
   WidgetBody,
   WidgetDialog,
   heightWords,
-  projectLabel,
 } from "@/teamos/components/dashboards/common";
 import { NewDashboardDialog } from "@/teamos/components/dashboards/new-dashboard";
+import { RowMenu } from "@/teamos/components/kpis/common";
 import { StructureDialog } from "@/teamos/components/structure/common";
 import { ExportButton, ImportButton } from "@/teamos/components/setup-file";
 import { toTeamosError } from "@/teamos/services/api.service";
@@ -47,26 +46,29 @@ function resized(layout: TPlace[], id: string, change: Partial<TPlace>): TPlace[
 
 type TSetLayout = (layout: TPlace[] | null) => void;
 
-/** What the dashboard is, whose it is and what it counts. */
+/** What the dashboard is, and what the reader cannot tell from the page: that its project is not theirs, said once
+ * for all its widgets, and whose it is when it is someone else's. Its project and who sees it are in its dialog. */
 function DashboardInfo({ dashboard }: { dashboard: TTeamosDashboardDetail["dashboard"] }) {
   return (
     <div className="flex max-w-2xl flex-col gap-1">
       <h1 className="text-h4-semibold text-primary">{dashboard.name}</h1>
       {dashboard.description && <p className="text-body-sm-regular text-secondary">{dashboard.description}</p>}
-      <p className="text-body-sm-medium text-secondary">
-        {dashboard.project?.hidden
-          ? "Counts a project you are not a member of, so its widgets show you nothing"
-          : `Counts ${projectLabel(dashboard.project, "all the projects of whoever is looking")}`}
-      </p>
-      <p className="text-body-xs-regular text-tertiary">
-        {dashboard.mine ? "Yours. " : `${dashboard.owner?.name ?? "Its owner left"}'s. `}
-        {dashboard.sharing === "workspace" ? SHARING_NOTE.workspace : SHARING_NOTE.private}
-      </p>
+      {dashboard.project?.hidden && (
+        <p className="text-body-sm-medium text-secondary">
+          Counts a project you are not a member of, so its widgets show you nothing
+        </p>
+      )}
+      {!dashboard.mine && (
+        <p className="text-body-xs-regular text-tertiary">
+          {dashboard.owner ? `${dashboard.owner.name}'s dashboard` : "Its owner left"}
+        </p>
+      )}
     </div>
   );
 }
 
-/** The buttons beside the dashboard while it is not being arranged. */
+/** What can be done with the dashboard while it is not being arranged: its actions behind one "more" button, so
+ * the page starts with its widgets, and Export beside it. */
 function DashboardActions({
   canEdit,
   canAdd,
@@ -90,26 +92,18 @@ function DashboardActions({
   fileName: string;
   onExport: () => Promise<TTeamosSetupFile>;
 }) {
+  const arrange = () => setLayout(widgets.map((w) => ({ id: w.id, width: w.width, height: w.height })));
+  const items: { label: string; danger?: boolean; onClick: () => void }[] = [
+    ...(canEdit ? [{ label: "Add a widget", onClick: onAdd }] : []),
+    ...(canEdit && widgets.length > 1 ? [{ label: "Arrange", onClick: arrange }] : []),
+    ...(canEdit ? [{ label: "Edit the dashboard", onClick: onEdit }] : []),
+    ...(canAdd ? [{ label: "Make a copy", onClick: onCopy }] : []),
+    ...(canEdit ? [{ label: "Delete the dashboard", danger: true, onClick: onDelete }] : []),
+  ];
   return (
-    <div className="flex flex-wrap gap-2">
-      {canEdit && (
-        <>
-          <Button variant="primary" size="md" stretch="auto" label="Add a widget" onClick={onAdd} />
-          {widgets.length > 1 && (
-            <Button
-              variant="secondary"
-              size="md"
-              stretch="auto"
-              label="Arrange"
-              onClick={() => setLayout(widgets.map((w) => ({ id: w.id, width: w.width, height: w.height })))}
-            />
-          )}
-          <Button variant="secondary" size="md" stretch="auto" label="Edit the dashboard" onClick={onEdit} />
-          <Button variant="secondary" size="md" stretch="auto" label="Delete the dashboard" onClick={onDelete} />
-        </>
-      )}
-      {canAdd && <Button variant="secondary" size="md" stretch="auto" label="Make a copy" onClick={onCopy} />}
+    <div className="flex flex-wrap items-center gap-2">
       <ExportButton what="the dashboard" fileName={fileName} size="md" onExport={onExport} />
+      {items.length > 0 && <RowMenu label="Actions for the dashboard" items={items} />}
     </div>
   );
 }

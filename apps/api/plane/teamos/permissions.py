@@ -22,6 +22,18 @@ from .plane import ROLE, Workspace, WorkspaceMember
 from .rolemap import PERMISSION_ACTIONS, RoleMap
 from .system import BOT_TYPE as SYSTEM_BOT_TYPE
 
+
+def sees_everyone(user, workspace_id):
+    """Access.sees_everyone for code that has no role map at hand: the instance admin, and an admin of the
+    workspace (ADR 0043)."""
+    return (
+        is_instance_admin(user.id)
+        or WorkspaceMember.objects.filter(
+            workspace_id=workspace_id, member=user, role=ROLE.ADMIN.value, is_active=True, deleted_at__isnull=True
+        ).exists()
+    )
+
+
 PLANE_ROLES = {ROLE.ADMIN.value: "admin", ROLE.MEMBER.value: "member", ROLE.GUEST.value: "guest"}
 NOT_A_MEMBER = "You are not a member of this workspace."
 CHART_EDITOR_ONLY = (
@@ -87,6 +99,12 @@ class Access:
     @property
     def is_admin(self):
         return self.plane_role == ROLE.ADMIN.value
+
+    @property
+    def sees_everyone(self):
+        """Whether the dashboards and the KPIs pages show them everyone's figures (ADR 0043): the instance admin
+        and an admin of the workspace. Anyone else is shown their own."""
+        return self.edits_chart or self.is_admin
 
     @property
     def role(self):

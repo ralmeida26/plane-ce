@@ -20,6 +20,12 @@ async function call(page: Page, method: string, path: string, body?: object) {
 
 const toast = (page: Page, text: string) => page.getByRole("region", { name: "Notifications" }).getByText(text).first();
 
+/** Opens the dashboard's "more" menu and picks one of its actions. */
+const act = async (page: Page, action: string) => {
+  await page.getByRole("button", { name: "Actions for the dashboard" }).click();
+  await page.getByRole("menuitem", { name: action }).click();
+};
+
 type Board = { id: string; name: string; widgets?: { title: string; width: number }[] };
 
 /**
@@ -100,7 +106,7 @@ test("Dashboards: made, shared and arranged, each viewer counting only what they
     // Two Number widgets, counting the dashboard's project: all its work items, and the overdue ones.
     const widgets = page.getByRole("list", { name: "Widgets" });
     const addWidget = async (title: string, overdue: boolean, count: number) => {
-      await page.getByRole("button", { name: "Add a widget" }).click();
+      await act(page, "Add a widget");
       await dialog.getByRole("textbox", { name: "Title" }).fill(title);
       if (overdue) await dialog.getByRole("checkbox", { name: "Overdue only" }).click();
       await dialog.getByRole("button", { name: "Add the widget" }).click();
@@ -111,7 +117,7 @@ test("Dashboards: made, shared and arranged, each viewer counting only what they
     await addWidget(late, true, 1);
 
     // Arranged: the overdue one first, the other half the width; the layout is kept.
-    await page.getByRole("button", { name: "Arrange" }).click();
+    await act(page, "Arrange");
     await page.getByRole("button", { name: `Move ${late} earlier` }).click();
     await widgets.getByRole("listitem", { name: all }).getByRole("combobox", { name: "Width" }).click();
     await page.getByRole("option", { name: "A half" }).click();
@@ -138,7 +144,7 @@ test("Dashboards: made, shared and arranged, each viewer counting only what they
     await dialog.getByRole("button", { name: "Remove the widget" }).click();
     await expect(toast(page, `Removed "${late}".`)).toBeVisible();
     await expect(widgets.getByRole("listitem")).toHaveCount(1);
-    await page.getByRole("button", { name: "Delete the dashboard" }).click();
+    await act(page, "Delete the dashboard");
     await dialog.getByRole("button", { name: "Delete the dashboard" }).click();
     await expect(toast(page, `Deleted the dashboard "${name}".`)).toBeVisible();
     await expect(page.getByRole("heading", { level: 1, name: "Dashboards" })).toBeVisible();

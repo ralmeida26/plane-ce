@@ -13,6 +13,7 @@ import { renderFormattedDate } from "@plane/utils";
 import { PRIORITY_LABELS, plural } from "@/teamos/components/format";
 import { GoalProgress, GoalRoles, GoalStatusBadge, MarkBadge, points } from "@/teamos/components/kpis/common";
 import { Detail } from "./goal-progress";
+import { WorkItemsTable, daySaid } from "./work-items-behind";
 import type { TOpenItems } from "./work-items-behind";
 import type { TTeamosGroupCounts, TTeamosMeasure, TTeamosModuleShare, TTeamosWidgetData } from "@/teamos/types";
 
@@ -207,6 +208,46 @@ export function CountView({ title, data, onOpen }: { title: string; data: TData<
   );
 }
 
+type TBarRows = Extract<TTeamosWidgetData, { kind: "bar_rows" }>;
+
+/** Bars drawn sideways, a row each with its name and its number: by state, in the colour of the state's group, or
+ * the open work items by assignee. A row opens its work items. */
+export function BarRowsView({ title, data, onOpen }: { title: string; data: TBarRows; onOpen: TOpenItems }) {
+  const most = Math.max(1, ...data.bars.map((bar) => bar.total));
+  if (!data.bars.length) return <p className={small}>No work item matches its filters.</p>;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-1">
+      <ul aria-label={title} className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
+        {data.bars.map((bar) => (
+          <li key={bar.id ?? "none"}>
+            <button
+              type="button"
+              disabled={bar.total <= 0}
+              onClick={() => onOpen({ bar: bar.id ?? "none" }, `${title}: ${bar.label}`)}
+              className="grid w-full grid-cols-[minmax(0,9rem)_minmax(0,1fr)_2.5rem] items-center gap-2 rounded-sm px-1 py-1 text-left hover:bg-layer-1"
+            >
+              <span className="truncate text-body-xs-regular text-secondary" title={bar.label}>
+                {bar.label}
+              </span>
+              <span className="h-3 rounded-sm bg-layer-1">
+                <span
+                  className="block h-full rounded-sm"
+                  style={{
+                    width: `${(bar.total / most) * 100}%`,
+                    backgroundColor: bar.group ? groupColor(bar.group) : PALETTE[0],
+                  }}
+                />
+              </span>
+              <span className="text-right text-body-xs-medium text-primary tabular-nums">{bar.total}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <Notes lines={[data.more > 0 && `${plural(data.more, "more assignee")} not shown.`, ...data.notes]} />
+    </div>
+  );
+}
+
 type TBar = Extract<TTeamosWidgetData, { bars: unknown[]; stack: boolean }>;
 
 export function BarView({
@@ -348,30 +389,15 @@ export function BarView({
           }
           onClose={() => setOpened(null)}
         >
-          <ul className="flex flex-col">
-            {(open.items ?? []).map((item) => (
-              <li key={item.id} className="border-b border-subtle py-1.5">
-                <Link
-                  href={`/${workspaceSlug}/browse/${item.key}/`}
-                  className="flex gap-2 text-body-sm-regular text-primary hover:underline"
-                >
-                  <span className="shrink-0 text-tertiary">{item.key}</span>
-                  <span className="truncate">{item.name}</span>
-                </Link>
-                <p className={small}>
-                  {[
-                    item.state,
-                    item.assignees.length ? item.assignees.join(", ") : "Unassigned",
-                    sprints
-                      ? `moved ${renderFormattedDate(item.since) ?? item.since}${item.to ? ` to ${item.to}` : ""}`
-                      : `since ${renderFormattedDate(item.since) ?? item.since}`,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
-              </li>
-            ))}
-          </ul>
+          <WorkItemsTable
+            workspaceSlug={workspaceSlug}
+            items={open.items ?? []}
+            when={
+              sprints
+                ? { head: "Moved", of: (item) => `${daySaid(item.since)}${item.to ? ` to ${item.to}` : ""}` }
+                : { head: "In progress since", of: (item) => daySaid(item.since) }
+            }
+          />
           {open.total > (open.items?.length ?? 0) && (
             <p className={small}>{`The ${open.items?.length} longest in progress of ${open.total} are shown.`}</p>
           )}
@@ -381,7 +407,6 @@ export function BarView({
         lines={[
           data.more > 0 &&
             `${data.by === "project" ? plural(data.more, "project") : plural(data.more, "person", "people")} more, with fewer work items, not shown.`,
-          ...data.notes,
         ]}
       />
     </div>
@@ -475,7 +500,7 @@ export function LineView({ title, data, onOpen }: { title: string; data: TLine; 
           ) : (
             <p className={small}>
               {data.unit === "sprint"
-                ? "No sprint ended in this time. A sprint is a cycle with a start and an end date."
+                ? "No sprint ended in this time."
                 : "None of its projects has a work item to count."}
             </p>
           )}
@@ -487,6 +512,79 @@ export function LineView({ title, data, onOpen }: { title: string; data: TLine; 
             `${plural(data.more, "project")} with the fewest completed ${data.more === 1 ? "is" : "are"} one line, "Other projects".`,
         ]}
       />
+    </div>
+  );
+}
+
+/** What a sprint's bar shows has one colour, whichever of the two bars shows it: closed is Done's green. */
+const SPRINT_BAR_COLORS: Record<string, string> = { closed: groupColor("completed"), added: PALETTE[0] };
+
+/** Two bars a sprint, side by side: what each is set to show (the work items closed in the sprint, those added
+ * to it). A click on a sprint, or on its row of the figures, opens the work items behind its two bars. */
+export function SprintBarsView({ title, data, onOpen }: { title: string; data: TLine; onOpen: TOpenItems }) {
+  const [table, setTable] = useState(false);
+  const openSprint = (k: number) => onOpen({ point: String(k) }, `${title}: ${data.points[k]}`);
+  // The sprints share the plot's width evenly: a click opens the sprint whose column it falls in.
+  const onChart = (event: MouseEvent<HTMLDivElement>) => {
+    const plot = event.currentTarget.querySelector(".recharts-cartesian-grid")?.getBoundingClientRect();
+    const count = data.points.length;
+    if (!plot || !count || plot.width <= 0 || event.clientY > plot.bottom) return;
+    const along = (event.clientX - plot.left) / plot.width;
+    if (along >= 0 && along <= 1) openSprint(Math.min(count - 1, Math.floor(along * count)));
+  };
+  const rows = data.points.map((point, k) =>
+    Object.assign({ key: String(k), name: point }, Object.fromEntries(data.series.map((s) => [s.id, s.values[k]])))
+  );
+  const bars = data.series.map((s, k) => ({
+    key: s.id,
+    label: s.label,
+    stackId: s.id, // a stack each, so the two stand side by side
+    fill: SPRINT_BAR_COLORS[s.id] ?? PALETTE[k % PALETTE.length],
+    textClassName: "",
+    showPercentage: false,
+    showTopBorderRadius: () => true,
+    showBottomBorderRadius: () => true,
+  }));
+  const axis = valueAxis(data.series.flatMap((s) => s.values));
+  // Thinner bars as the sprints get many, so two a sprint still fit.
+  const barSize = data.points.length <= 8 ? 20 : data.points.length <= 16 ? 12 : 6;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-1">
+      <Toggle table={table} onToggle={() => setTable(!table)} />
+      {table ? (
+        <FiguresTable
+          label={`${title}: the figures`}
+          head={["Sprint", ...data.series.map((s) => s.label)]}
+          rows={data.points.map((point, k) => [point, ...data.series.map((s) => s.values[k])])}
+          onRow={openSprint}
+        />
+      ) : (
+        // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- each row of the figures opens the same lists
+        <div
+          className={`min-h-40 flex-1 ${data.series.length ? "cursor-pointer" : ""}`}
+          role="img"
+          aria-label={`${title}, a bar chart: show the figures to read it.`}
+          title={data.series.length ? "Click a sprint to open its work items" : undefined}
+          onClick={onChart}
+        >
+          {data.series.length ? (
+            <BarChart
+              className="size-full"
+              data={rows}
+              bars={bars}
+              barSize={barSize}
+              margin={MARGIN}
+              xAxis={{ key: "name" }}
+              yAxis={{ key: data.series[0].id, allowDecimals: false, domain: axis.domain }}
+              tickCount={{ y: axis.ticks }}
+              legend={LEGEND}
+            />
+          ) : (
+            <p className={small}>No sprint in this stretch of time.</p>
+          )}
+        </div>
+      )}
+      <Notes lines={[data.more > 0 && `${plural(data.more, "older sprint")} not shown.`]} />
     </div>
   );
 }
@@ -566,9 +664,7 @@ export function TableView({
           )}
         </table>
       </div>
-      <Notes
-        lines={[data.more > 0 && `${plural(data.more, "row")} more, with less to show, are not shown.`, ...data.notes]}
-      />
+      <Notes lines={[data.more > 0 && `${plural(data.more, "row")} more, with less to show, are not shown.`]} />
     </div>
   );
 }
@@ -646,9 +742,6 @@ export function LeaderboardView({ title, data }: { title: string; data: TData<"l
             : "Its projects have no members to rank."}
         </p>
       )}
-      <p className={small}>
-        {`${data.measure === "items" ? "Work items assigned" : `${MEASURE_WORDS[data.measure]}, of their work items`}, ${data.order === "most" ? "the most" : "the fewest"} first, among ${plural(data.population, "member")} of its projects.`}
-      </p>
     </div>
   );
 }
@@ -704,10 +797,6 @@ export function TeamView({ title, data }: { title: string; data: TData<"team"> }
           </tbody>
         </table>
       </div>
-      <p className={small}>
-        Average time in progress of the work items completed in each period: yours are those assigned to you, the team's
-        are everyone's, yours among them.
-      </p>
     </div>
   );
 }
@@ -808,12 +897,7 @@ export function PeopleView({ title, data }: { title: string; data: TData<"people
           </table>
         </div>
       )}
-      <Notes
-        lines={[
-          data.more > 0 && `${plural(data.more, "person", "people")} more not shown.`,
-          "Average time in progress of the work items completed in each period and assigned to the person. Against themselves: their average in the same number of days just before.",
-        ]}
-      />
+      <Notes lines={[data.more > 0 && `${plural(data.more, "person", "people")} more not shown.`]} />
     </div>
   );
 }
@@ -890,7 +974,7 @@ export function ModulesView({ title, data }: { title: string; data: TData<"modul
           </table>
         </div>
       )}
-      <Notes lines={[data.more > 0 && `${plural(data.more, "module")} more not shown.`, ...data.notes]} />
+      <Notes lines={[data.more > 0 && `${plural(data.more, "module")} more not shown.`]} />
     </div>
   );
 }

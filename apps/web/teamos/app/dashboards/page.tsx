@@ -43,9 +43,7 @@ export default function DashboardsPage() {
         {data && !first && (
           <>
             <p className="max-w-2xl text-body-sm-regular text-secondary">
-              There is no dashboard to open yet. A dashboard is made of widgets, each counting work items from Plane as
-              they are now, for one project or all of yours.{" "}
-              {data.can_add ? "" : "Only an admin of the workspace adds dashboards."}
+              There is no dashboard to open yet. {data.can_add ? "" : "Only an admin of the workspace adds dashboards."}
             </p>
             {data.can_add && (
               <Button

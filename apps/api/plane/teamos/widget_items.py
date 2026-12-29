@@ -5,8 +5,10 @@
 
     count        the work items its measure counts over its period
     bar          the work items of one bar (?bar=<the bar's id>; "none" for the unassigned)
+    bar_rows     the work items of one bar (?bar=<the state's name, or the assignee's id; "none" for the unassigned>)
     line         the work items of one point (?point=<its place from 0>), a group a line
     sprint_flow  the work items closed in and added to the sprint at one point (sprint_widgets.py)
+    sprint_bars  the same of one sprint (?point=<its place from 0>), a group a bar, in the bars' order
 
 They are counted again as the widget counts them (widgets.py), for whoever is looking, so the list is the figure:
 the same filters, the same period (or the look the page is on), the same project. Each group has its total and its
@@ -32,7 +34,7 @@ NONE = "none"
 def rows_of(access, found):
     """{total, work_items, more} of a set of work items (a queryset of them, or their ids): only those the viewer
     could open, the newest first."""
-    items = widgets.visible_work_items(access.user, access.workspace)
+    items = widgets.counted_work_items(access)
     if not hasattr(found, "values_list"):
         found = items.filter(id__in=list(found))
     total = found.count()
@@ -50,6 +52,7 @@ def rows_of(access, found):
                 "key": f"{item.project.identifier}-{item.sequence_id}",
                 "name": item.name,
                 "state": item.state.name if item.state else None,
+                "state_group": item.state.group if item.state else None,
                 "assignees": sorted(people[item.id], key=str.lower),
                 "created": item.created_at,
                 "completed": item.completed_at,
@@ -87,15 +90,33 @@ def bar_items(access, config, element):
         mine = widgets.visible_projects(access.user, access.workspace)
         project = mine.filter(id=a_uuid(bar, "bar", choose)).first()
         return [(bar, project.name if project else "A project", items.filter(project_id=bar))]
-    if by == "assignee" and bar == NONE:
+    if by == "assignee":
+        return assignee_bar(access, items, bar, choose)
+    raise invalid("bar", choose)
+
+
+def assignee_bar(access, items, bar, choose):
+    """The work items behind an assignee's bar, or behind the bar of those nobody is assigned to."""
+    if bar == NONE:
         return [(NONE, "Unassigned", widgets.unassigned(items))]
-    if by == "assignee" and bar:
-        theirs = widgets.assignments(items).filter(assignee_id=a_uuid(bar, "bar", choose)).values("issue_id")
+    if bar:
+        theirs = widgets.assignments(items, access).filter(assignee_id=a_uuid(bar, "bar", choose)).values("issue_id")
         # Named only as someone of this workspace, or the assignee of a work item the person may read.
         known = theirs.exists() or WorkspaceMember.objects.filter(workspace=access.workspace, member_id=bar).exists()
         person = User.objects.filter(id=bar).first() if known else None
         return [(bar, person_name(person) if person else "Former member", items.filter(id__in=theirs))]
     raise invalid("bar", choose)
+
+
+def rows_items(access, config, element):
+    """Behind a bar of the horizontal chart: the work items in that state, or the open ones of that assignee."""
+    items, _ = widgets.scoped(access, config)
+    bar, choose = element.get("bar"), "Bar: the id of one of the chart's bars."
+    if config["show"] == "open_assignee":
+        return assignee_bar(access, widgets.open_only(items), bar, choose)
+    if not bar or not items.filter(state__name=bar).exists():
+        raise invalid("bar", choose)
+    return [(bar, bar, items.filter(state__name=bar))]
 
 
 def point_in(element, points):
@@ -137,7 +158,7 @@ def line_items(access, config, element):
     ]
 
 
-ITEMS = {"count": count_items, "bar": bar_items, "line": line_items}
+ITEMS = {"count": count_items, "bar": bar_items, "bar_rows": rows_items, "line": line_items}
 
 
 def behind(access, widget, look, element):

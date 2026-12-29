@@ -27,6 +27,7 @@ import type {
   TTeamosMeasure,
 } from "@/teamos/types";
 import {
+  BarRowsView,
   BarView,
   CountView,
   GoalsView,
@@ -39,6 +40,7 @@ import {
   MEASURE_WORDS,
   ModulesView,
   PeopleView,
+  SprintBarsView,
   TableView,
   TeamView,
 } from "./widget-views";
@@ -97,10 +99,10 @@ const defaultsOf = (kind: TTeamosWidgetKind | undefined): Record<string, unknown
 const toggled = (list: string[], item: string, on: boolean) =>
   on ? [...list.filter((x) => x !== item), item] : list.filter((x) => x !== item);
 
-/** What a widget counts, in words: "Todo, In progress · High · Last 30 days". Its project is the dashboard's. */
+/** A widget's filters in words: "Todo, In progress · High · Last 30 days". Empty when it has none set, and for a
+ * kind without the filters (Me and the team). Its project is the dashboard's. */
 export function describeFilters(config: TTeamosWidgetFilters, choices: TTeamosDashboardChoices): string {
-  // A kind without the filters (Me and the team) says what it counts by itself.
-  if (!config.state_groups) return "Work items completed in each period";
+  if (!config.state_groups) return "";
   const parts: string[] = [];
   const measure = (config as TTeamosWidgetConfig).measure as TTeamosMeasure | undefined;
   if (measure && measure !== "items") parts.push(MEASURE_WORDS[measure] ?? measure);
@@ -110,12 +112,12 @@ export function describeFilters(config: TTeamosWidgetFilters, choices: TTeamosDa
   if (config.assignee === "me") parts.push("Assigned to you");
   if (config.assignee === "nobody") parts.push("Assigned to nobody");
   if (config.overdue) parts.push("Overdue");
-  return parts.join(" · ") || "Every work item";
+  return parts.join(" · ");
 }
 
 /** The kinds whose period is switched while looking, and the periods offered. */
-const PERIOD_SWITCH = new Set(["line", "leaderboard", "sprints", "sprint_flow", "sprint_carry"]);
-const SPRINT_KINDS = new Set(["sprints", "sprint_flow", "sprint_carry"]);
+const PERIOD_SWITCH = new Set(["line", "leaderboard", "sprints", "sprint_flow", "sprint_bars", "sprint_carry"]);
+const SPRINT_KINDS = new Set(["sprints", "sprint_flow", "sprint_bars", "sprint_carry"]);
 const SPLITS = [
   { id: "assignee", label: "By assignee" },
   { id: "none", label: "Combined" },
@@ -157,20 +159,11 @@ export function WidgetBody({
     () => dashboardsService.widgetData(workspaceSlug, dashboardId, widget.id, look),
     { revalidateOnFocus: true }
   );
-  // A KPI widget counts scores, not work items: the filters do not apply to it.
-  const counted = widget.kind.startsWith("kpi_")
-    ? "Scores set by line managers"
-    : sprints
-      ? widget.kind === "sprint_carry"
-        ? "Carried over: moved from the sprint to a later one. Cancelled work items are not counted"
-        : widget.kind === "sprint_flow"
-          ? "Added: put in the sprint at any time, even if moved out later. Cancelled work items are not counted"
-          : "Cycles with a start and an end date; cancelled work items are not counted"
-      : widget.kind === "goal_progress"
-        ? "Marks of the quarter"
-        : widget.kind === "goals"
-          ? "Work items linked to each goal; cancelled ones are not counted"
-          : describeFilters({ ...widget.config, period } as TTeamosWidgetFilters, choices);
+  // The filters it has set, in words. A widget of scores, goals or sprints takes none: the filters do not apply to it.
+  const counted =
+    widget.kind.startsWith("kpi_") || sprints || widget.kind === "goal_progress" || widget.kind === "goals"
+      ? ""
+      : describeFilters({ ...widget.config, period } as TTeamosWidgetFilters, choices);
   return (
     <div className="flex min-h-0 flex-1 flex-col justify-between gap-2">
       {PERIOD_SWITCH.has(widget.kind) && (
@@ -243,9 +236,11 @@ export function WidgetBody({
           {(data.kind === "bar" || data.kind === "sprint_carry") && (
             <BarView title={widget.title} data={data} workspaceSlug={workspaceSlug} onOpen={onOpen} />
           )}
+          {data.kind === "bar_rows" && <BarRowsView title={widget.title} data={data} onOpen={onOpen} />}
           {(data.kind === "line" || data.kind === "sprint_flow") && (
             <LineView title={widget.title} data={data} onOpen={onOpen} />
           )}
+          {data.kind === "sprint_bars" && <SprintBarsView title={widget.title} data={data} onOpen={onOpen} />}
           {behind && (
             <WorkItemsBehind
               workspaceSlug={workspaceSlug}
@@ -270,16 +265,13 @@ export function WidgetBody({
           {data.kind === "goal_progress" && <GoalProgressView data={data} workspaceSlug={workspaceSlug} />}
           {data.kind === "goals" && <GoalsView title={widget.title} data={data} workspaceSlug={workspaceSlug} />}
           {data.note && <p className="text-body-xs-regular text-secondary">{data.note}</p>}
-          {!data.note && data.hidden_projects > 0 && (
-            <p className="text-body-xs-regular text-secondary">
-              The dashboard's project is not one of yours, so its work items are not counted here.
-            </p>
-          )}
         </div>
       )}
-      <p className="truncate text-body-xs-regular text-tertiary" title={counted}>
-        {counted}
-      </p>
+      {counted && (
+        <p className="truncate text-body-xs-regular text-tertiary" title={counted}>
+          {counted}
+        </p>
+      )}
     </div>
   );
 }

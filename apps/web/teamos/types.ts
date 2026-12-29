@@ -1119,6 +1119,8 @@ export type TTeamosWidgetItems = {
       key: string;
       name: string;
       state: string | null;
+      /** The group of its state (backlog, unstarted, started, completed, cancelled): the colour beside the state. */
+      state_group: string | null;
       assignees: string[];
       created: string;
       completed: string | null;
@@ -1133,6 +1135,16 @@ export type TTeamosWidgetData = {
   note: string | null;
 } & (
   | { kind: "count"; measure: TTeamosMeasure; value: number | null; before: number | null; compared: boolean }
+  | {
+      /** Bars drawn sideways: a bar a state (its id is the state's name), or a bar an assignee of the open work items. */
+      kind: "bar_rows";
+      show: "state" | "open_assignee";
+      /** group: the state's group, for its colour. id null: the work items nobody is assigned to. */
+      bars: { id: string | null; label: string; total: number; group?: string }[];
+      more: number;
+      total: number;
+      notes: string[];
+    }
   | {
       /** sprint_carry: a bar a sprint, the work items carried over from it, split by assignee or not. */
       kind: "bar" | "sprint_carry";
@@ -1153,6 +1165,7 @@ export type TTeamosWidgetData = {
           key: string;
           name: string;
           state: string | null;
+          state_group: string | null;
           assignees: string[];
           since: string;
           to?: string | null;
@@ -1163,8 +1176,10 @@ export type TTeamosWidgetData = {
       notes: string[];
     }
   | {
-      /** sprint_flow: a point a sprint (its name, or "Sprint 1" when two quarters are compared). */
-      kind: "line" | "sprint_flow";
+      /** sprint_flow: a point a sprint (its name, or "Sprint 1" when two quarters are compared). sprint_bars: a
+       * point a sprint by name, and two series, what its first and its second bar show; `more` is how many older
+       * sprints are left out. */
+      kind: "line" | "sprint_flow" | "sprint_bars";
       unit: "day" | "week" | "month" | "sprint";
       /** Its values are times in minutes, not counts. */
       minutes: boolean;

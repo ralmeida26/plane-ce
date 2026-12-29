@@ -44,6 +44,7 @@ Each file here records one decision about TeamOS: what we knew, what we chose, a
 | [0040](0040-every-quarter-has-its-own-goals.md)                | Every quarter has its own goals for roles and people                                                                          | Accepted                                                    |
 | [0041](0041-a-shared-dashboard-is-for-its-projects-members.md) | A shared dashboard is seen by its project's members; one of no project by the instance admin                                  | Accepted                                                    |
 | [0042](0042-a-workspaces-setup-is-a-file.md)                   | A workspace's setup (fields, templates, dashboards, hooks) can be exported to a file and imported                             | Accepted                                                    |
+| [0043](0043-admins-see-everyones-figures-others-their-own.md)  | Admins see everyone's figures and goals; anyone else their own, a line manager their people's marks too                       | Accepted                                                    |
 | [0033](0033-an-individual-goal-belongs-to-one-role.md)         | An individual goal belongs to one role and is never shared; one that is not wanted is archived and can be restored            | Accepted                                                    |
 
 ## Adding one

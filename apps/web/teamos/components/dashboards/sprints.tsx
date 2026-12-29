@@ -52,7 +52,7 @@ export function SprintsView({ title, data }: { title: string; data: TData }) {
         ))}
       </div>
       {rows.length === 0 ? (
-        <p className={small}>No sprint ended in this time. A sprint is a cycle with a start and an end date.</p>
+        <p className={small}>No sprint ended in this time.</p>
       ) : (
         <div className="min-h-0 flex-1 overflow-auto">
           <table aria-label={`${title}: each sprint's work items closed and open`} className="w-full border-collapse">

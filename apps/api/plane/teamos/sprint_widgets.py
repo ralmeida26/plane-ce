@@ -4,7 +4,8 @@
 """The widget kinds that compare sprints: Plane's cycles of the projects that use them (ADR 0039).
 
 A sprint is a cycle with a start and an end date, not archived, of a project the viewer is in. Its work items
-are those in the cycle now, cancelled ones left out: closed are the completed ones, open the rest. A sprint
+are those in the cycle now that the dashboards count for the viewer (widgets.counted_work_items: for anyone but an
+admin, those assigned to them), cancelled ones left out: closed are the completed ones, open the rest. A sprint
 counts in the stretch of time it ends in; a stretch of days up to now also has the sprint that is running.
 
 Added to a sprint are the work items put in it at any time, those moved out again too: the ones in it now and the
@@ -14,7 +15,7 @@ import writes as well).
 Carried over from a sprint are the work items moved from it to a later sprint: an activity line that changes the
 cycle from this one to one that starts after it. A work item taken out of a sprint and put in none is not one.
 
-Both kinds count one stretch (the last 7, 30 or 90 days) or two quarters side by side, and the page may look at
+Every kind counts one stretch (the last 7, 30 or 90 days) or two quarters side by side, and the page may look at
 another without saving it (GET …/data/?period=…&quarter_a=…&quarter_b=…)."""
 
 import datetime
@@ -35,12 +36,12 @@ from .widgets import (
     TWICE,
     Kind,
     Option,
+    counted_work_items,
     invalid,
     memberships,
     projects_in_scope,
     register,
     visible_projects,
-    visible_work_items,
 )
 
 QUARTERS = "quarters"
@@ -150,7 +151,7 @@ def groups_of(access, config):
     found, now = sprints_of(access, config), timezone.now()
     ids = [row["id"] for _, rows, _ in found for row in rows]
     counts = {}
-    items = visible_work_items(access.user, access.workspace)
+    items = counted_work_items(access)
     for row in (
         CycleIssue.objects.filter(cycle_id__in=ids, deleted_at__isnull=True, issue_id__in=items.values("id"))
         .exclude(issue__state__group="cancelled")
@@ -265,31 +266,81 @@ def flow_data(access, config):
     return {**out, "points": [f"Sprint {n + 1}" for n in range(longest)], "series": series if longest else []}
 
 
+def lists_of(access, sprint):
+    """{closed, added: (how its list is headed, the work items)} of one sprint, as groups_of counts them."""
+    items = counted_work_items(access).exclude(state__group="cancelled")
+    inside = CycleIssue.objects.filter(cycle_id=sprint, deleted_at__isnull=True).values("issue_id")
+    put = IssueActivity.objects.filter(field="cycles", new_identifier=sprint).values("issue_id")
+    return {
+        "closed": ("Closed in", items.filter(id__in=inside, state__group="completed")),
+        "added": ("Added to", items.filter(Q(id__in=inside) | Q(id__in=put))),
+    }
+
+
 def flow_items(access, config, element):
     """The work items behind one point of the line chart (widget_items.py): those closed in the sprint at that
     point and those added to it, as groups_of counts them; for two quarters, of that sprint of each."""
     found = sprints_of(access, config)
     names = named(found)
-    try:
-        point = int(element.get("point"))
-    except (TypeError, ValueError):
-        point = -1
-    if not 0 <= point < max((len(rows) for _, rows, _ in found), default=0):
-        raise invalid("point", "Point: the place of one of the chart's points, counted from 0.")
-    items = visible_work_items(access.user, access.workspace).exclude(state__group="cancelled")
+    point = widget_items.point_in(element, max((len(rows) for _, rows, _ in found), default=0))
     quarters, out = config["period"] == QUARTERS, []
     for k, (label, rows, _) in enumerate(found):
         if point >= len(rows):
             continue
         sprint = rows[point]["id"]
         of = f"{label} · {names[sprint]}" if quarters else names[sprint]
-        inside = CycleIssue.objects.filter(cycle_id=sprint, deleted_at__isnull=True).values("issue_id")
-        put = IssueActivity.objects.filter(field="cycles", new_identifier=sprint).values("issue_id")
-        closed = items.filter(id__in=inside, state__group="completed")
-        added = items.filter(Q(id__in=inside) | Q(id__in=put))
-        out.append((f"closed_{k}" if quarters else "closed", f"Closed in {of}", closed))
-        out.append((f"added_{k}" if quarters else "added", f"Added to {of}", added))
+        for key, (words, items) in lists_of(access, sprint).items():
+            out.append((f"{key}_{k}" if quarters else key, f"{words} {of}", items))
     return out
+
+
+# ---- Two bars a sprint, side by side: what each of the two is set to show ------------------------------------
+SHOWS = (("closed", "Closed"), ("added", "Added"))
+FIRST = Option("first", "First bar", SHOWS, "closed")
+SECOND = Option("second", "Second bar", SHOWS, "added")
+
+
+def two_different(config):
+    if config["first"] == config["second"]:
+        raise invalid("second", "Second bar: choose the one the first bar does not show.")
+
+
+def bars_data(access, config):
+    """A bar chart's figures, two bars a sprint: what the first bar and the second are set to show, the work items
+    closed in the sprint or those added to it. A point a sprint, by name; for two quarters, the sprints of both,
+    the first quarter's first, each with its quarter. `more` is how many older sprints are left out."""
+    groups = groups_of(access, config)
+    quarters = config["period"] == QUARTERS
+    sprints = [
+        (f"{group['label']} · {sprint['name']}" if quarters else sprint["name"], sprint)
+        for group in groups
+        for sprint in group["sprints"]
+    ]
+    words = dict(SHOWS)
+    return {
+        "unit": "sprint",
+        "minutes": False,
+        "points": [name for name, _ in sprints],
+        "series": [
+            {"id": key, "label": words[key], "values": [sprint[key] for _, sprint in sprints]}
+            for key in (config["first"], config["second"])
+        ]
+        if sprints
+        else [],
+        "more": sum(group["more"] for group in groups),
+        **said(access, config),
+    }
+
+
+def bars_items(access, config, element):
+    """The work items behind the two bars of one sprint (widget_items.py): a list a bar, in the bars' order."""
+    found = sprints_of(access, config)
+    names = named(found)
+    order = [(label, row["id"]) for label, rows, _ in found for row in rows]
+    label, sprint = order[widget_items.point_in(element, len(order))]
+    of = f"{label} · {names[sprint]}" if config["period"] == QUARTERS else names[sprint]
+    lists = lists_of(access, sprint)
+    return [(key, f"{lists[key][0]} {of}", lists[key][1]) for key in (config["first"], config["second"])]
 
 
 # ---- Carried over: the work items each sprint passed on to a later one, by assignee -------------------------
@@ -317,7 +368,7 @@ def carry_data(access, config):
         for label, rows, _ in found:
             for row in rows:
                 names[row["id"]] = f"{label} · {names[row['id']]}"
-    items = visible_work_items(access.user, access.workspace)
+    items = counted_work_items(access)
     moves = list(
         IssueActivity.objects.filter(
             field="cycles",
@@ -345,9 +396,16 @@ def carry_data(access, config):
         people.setdefault(row.issue_id, []).append(str(row.assignee_id))
         who[str(row.assignee_id)] = person_name(row.assignee)
     split = config["split"] == "assignee"
+    # Someone who is shown their own figures only (ADR 0043) is the one part of a split bar.
+    only = None if access.sees_everyone else str(access.user.id)
     counts = {}
     for sprint, moved in carried.items():
-        counts[sprint] = Counter(person for issue_id in moved for person in people.get(issue_id) or [NOBODY])
+        counts[sprint] = Counter(
+            person
+            for issue_id in moved
+            for person in people.get(issue_id) or [NOBODY]
+            if only is None or person == only
+        )
     ranked = Counter()
     for count in counts.values():
         ranked.update(count)
@@ -372,6 +430,7 @@ def carry_data(access, config):
                     "key": f"{rows[move['issue_id']].project.identifier}-{rows[move['issue_id']].sequence_id}",
                     "name": rows[move["issue_id"]].name,
                     "state": rows[move["issue_id"]].state.name if rows[move["issue_id"]].state else None,
+                    "state_group": rows[move["issue_id"]].state.group if rows[move["issue_id"]].state else None,
                     "assignees": sorted((who[p] for p in people.get(move["issue_id"], [])), key=str.lower),
                     "since": move["created_at"],
                     "to": to.get(move["new_identifier"]),
@@ -423,6 +482,19 @@ for _kind in (
         filters=False,
     ),
     Kind(
+        key="sprint_bars",
+        label="Sprints: closed and added, as bars",
+        description="Two bars side by side for each sprint: the work items closed in it and those added to it, "
+        "whichever bar you set to show which; a sprint's bars open its work items. Over the last 7, 30 or 90 days, "
+        "or two quarters.",
+        width=12,
+        height=3,
+        data=bars_data,
+        options=(*OPTIONS, FIRST, SECOND),
+        filters=False,
+        check=two_different,
+    ),
+    Kind(
         key="sprint_carry",
         label="Sprints: carried over",
         description="A bar a sprint: the work items moved from it to a later sprint, split by assignee or "
@@ -437,3 +509,4 @@ for _kind in (
     register(_kind)
 
 widget_items.ITEMS["sprint_flow"] = flow_items
+widget_items.ITEMS["sprint_bars"] = bars_items
