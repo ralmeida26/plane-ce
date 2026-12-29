@@ -37,7 +37,7 @@ const PRIORITY_COLORS: Record<string, string> = {
   none: "#a3a3a3",
 };
 const groupColor = (group: string) => STATE_GROUPS[group as keyof TTeamosGroupCounts]?.color ?? PALETTE[0];
-const BY_WORDS = {
+const BY_WORDS: Record<string, string> = {
   state_group: "State",
   priority: "Priority",
   assignee: "Assignee",
@@ -214,7 +214,9 @@ type TBarRows = Extract<TTeamosWidgetData, { kind: "bar_rows" }>;
  * the open work items by assignee. A row opens its work items. */
 export function BarRowsView({ title, data, onOpen }: { title: string; data: TBarRows; onOpen: TOpenItems }) {
   const most = Math.max(1, ...data.bars.map((bar) => bar.total));
-  if (!data.bars.length) return <p className={small}>No work item matches its filters.</p>;
+  // A field that has gone leaves no bars: the server's note says so.
+  const gone = data.show.startsWith("field:") && !data.by_label;
+  if (!data.bars.length) return <p className={small}>{gone ? data.notes[0] : "No work item matches its filters."}</p>;
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1">
       <ul aria-label={title} className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
@@ -243,7 +245,12 @@ export function BarRowsView({ title, data, onOpen }: { title: string; data: TBar
           </li>
         ))}
       </ul>
-      <Notes lines={[data.more > 0 && `${plural(data.more, "more assignee")} not shown.`, ...data.notes]} />
+      <Notes
+        lines={[
+          data.more > 0 && `${plural(data.more, data.by_label ? "more value" : "more assignee")} not shown.`,
+          ...data.notes,
+        ]}
+      />
     </div>
   );
 }
@@ -329,13 +336,16 @@ export function BarView({
         : b.total
     )
   );
+  // A field that has gone leaves no bars: the server's note says so.
+  if (data.kind === "bar" && data.by.startsWith("field:") && !data.by_label)
+    return <p className={small}>{data.notes[0]}</p>;
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1">
       <Toggle table={table} onToggle={() => setTable(!table)} />
       {table ? (
         <FiguresTable
           label={`${title}: the figures`}
-          head={[BY_WORDS[data.by], ...data.groups.map((g) => g.label), "Work items"]}
+          head={[data.by_label ?? BY_WORDS[data.by] ?? "", ...data.groups.map((g) => g.label), "Work items"]}
           rows={data.bars.map((b) => [b.label, ...data.groups.map((g) => b.counts?.[g.id] ?? 0), b.total])}
           onRow={opens ? (row) => openBar(data.bars[row]) : undefined}
         />
@@ -406,7 +416,7 @@ export function BarView({
       <Notes
         lines={[
           data.more > 0 &&
-            `${data.by === "project" ? plural(data.more, "project") : plural(data.more, "person", "people")} more, with fewer work items, not shown.`,
+            `${data.by_label ? plural(data.more, "value") : data.by === "project" ? plural(data.more, "project") : plural(data.more, "person", "people")} more, with fewer work items, not shown.`,
         ]}
       />
     </div>
@@ -598,7 +608,7 @@ export function TableView({
   data: TData<"table">;
   workspaceSlug: string;
 }) {
-  const rowWord = data.rows_by === "project" ? "Project" : "Assignee";
+  const rowWord = data.rows_label ?? (data.rows_by === "project" ? "Project" : "Assignee");
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1">
       <div className="min-h-0 flex-1 overflow-auto">
@@ -643,7 +653,9 @@ export function TableView({
                 <td colSpan={data.columns.length + 1} className={td}>
                   {data.rows_by === "project"
                     ? "None of your projects is counted here."
-                    : "No work item matches its filters."}
+                    : data.rows_by.startsWith("field:") && !data.rows_label
+                      ? data.notes[0]
+                      : "No work item matches its filters."}
                 </td>
               </tr>
             )}

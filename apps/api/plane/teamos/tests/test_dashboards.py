@@ -32,6 +32,9 @@ from .harbour import client_for, make_instance_admin, make_workspace_admin, user
 
 LIST = "/api/teamos/workspaces/harbour/dashboards/"
 
+# What a kind that counts by a field adds to the refusal of a choice it does not have (widgets.A_FIELD).
+A_FIELD = ", or a field of the workspace (field:<its key>)."
+
 KINDS_SAID = (
     "The kinds are: count, bar, bar_rows, line, table, list, leaderboard, team, people, modules, goal_progress, "
     "kpi_score, kpi_scorecard, kpi_people, goals, sprints, sprint_flow, sprint_bars, sprint_carry."
@@ -280,6 +283,7 @@ class TestWidgets:
             "period": "all",
             "assignee": "anyone",
             "overdue": False,
+            "where": [],
             "measure": "items",
             "compare": False,
         }
@@ -578,18 +582,22 @@ class TestKinds:
     @pytest.mark.parametrize(
         ("kind", "config", "message"),
         [
-            ("bar", {"by": "label"}, "Count by: choose one of state_group, priority, assignee, project, age."),
+            ("bar", {"by": "label"}, f"Count by: choose one of state_group, priority, assignee, project, age{A_FIELD}"),
             ("bar", {"stack": "yes"}, "Split each bar by state: choose one of false, true."),
             (
                 "line",
                 {"series": "burn"},
                 "Lines: choose one of flow, completed_by_project, average_time, total_time.",
             ),
-            ("table", {"rows": "label"}, "A row per: choose one of project, assignee."),
+            ("table", {"rows": "label"}, f"A row per: choose one of project, assignee{A_FIELD}"),
             ("list", {"limit": 7}, "Work items at most: choose one of 5, 10, 20, 50."),
             ("list", {"limit": True}, "Work items at most: choose one of 5, 10, 20, 50."),
             ("list", {"limit": 10.0}, "Work items at most: choose one of 5, 10, 20, 50."),
-            ("bar", {"by": ["project"]}, "Count by: choose one of state_group, priority, assignee, project, age."),
+            (
+                "bar",
+                {"by": ["project"]},
+                f"Count by: choose one of state_group, priority, assignee, project, age{A_FIELD}",
+            ),
             ("list", {"sort": "name"}, "Order: choose one of due, priority, updated, created."),
             ("leaderboard", {"order": "best"}, "Show: choose one of most, least."),
         ],
@@ -720,12 +728,13 @@ class TestHorizontalBars:
         nobody = behind(board["head"], made["id"], widget, bar="none")["groups"][0]
         assert [i["name"] for i in nobody["work_items"]] == ["Guest's"]
 
-    def test_what_it_shows_is_one_of_the_two(self, board):
+    def test_what_it_shows_is_one_of_its_choices(self, board):
         made = make(board["head"])
         answer = client_for(board["head"]).post(
             widget_url(made["id"]), {"kind": "bar_rows", "title": "T", "config": {"show": "priority"}}, format="json"
         )
-        assert answer.status_code == 400 and answer.json()["error"] == "Show: choose one of state, open_assignee."
+        assert answer.status_code == 400
+        assert answer.json()["error"] == f"Show: choose one of state, open_assignee{A_FIELD}"
 
 
 @pytest.mark.django_db

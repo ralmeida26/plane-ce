@@ -16,7 +16,9 @@ checks them (Kind.clean) and counts (data). Every kind that counts work items ta
 (clean_filters, filtered). The kinds are the Number (a tile), the Bar chart (shares by state and priority, workload
 by assignee), the Line chart (created and completed, completed by project, per day, week or month), the Table (by
 project), the Work item list (the work items behind a tile), the Leaderboard (who has the most, or the fewest) and
-Modules by assignee (how far each module is, and each person's share of it).
+Modules by assignee (how far each module is, and each person's share of it). The company's own fields are counted
+as well (widget_fields.py, ADR 0046): the bars and a table's rows may be the values of a field, and every counting
+kind takes conditions on fields with its filters.
 
 A figure is a measure of the work items (MEASURES): how many there are, how many were completed, and the time they
 spent in progress, read from Plane's own record of state changes. So a KPI is an ordinary dashboard of these
@@ -39,6 +41,7 @@ from django.db.models import Case, Count, F, IntegerField, Min, Q, Value, When
 from django.db.models.functions import TruncDate, TruncMonth, TruncWeek
 from django.utils import timezone
 
+from . import widget_fields
 from .errors import TeamosError
 from .permissions import workspace_today
 from .field_values import person_name
@@ -125,8 +128,8 @@ def a_list(config, key, allowed, what):
 
 def clean_filters(workspace, config, strict=True):
     """The filters of a widget that counts work items, checked: state groups and priorities (none: all), period,
-    assignee and overdue. Which projects it counts is its dashboard's (Dashboard.project), not its own: data()
-    adds them."""
+    assignee, overdue, and the conditions on the company's fields (where). Which projects it counts is its
+    dashboard's (Dashboard.project), not its own: data() adds them."""
     period = config.get("period") or "all"
     if not isinstance(period, str) or period not in PERIODS:
         raise invalid("period", f"Period: choose one of {', '.join(PERIODS)}.")
@@ -142,6 +145,7 @@ def clean_filters(workspace, config, strict=True):
         "period": period,
         "assignee": assignee,
         "overdue": overdue,
+        "where": widget_fields.clean_where(workspace, config, strict),
     }
 
 
@@ -177,6 +181,8 @@ def filtered(access, config):
         items = items.exclude(id__in=assigned.values("issue_id"))
     if config["overdue"]:
         items = items.filter(target_date__lt=workspace_today(access.workspace), state__group__in=OPEN_GROUPS)
+    if config.get("where"):
+        items = widget_fields.matching(items, access.workspace, config["where"])
     return items, hidden
 
 
@@ -252,8 +258,10 @@ class Option:
     choices: tuple  # ((id, words), ...)
     default: object
     hint: str = ""
-    # More choices that depend on the workspace (its people, its roles): workspace -> ((id, words), ...).
+    # More choices that depend on the workspace (its people, its roles, its fields): workspace -> ((id, words), ...).
     source: Callable = None
+    # What the source adds, in words, for the refusal of a value that is none of the choices.
+    others: str = ""
 
     def choices_of(self, workspace):
         return self.choices + tuple(self.source(workspace)) if self.source and workspace is not None else self.choices
@@ -267,18 +275,26 @@ class Option:
         ids = [choice for choice, _ in self.choices_of(workspace)]
         # One of the choices as it is, of its own type: 10.0 equals 10 and True equals 1, but neither is a choice.
         if not any(type(value) is type(choice) and value == choice for choice in ids):
+            if self.others:
+                own = ", ".join(str(choice) for choice, _ in self.choices)
+                raise invalid(self.key, f"{self.label}: choose one of {own}, or {self.others}.")
             if self.source:
                 raise invalid(self.key, f"{self.label}: choose one of the choices offered.")
             raise invalid(self.key, f"{self.label}: choose one of {', '.join(str(i).lower() for i in ids)}.")
         return value
 
-    def as_dict(self, workspace=None):
+    def as_dict(self, workspace=None, fields=None):
+        """With fields (the keys of the fields a dashboard's project carries), a choice that is a field is offered
+        only when it is one of them."""
+        choices = self.choices_of(workspace)
+        if fields is not None:
+            choices = [c for c in choices if widget_fields.key_of(c[0]) in (None, *fields)]
         return {
             "key": self.key,
             "label": self.label,
             "hint": self.hint,
             "default": self.default,
-            "choices": [{"id": choice, "label": words} for choice, words in self.choices_of(workspace)],
+            "choices": [{"id": choice, "label": words} for choice, words in choices],
         }
 
 
@@ -525,6 +541,23 @@ def count_data(access, config):
 
 
 # ---- Bar chart: work items counted by state, priority, assignee or project -----------------------------
+A_FIELD = "a field of the workspace (field:<its key>)"
+GONE_FIELD = "The field this widget counts by is no longer in the workspace: choose another."
+
+
+def field_bars(access, items, by, limit):
+    """(the bars of a field's values, the most work items first up to limit, then one for those with no value; how
+    many more values there are; the field's label; notes). A field that has gone leaves no bars and a note."""
+    field = widget_fields.by_field(access.workspace, by)
+    if field is None:
+        return [], 0, None, [GONE_FIELD]
+    bars, more = ranked(widget_fields.groups(items, field, GROUPS), limit)
+    left = group_counts(widget_fields.without(items, field))
+    if sum(left.values()):
+        bars.append({"id": None, "label": widget_fields.NO_VALUE, "total": sum(left.values()), "counts": left})
+    return bars, more, field.label, []
+
+
 BAR_BY = Option(
     "by",
     "Count by",
@@ -537,6 +570,8 @@ BAR_BY = Option(
     ),
     "state_group",
     "How long in progress: the work items in progress now, by how long ago work on them started.",
+    source=widget_fields.by_choices,
+    others=A_FIELD,
 )
 # (id, label, days under which a work item is in the bar): how long ago work on it started.
 AGES = (
@@ -592,7 +627,7 @@ def age_bars(items, clock):
     return bars, sum(bar["total"] for bar in bars)
 
 
-BAR_STACK = yes_no("stack", "Split each bar by state", "For bars by assignee or project.")
+BAR_STACK = yes_no("stack", "Split each bar by state", "For bars by assignee, project or a field.")
 BAR_LIMIT = Option("limit", "Bars at most", ((5, "5"), (10, "10"), (15, "15"), (20, "20")), 10)
 TWICE = "A work item with two assignees counts for both."
 
@@ -600,8 +635,9 @@ TWICE = "A work item with two assignees counts for both."
 def bar_data(access, config):
     items, extra = scoped(access, config)
     by, limit = config["by"], config["limit"]
-    stack = config["stack"] and by in ("assignee", "project")
-    more, notes = 0, []
+    of_field = widget_fields.key_of(by) is not None
+    stack = config["stack"] and (by in ("assignee", "project") or of_field)
+    more, notes, by_label = 0, [], None
     if by == "age":
         bars, total = age_bars(items, config.get("clock"))
         return {"by": by, "stack": False, "groups": [], "bars": bars, "more": 0, "total": total, "notes": [], **extra}
@@ -619,6 +655,8 @@ def bar_data(access, config):
             for key, c in rows.items()
         ]
         bars, more = ranked(bars, limit)
+    elif of_field:
+        bars, more, by_label, notes = field_bars(access, items, by, limit)
     else:
         rows = assignee_groups(items, access)
         names = names_of(rows)
@@ -637,6 +675,7 @@ def bar_data(access, config):
             bar["counts"] = counts
     return {
         "by": by,
+        "by_label": by_label,
         "stack": stack,
         "groups": [{"id": g, "label": GROUP_WORDS[g]} for g in GROUPS] if stack else [],
         "bars": bars,
@@ -653,9 +692,11 @@ ROWS_SHOW = Option(
     "Show",
     (("state", "Work items by state"), ("open_assignee", "Open work items by assignee")),
     "state",
+    source=widget_fields.rows_choices,
+    others=A_FIELD,
 )
 ROWS_LIMIT = Option(
-    "limit", "Bars at most", ((5, "5"), (10, "10"), (15, "15"), (20, "20")), 10, "For bars by assignee."
+    "limit", "Bars at most", ((5, "5"), (10, "10"), (15, "15"), (20, "20")), 10, "For bars by assignee or by a field."
 )
 
 
@@ -666,16 +707,19 @@ def open_only(items):
 
 def rows_data(access, config):
     """Bars drawn sideways, the longest name readable: a bar for each state by its name, in the order of the
-    workflow (states of the same name in two projects are one bar), or a bar for each assignee of the work
-    items that are open, most first."""
+    workflow (states of the same name in two projects are one bar), a bar for each assignee of the work items
+    that are open, most first, or a bar for each value of a field."""
     items, extra = scoped(access, config)
-    show, more, notes = config["show"], 0, []
+    show, more, notes, by_label = config["show"], 0, [], None
     if show == "state":
         counted = items.values_list("state__name", "state__group").annotate(n=Count("id")).order_by()
         bars = [
             {"id": name, "label": name, "total": n, "group": group} for name, group, n in counted if group in GROUPS
         ]
         bars.sort(key=lambda bar: (GROUPS.index(bar["group"]), -bar["total"], bar["label"].lower()))
+    elif widget_fields.key_of(show):
+        bars, more, by_label, notes = field_bars(access, items, show, config["limit"])
+        bars = [{"id": bar["id"], "label": bar["label"], "total": bar["total"]} for bar in bars]
     else:
         items = open_only(items)
         rows = assignee_groups(items, access)
@@ -688,7 +732,15 @@ def rows_data(access, config):
         if nobody:
             bars.append({"id": None, "label": "Unassigned", "total": nobody})
         notes.append(TWICE)
-    return {"show": show, "bars": bars, "more": more, "total": items.count(), "notes": notes, **extra}
+    return {
+        "show": show,
+        "by_label": by_label,
+        "bars": bars,
+        "more": more,
+        "total": items.count(),
+        "notes": notes,
+        **extra,
+    }
 
 
 # ---- Line chart: per day, week or month over the period --------------------------------------------------
@@ -819,7 +871,14 @@ def line_data(access, config):
 
 
 # ---- Table: by project or by assignee, with the work items in each state and the overdue ones -----------
-TABLE_ROWS = Option("rows", "A row per", (("project", "Project"), ("assignee", "Assignee")), "project")
+TABLE_ROWS = Option(
+    "rows",
+    "A row per",
+    (("project", "Project"), ("assignee", "Assignee")),
+    "project",
+    source=widget_fields.by_choices,
+    others=A_FIELD,
+)
 COLUMNS = (
     ("total", "Total"),
     ("pending", "Pending"),
@@ -842,6 +901,36 @@ TABLE_COLUMNS = Option(
     "measures count them.",
 )
 MAX_ROWS = 50
+
+
+def table_words(access, config):
+    """What a table's rows are, when they are the values of a field: its label."""
+    field = widget_fields.by_field(access.workspace, config["rows"])
+    return {"rows_label": field.label if field is not None else None}
+
+
+def table_notes(access, config):
+    if config["rows"] == "assignee":
+        return [TWICE]
+    gone = widget_fields.key_of(config["rows"]) and widget_fields.by_field(access.workspace, config["rows"]) is None
+    return [GONE_FIELD] if gone else []
+
+
+def field_rows(access, items, late, by):
+    """A table's rows when they are a field's values: (a row a value, the row of the work items with none)."""
+    field = widget_fields.by_field(access.workspace, by)
+    if field is None:
+        return [], []
+    overdue = {g["id"]: g["total"] for g in widget_fields.groups(late, field, GROUPS)}
+    rows = [
+        {"id": g["id"], "label": g["label"], **table_values(g["counts"], overdue.get(g["id"], 0))}
+        for g in widget_fields.groups(items, field, GROUPS)
+    ]
+    left = group_counts(widget_fields.without(items, field))
+    if not sum(left.values()):
+        return rows, []
+    none = table_values(left, widget_fields.without(late, field).count())
+    return rows, [{"id": None, "label": widget_fields.NO_VALUE, **none}]
 
 
 def table_values(groups, overdue):
@@ -876,6 +965,12 @@ def measure_rows(access, config):
             for p in projects_in_scope(access, config)
         ]
         tail = []
+    elif widget_fields.key_of(config["rows"]):
+        field, counted = widget_fields.by_field(access.workspace, config["rows"]), set().union(*values.values())
+        found = widget_fields.members(items.filter(id__in=counted), field) if field is not None else []
+        rows = [{"id": key, "label": label, **row(ids)} for key, label, ids in found]
+        alone = counted - set().union(*(ids for _, _, ids in found))
+        tail = [{"id": None, "label": widget_fields.NO_VALUE, **row(alone)}] if alone and field is not None else []
     else:
         mine = defaultdict(set)
         for issue_id, assignee_id in assignments(items, access).values_list("issue_id", "assignee_id"):
@@ -895,7 +990,8 @@ def measure_rows(access, config):
         "rows": rows,
         "totals": row(every) if len(rows) > 1 else None,
         "more": more,
-        "notes": [TWICE] if config["rows"] == "assignee" else [],
+        "notes": table_notes(access, config),
+        **table_words(access, config),
         **extra,
     }
 
@@ -918,6 +1014,8 @@ def table_data(access, config):
             for p in projects_in_scope(access, config)
         ]
         tail = []
+    elif widget_fields.key_of(config["rows"]):
+        rows, tail = field_rows(access, items, late, config["rows"])
     else:
         groups = assignee_groups(items, access)
         overdue = dict(
@@ -942,7 +1040,8 @@ def table_data(access, config):
         "rows": rows,
         "totals": totals,
         "more": more,
-        "notes": [TWICE] if config["rows"] == "assignee" else [],
+        "notes": table_notes(access, config),
+        **table_words(access, config),
         **extra,
     }
 
@@ -1228,7 +1327,8 @@ for _kind in (
     Kind(
         key="bar",
         label="Bar chart",
-        description="Its work items counted by state, priority, assignee or project, a bar each.",
+        description="Its work items counted by state, priority, assignee, project or one of the company's "
+        "fields, a bar each.",
         width=6,
         height=2,
         data=bar_data,
@@ -1237,7 +1337,8 @@ for _kind in (
     Kind(
         key="bar_rows",
         label="Horizontal bar chart",
-        description="Its work items by state, or the open ones by assignee, a bar each, drawn sideways.",
+        description="Its work items by state, the open ones by assignee, or its work items by one of the "
+        "company's fields, a bar each, drawn sideways.",
         width=6,
         height=2,
         data=rows_data,
@@ -1262,8 +1363,9 @@ for _kind in (
     Kind(
         key="table",
         label="Table",
-        description="A row per project or per assignee: its work items pending, in progress, completed, "
-        "cancelled and overdue, or completed with their time in progress. Each column's label can be renamed.",
+        description="A row per project, per assignee or per value of a field: its work items pending, in progress, "
+        "completed, cancelled and overdue, or completed with their time in progress. Each column's label can be "
+        "renamed.",
         width=12,
         height=2,
         data=table_data,
@@ -1333,7 +1435,9 @@ def kind_of(key):
     return kind
 
 
-def kinds_list(workspace=None):
+def kinds_list(workspace=None, fields=None):
+    """The kinds with their options. With fields (the keys of the fields a dashboard's project carries), the
+    fields a kind offers to count by are those only."""
     return [
         {
             "kind": k.key,
@@ -1342,7 +1446,7 @@ def kinds_list(workspace=None):
             "width": k.width,
             "height": k.height,
             "filters": k.filters,
-            "options": [option.as_dict(workspace) for option in k.options],
+            "options": [option.as_dict(workspace, fields) for option in k.options],
             "figures": [figure.as_dict() for figure in k.figures],
         }
         for k in KINDS.values()
@@ -1356,6 +1460,7 @@ def choices():
         "assignees": [{"id": key, "label": label} for key, label in ASSIGNEES.items()],
         "state_groups": list(GROUPS),
         "priorities": list(PRIORITIES),
+        "hows": [{"id": key, "label": label} for key, label in widget_fields.HOWS.items()],
     }
 
 

@@ -44,6 +44,7 @@ import {
   TableView,
   TeamView,
 } from "./widget-views";
+import { Conditions, describeConditions } from "./conditions";
 import { GoalProgressView } from "./goal-progress";
 import { WorkItemsBehind } from "./work-items-behind";
 import type { TElement, TOpenItems } from "./work-items-behind";
@@ -71,6 +72,7 @@ const BLANK_FILTERS: TTeamosWidgetFilters = {
   period: "all",
   assignee: "anyone",
   overdue: false,
+  where: [],
 };
 
 /** What the period counts, by the widget's measure (widgets.MEASURES) or its table's columns. */
@@ -113,6 +115,7 @@ export function describeFilters(config: TTeamosWidgetFilters, choices: TTeamosDa
   if (config.assignee === "me") parts.push("Assigned to you");
   if (config.assignee === "nobody") parts.push("Assigned to nobody");
   if (config.overdue) parts.push("Overdue");
+  parts.push(...describeConditions(config.where ?? [], choices));
   return parts.join(" · ");
 }
 
@@ -680,6 +683,7 @@ export function WidgetDialog({
             checked={config.overdue}
             onCheckedChange={(on) => setConfig({ overdue: on === true })}
           />
+          <Conditions where={config.where ?? []} choices={choices} onChange={(where) => setConfig({ where })} />
         </>
       )}
       <div className="flex flex-wrap gap-4">

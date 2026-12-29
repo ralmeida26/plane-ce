@@ -4,8 +4,10 @@
 """The work items behind a figure of a widget: what a click on a number, a bar or a point of a line opens.
 
     count        the work items its measure counts over its period
-    bar          the work items of one bar (?bar=<the bar's id>; "none" for the unassigned)
-    bar_rows     the work items of one bar (?bar=<the state's name, or the assignee's id; "none" for the unassigned>)
+    bar          the work items of one bar (?bar=<the bar's id>; "none" for the unassigned, or for those a field
+                 has no value on)
+    bar_rows     the work items of one bar (?bar=<the state's name, the assignee's id, or the id of a field's value;
+                 "none" as for a bar>)
     line         the work items of one point (?point=<its place from 0>), a group a line
     sprint_flow  the work items closed in and added to the sprint at one point (sprint_widgets.py)
     sprint_bars  the same of one sprint (?point=<its place from 0>), a group a bar, in the bars' order
@@ -22,7 +24,7 @@ from collections import defaultdict
 
 from django.utils import timezone
 
-from . import widgets
+from . import widget_fields, widgets
 from .field_values import person_name
 from .plane import IssueAssignee, User, WorkspaceMember
 from .widgets import invalid
@@ -92,7 +94,18 @@ def bar_items(access, config, element):
         return [(bar, project.name if project else "A project", items.filter(project_id=bar))]
     if by == "assignee":
         return assignee_bar(access, items, bar, choose)
+    if widget_fields.key_of(by):
+        return field_bar(access, items, by, bar, choose)
     raise invalid("bar", choose)
+
+
+def field_bar(access, items, by, bar, choose):
+    """The work items behind the bar of one value of a field, or behind the bar of those it has no value on."""
+    field = widget_fields.by_field(access.workspace, by)
+    found = widget_fields.behind(items, field, bar) if field is not None and bar else None
+    if found is None:
+        raise invalid("bar", choose)
+    return [(bar, *found)]
 
 
 def assignee_bar(access, items, bar, choose):
@@ -114,6 +127,8 @@ def rows_items(access, config, element):
     bar, choose = element.get("bar"), "Bar: the id of one of the chart's bars."
     if config["show"] == "open_assignee":
         return assignee_bar(access, widgets.open_only(items), bar, choose)
+    if widget_fields.key_of(config["show"]):
+        return field_bar(access, items, config["show"], bar, choose)
     if not bar or not items.filter(state__name=bar).exists():
         raise invalid("bar", choose)
     return [(bar, bar, items.filter(state__name=bar))]

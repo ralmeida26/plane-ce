@@ -919,6 +919,26 @@ export type TTeamosWorkspaceSettingsSaved = TTeamosWorkspaceSettings & { changed
  * alone when it has no project (dashboards.py). */
 export type TTeamosSharing = "private" | "workspace";
 
+/** How a condition asks of a field (widget_fields.HOWS). */
+export type TTeamosConditionHow = "is" | "is_not" | "contains" | "any" | "none";
+
+/** A condition a widget counts by: only the work items whose field (its key) is, is not or contains the value,
+ * or has one at all (widget_fields.py). */
+export type TTeamosWidgetCondition = { field: string; how: TTeamosConditionHow; value: string };
+
+/** A field of the company's a dashboard's widgets may ask a condition of: a choice field's options, and what its
+ * type may be asked. */
+export type TTeamosWidgetField = {
+  key: string;
+  label: string;
+  type: string;
+  options: string[];
+  hows: TTeamosConditionHow[];
+};
+
+/** What a kind counts by when it is a field of the company's: "field:" and the field's key. */
+export type TTeamosByField = `field:${string}`;
+
 /** The filters every widget that counts work items takes (widgets.py, clean_filters). Which projects it counts
  * is its dashboard's (TTeamosDashboard.project). */
 export type TTeamosWidgetFilters = {
@@ -927,6 +947,8 @@ export type TTeamosWidgetFilters = {
   period: string;
   assignee: "anyone" | "me" | "nobody";
   overdue: boolean;
+  /** Not there on a widget saved before the conditions were. */
+  where?: TTeamosWidgetCondition[];
 };
 
 /** A widget's settings: the filters, and the options of its kind (widgets.Option), by their key. */
@@ -1020,6 +1042,10 @@ export type TTeamosDashboardChoices = {
   assignees: { id: string; label: string }[];
   state_groups: string[];
   priorities: string[];
+  /** The fields a dashboard's widgets may ask conditions of: its project's, or with no project the workspace's.
+   * Empty on the list of dashboards. */
+  fields: TTeamosWidgetField[];
+  hows: { id: TTeamosConditionHow; label: string }[];
 };
 
 /** GET …/dashboards/. */
@@ -1140,8 +1166,11 @@ export type TTeamosWidgetData = {
   | {
       /** Bars drawn sideways: a bar a state (its id is the state's name), or a bar an assignee of the open work items. */
       kind: "bar_rows";
-      show: "state" | "open_assignee";
-      /** group: the state's group, for its colour. id null: the work items nobody is assigned to. */
+      show: "state" | "open_assignee" | TTeamosByField;
+      /** The field's label, when the bars are a field's values. */
+      by_label: string | null;
+      /** group: the state's group, for its colour. id null: the work items nobody is assigned to, or those the
+       * field has no value on. */
       bars: { id: string | null; label: string; total: number; group?: string }[];
       more: number;
       total: number;
@@ -1151,7 +1180,9 @@ export type TTeamosWidgetData = {
       /** sprint_carry: a bar a sprint, the work items carried over from it, split by assignee or not. */
       kind: "bar" | "sprint_carry";
       /** age: the work items in progress now, a bar for how long ago work on them started. sprint: a bar a sprint. */
-      by: "state_group" | "priority" | "assignee" | "project" | "age" | "sprint";
+      by: "state_group" | "priority" | "assignee" | "project" | "age" | "sprint" | TTeamosByField;
+      /** The field's label, when the bars are a field's values. */
+      by_label?: string | null;
       stack: boolean;
       /** The parts of a split bar: state groups, or for sprints the assignees ("others", "none" for nobody). */
       groups: { id: string; label: string }[];
@@ -1219,7 +1250,9 @@ export type TTeamosWidgetData = {
     }
   | {
       kind: "table";
-      rows_by: "project" | "assignee";
+      rows_by: "project" | "assignee" | TTeamosByField;
+      /** The field's label, when the rows are a field's values. */
+      rows_label: string | null;
       columns: { id: TTeamosTableColumn; label: string }[];
       rows: TTeamosTableRow[];
       totals: Partial<Record<TTeamosTableColumn, number | null>> | null;

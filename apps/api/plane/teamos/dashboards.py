@@ -30,11 +30,11 @@ from django.db.models import Count, Max, Q
 from rest_framework import status
 from rest_framework.response import Response
 
-from . import dashboard_templates, kpi_measures, widget_items, widgets
+from . import dashboard_templates, kpi_measures, widget_fields, widget_items, widgets
 from . import goals, kpi_widgets, sprint_widgets  # noqa: F401  (add the KPI, Goals and sprint kinds to widgets.KINDS)
 from .errors import TeamosError
 from .field_values import person_name
-from .models import Dashboard, Widget
+from .models import Dashboard, Field, Widget
 from .models.dashboards import HEIGHTS, WIDTHS, Sharing
 from .views import WorkspaceEndpoint
 from .work_tasks import a_text, invalid
@@ -168,11 +168,25 @@ def dashboard_dict(access, dashboard, with_widgets=False, widget_count=None, vis
     return out
 
 
-def editor_choices(access):
+def fields_of(access, dashboard):
+    """The fields a dashboard's widgets may count by and ask conditions of: those its project's templates ask for
+    and its work items carry, or with no project the workspace's fields in use. None of a project the person
+    looking is not in (ADR 0010)."""
+    if dashboard.project_id is None:
+        return list(Field.objects.filter(workspace=access.workspace, retired_at__isnull=True))
+    if dashboard.project_id not in visible_project_ids(access):
+        return []
+    return list(kpi_measures.fields_by_key(dashboard.project).values())
+
+
+def editor_choices(access, dashboard=None):
     """What the dashboard and widget editors offer: the kinds, sizes, sharing, the filters' choices, and the
-    projects the person looking is a member of, for the dashboard's project."""
+    projects the person looking is a member of, for the dashboard's project. For one dashboard, also the fields
+    its widgets may use (fields_of), and the kinds offer those alone to count by."""
+    fields = fields_of(access, dashboard) if dashboard is not None else None
     return {
-        "kinds": widgets.kinds_list(access.workspace),
+        "kinds": widgets.kinds_list(access.workspace, None if fields is None else {f.key for f in fields}),
+        "fields": widget_fields.described(fields or []),
         "widths": list(WIDTHS),
         "heights": list(HEIGHTS),
         "sharing": [{"id": key, "label": label} for key, label in SHARING_WORDS.items()],
@@ -352,7 +366,7 @@ def read_dashboard(access, dashboard_id):
     return {
         "dashboard": dashboard_dict(access, dashboard, with_widgets=True),
         "can_add": not access.reads_only,
-        **editor_choices(access),
+        **editor_choices(access, dashboard),
     }
 
 
