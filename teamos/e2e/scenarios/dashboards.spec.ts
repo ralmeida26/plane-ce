@@ -153,11 +153,14 @@ test("Dashboards: made, shared and arranged, each viewer counting only what they
     await other.goto(`/${scenario.slug}/teamos/dashboards/`);
     await expect(other.getByRole("link", { name: forAll, exact: true })).toBeVisible();
 
-    // The owner removes a widget, then deletes the dashboard.
+    // The owner removes a widget, whose buttons show only while the widgets are edited, then deletes the dashboard.
+    await expect(page.getByRole("button", { name: `Remove ${late}` })).toHaveCount(0);
+    await act(page, "Edit the widgets");
     await page.getByRole("button", { name: `Remove ${late}` }).click();
     await dialog.getByRole("button", { name: "Remove the widget" }).click();
     await expect(toast(page, `Removed "${late}".`)).toBeVisible();
     await expect(widgets.getByRole("listitem")).toHaveCount(1);
+    await page.getByRole("button", { name: "Done", exact: true }).click();
     await act(page, "Delete the dashboard");
     await dialog.getByRole("button", { name: "Delete the dashboard" }).click();
     await expect(toast(page, `Deleted the dashboard "${name}".`)).toBeVisible();

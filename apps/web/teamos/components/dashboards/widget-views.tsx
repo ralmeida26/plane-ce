@@ -12,6 +12,7 @@ import { CHART_COLOR_PALETTES, STATE_GROUPS } from "@plane/constants";
 import { renderFormattedDate } from "@plane/utils";
 import { PRIORITY_LABELS, plural } from "@/teamos/components/format";
 import { GoalProgress, GoalRoles, GoalStatusBadge, MarkBadge, points } from "@/teamos/components/kpis/common";
+import { ListTable } from "./checklist";
 import { Detail } from "./goal-progress";
 import { WorkItemsTable, daySaid } from "./work-items-behind";
 import type { TOpenItems } from "./work-items-behind";
@@ -42,6 +43,7 @@ const BY_WORDS: Record<string, string> = {
   priority: "Priority",
   assignee: "Assignee",
   project: "Project",
+  label: "Label",
   age: "In progress for",
   sprint: "Sprint",
 };
@@ -185,11 +187,27 @@ function Change({ data }: { data: TData<"count"> }) {
   );
 }
 
+/** How far a number is towards its target. The figures are beside it, so it says nothing by itself. */
+function Meter({ value, target }: { value: number; target: number }) {
+  return (
+    <span aria-hidden="true" className="my-1 block h-1.5 overflow-hidden rounded-sm bg-layer-3">
+      <span
+        className="block h-full rounded-sm"
+        style={{ width: `${Math.min(100, (value / target) * 100)}%`, backgroundColor: PALETTE[0] }}
+      />
+    </span>
+  );
+}
+
 export function CountView({ title, data, onOpen }: { title: string; data: TData<"count">; onOpen: TOpenItems }) {
   const shown = figure(data.value, data.measure);
+  const color = data.alert && data.value ? "text-danger-primary" : "text-primary";
   return (
     <div className="flex flex-col gap-0.5">
-      <p className="text-h3-semibold text-primary tabular-nums" aria-label={`${title}: ${shown}`}>
+      <p
+        className={`text-h3-semibold tabular-nums ${color}`}
+        aria-label={`${title}: ${shown}${data.target ? ` of ${fmt(data.target)}` : ""}`}
+      >
         {data.value ? (
           <button
             type="button"
@@ -202,7 +220,9 @@ export function CountView({ title, data, onOpen }: { title: string; data: TData<
         ) : (
           shown
         )}
+        {data.target && <span className="text-body-sm-regular text-tertiary">{` of ${fmt(data.target)}`}</span>}
       </p>
+      {data.target && <Meter value={data.value ?? 0} target={data.target} />}
       {data.compared && <Change data={data} />}
     </div>
   );
@@ -692,7 +712,9 @@ export function ListView({
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1">
-      {data.items.length ? (
+      {data.items.length && data.columns.length ? (
+        <ListTable title={title} items={data.items} columns={data.columns} workspaceSlug={workspaceSlug} />
+      ) : data.items.length ? (
         <ul aria-label={title} className="min-h-0 flex-1 overflow-auto">
           {data.items.map((item) => (
             <li key={item.id} aria-label={`${item.key} ${item.name}`} className="border-b border-subtle py-1.5">

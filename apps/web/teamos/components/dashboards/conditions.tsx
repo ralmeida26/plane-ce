@@ -14,8 +14,9 @@ import type {
 } from "@/teamos/types";
 
 /** As widget_fields.py has them: how many conditions a widget takes, and which of them compare with a value. */
-const MAX = 5;
-const VALUED = new Set<TTeamosConditionHow>(["is", "is_not", "contains"]);
+const MAX = 10;
+const DAYS = new Set<TTeamosConditionHow>(["within", "beyond"]);
+const VALUED = new Set<TTeamosConditionHow>(["is", "is_not", "contains", ...DAYS]);
 const YES_NO = [
   { value: "yes", label: "Yes" },
   { value: "no", label: "No" },
@@ -29,12 +30,18 @@ function valuesOf(field: TTeamosWidgetField | undefined, how: TTeamosConditionHo
   return field?.type === "checkbox" ? YES_NO : null;
 }
 
+/** How a condition is asked, in words, with its value: "is Declined", "is in the next 30 days". */
+const asked = (how: string, condition: TTeamosWidgetCondition) =>
+  DAYS.has(condition.how)
+    ? how.replace("(days)", `${condition.value} ${condition.value === "1" ? "day" : "days"}`)
+    : [how, VALUED.has(condition.how) ? condition.value : ""].filter(Boolean).join(" ");
+
 /** A widget's conditions in words: "Outcome is Declined", "Location has a value". */
 export function describeConditions(where: TTeamosWidgetCondition[], choices: TTeamosDashboardChoices): string[] {
   return where.map((condition) => {
     const label = choices.fields.find((f) => f.key === condition.field)?.label ?? condition.field;
     const how = choices.hows.find((h) => h.id === condition.how)?.label ?? condition.how;
-    return [label, how, VALUED.has(condition.how) ? condition.value : ""].filter(Boolean).join(" ");
+    return `${label} ${asked(how, condition)}`;
   });
 }
 
@@ -52,7 +59,7 @@ function Condition({
   onRemove: () => void;
 }) {
   const field = choices.fields.find((f) => f.key === condition.field);
-  const asked = field?.hows ?? [condition.how];
+  const hows = field?.hows ?? [condition.how];
   const values = valuesOf(field, condition.how);
   return (
     <div className="flex flex-wrap items-end gap-2">
@@ -82,7 +89,7 @@ function Condition({
         size="md"
         value={condition.how}
         onValueChange={(how) => how && onChange({ ...condition, how, value: VALUED.has(how) ? condition.value : "" })}
-        options={choices.hows.filter((h) => asked.includes(h.id)).map((h) => ({ value: h.id, label: h.label }))}
+        options={choices.hows.filter((h) => hows.includes(h.id)).map((h) => ({ value: h.id, label: h.label }))}
       />
       {VALUED.has(condition.how) &&
         (values ? (
@@ -96,10 +103,11 @@ function Condition({
             options={values}
           />
         ) : (
-          <div className="w-52">
+          <div className={DAYS.has(condition.how) ? "w-20" : "w-52"}>
             <InputField
               size="md"
               orientation="vertical"
+              inputMode={DAYS.has(condition.how) ? "numeric" : undefined}
               name={`${name}-value`}
               aria-label={`${name}: the value`}
               value={condition.value}
@@ -119,15 +127,19 @@ function Condition({
   );
 }
 
-/** The conditions of a widget on the company's own fields: only the work items that meet them all are counted.
- * Nothing is shown for a dashboard with no field to ask of. */
+/** The conditions of a widget on the company's own fields, the state and the labels: only the work items that
+ * meet them all, or one of them, are counted. Nothing is shown for a dashboard with nothing to ask of. */
 export function Conditions({
   where,
+  match,
   choices,
+  onMatch,
   onChange,
 }: {
   where: TTeamosWidgetCondition[];
+  match: "all" | "any";
   choices: TTeamosDashboardChoices;
+  onMatch: (match: "all" | "any") => void;
   onChange: (where: TTeamosWidgetCondition[]) => void;
 }) {
   const first = choices.fields[0];
@@ -146,6 +158,16 @@ export function Conditions({
           onRemove={() => onChange(where.filter((_, i) => i !== n))}
         />
       ))}
+      {where.length > 1 && (
+        <SelectField<"all" | "any">
+          aria-label="How many of the conditions"
+          width="fit"
+          size="md"
+          value={match}
+          onValueChange={(value) => value && onMatch(value)}
+          options={choices.matches.map((m) => ({ value: m.id, label: m.label }))}
+        />
+      )}
       {where.length < MAX && first && (
         <div>
           <Button

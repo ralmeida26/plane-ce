@@ -29,7 +29,8 @@ class Dashboard(WorkspaceModel):
     that outlives its owner's place can still be kept. Its project, picked when it is made, is the one project
     every widget of it counts; none: all the projects of whoever is looking. Its times are those its work items
     spent in progress, or, with time_start and time_end (the keys of two date and time fields of its project),
-    the time from the one to the other (ADR 0038)."""
+    the time from the one to the other (ADR 0038). Its viewers are counted their own work items (ADR 0043), or with
+    counts_everyone, which an admin sets, all those of its project they could open in Plane (ADR 0047)."""
 
     name = models.CharField(max_length=120)
     description = models.TextField(null=True, blank=True)
@@ -38,6 +39,7 @@ class Dashboard(WorkspaceModel):
     project = models.ForeignKey(Project, null=True, blank=True, on_delete=models.SET_NULL, related_name=PLANE)
     time_start = models.CharField(max_length=40, blank=True, default="")
     time_end = models.CharField(max_length=40, blank=True, default="")
+    counts_everyone = models.BooleanField(default=False)
 
     class Meta:
         db_table = "teamos_dashboard"

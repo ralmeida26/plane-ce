@@ -36,8 +36,8 @@ LIST = "/api/teamos/workspaces/harbour/dashboards/"
 A_FIELD = ", or a field of the workspace (field:<its key>)."
 
 KINDS_SAID = (
-    "The kinds are: count, bar, bar_rows, line, table, list, leaderboard, team, people, modules, goal_progress, "
-    "kpi_score, kpi_scorecard, kpi_people, goals, sprints, sprint_flow, sprint_bars, sprint_carry."
+    "The kinds are: count, bar, bar_rows, line, table, list, checklist, leaderboard, team, people, modules, "
+    "goal_progress, kpi_score, kpi_scorecard, kpi_people, goals, sprints, sprint_flow, sprint_bars, sprint_carry."
 )
 
 
@@ -284,8 +284,11 @@ class TestWidgets:
             "assignee": "anyone",
             "overdue": False,
             "where": [],
+            "match": "all",
             "measure": "items",
             "compare": False,
+            "alert": False,
+            "target": None,
         }
         assert second["kind_label"] == "Number"
         widgets_now = client_for(board["head"]).get(one(made["id"])).json()["dashboard"]["widgets"]
@@ -383,6 +386,8 @@ class TestWhatWidgetsCount:
             "value": 3,
             "before": None,
             "compared": False,
+            "target": None,
+            "alert": False,
             "hidden_projects": 0,
             "note": None,
         }
@@ -410,6 +415,8 @@ class TestWhatWidgetsCount:
             "value": 0,
             "before": None,
             "compared": False,
+            "target": None,
+            "alert": False,
             "hidden_projects": 1,
             "note": None,
         }
@@ -551,6 +558,7 @@ class TestKinds:
             "line",
             "table",
             "list",
+            "checklist",
             "leaderboard",
             "team",
             "people",
@@ -582,7 +590,11 @@ class TestKinds:
     @pytest.mark.parametrize(
         ("kind", "config", "message"),
         [
-            ("bar", {"by": "label"}, f"Count by: choose one of state_group, priority, assignee, project, age{A_FIELD}"),
+            (
+                "bar",
+                {"by": "size"},
+                f"Count by: choose one of state_group, priority, assignee, project, label, age{A_FIELD}",
+            ),
             ("bar", {"stack": "yes"}, "Split each bar by state: choose one of false, true."),
             (
                 "line",
@@ -590,15 +602,20 @@ class TestKinds:
                 "Lines: choose one of flow, completed_by_project, average_time, total_time.",
             ),
             ("table", {"rows": "label"}, f"A row per: choose one of project, assignee{A_FIELD}"),
-            ("list", {"limit": 7}, "Work items at most: choose one of 5, 10, 20, 50."),
-            ("list", {"limit": True}, "Work items at most: choose one of 5, 10, 20, 50."),
-            ("list", {"limit": 10.0}, "Work items at most: choose one of 5, 10, 20, 50."),
+            ("list", {"limit": 7}, "Work items at most: choose one of 5, 10, 20, 50, 100."),
+            ("list", {"limit": True}, "Work items at most: choose one of 5, 10, 20, 50, 100."),
+            ("list", {"limit": 10.0}, "Work items at most: choose one of 5, 10, 20, 50, 100."),
             (
                 "bar",
                 {"by": ["project"]},
-                f"Count by: choose one of state_group, priority, assignee, project, age{A_FIELD}",
+                f"Count by: choose one of state_group, priority, assignee, project, label, age{A_FIELD}",
             ),
-            ("list", {"sort": "name"}, "Order: choose one of due, priority, updated, created."),
+            (
+                "list",
+                {"sort": "size"},
+                "Order: choose one of due, priority, updated, created, name, waiting, or a date field of the workspace "
+                "(field:<its key>).",
+            ),
             ("leaderboard", {"order": "best"}, "Show: choose one of most, least."),
         ],
     )
@@ -1129,7 +1146,7 @@ class TestMeasures:
         table = {f["id"]: f["when"] for f in kinds["table"]["figures"]}
         assert table["completed"] is None and table["pending"] == {"key": "columns", "value": "states"}
         assert table["average_time"] == {"key": "columns", "value": "measures"}
-        assert [o["key"] for o in kinds["count"]["options"]] == ["measure", "compare"]
+        assert [o["key"] for o in kinds["count"]["options"]] == ["measure", "compare", "alert"]
         assert kinds["count"]["figures"] == [] and kinds["leaderboard"]["options"][0]["key"] == "measure"
 
 

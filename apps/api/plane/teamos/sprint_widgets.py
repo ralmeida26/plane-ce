@@ -397,7 +397,7 @@ def carry_data(access, config):
         who[str(row.assignee_id)] = person_name(row.assignee)
     split = config["split"] == "assignee"
     # Someone who is shown their own figures only (ADR 0043) is the one part of a split bar.
-    only = None if access.sees_everyone else str(access.user.id)
+    only = None if access.counts_everyone else str(access.user.id)
     counts = {}
     for sprint, moved in carried.items():
         counts[sprint] = Counter(

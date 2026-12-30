@@ -5,7 +5,7 @@
 
 import pytest
 
-from plane.db.models import Issue
+from plane.db.models import Issue, IssueLabel, Label
 from plane.teamos import widgets
 from plane.teamos.models import Dashboard, Field, FieldOption, FieldValue
 
@@ -56,6 +56,18 @@ def visits(board):  # noqa: F811
     give("Guest's", outcome=("value_option", declined), location=("value_text", "deira."), signed=("value_bool", False))
     give("Closed", outcome=("value_option", agreed), location=("value_text", "Al Quoz"))
     return {"fields": made, "agreed": agreed, "declined": declined, **board}
+
+
+def fields_offered(read):
+    """The keys of the company's own fields the editor offers, without Plane's state and label after them."""
+    return [f["key"] for f in read["fields"] if not f["key"].startswith("plane:")]
+
+
+def label(work_item, name):
+    issue = Issue.objects.get(name=work_item)
+    made, _ = Label.objects.get_or_create(name=name, project=issue.project, workspace=issue.workspace)
+    IssueLabel.objects.create(issue=issue, label=made, project=issue.project, workspace=issue.workspace)
+    return made
 
 
 def bars(answer):
@@ -189,7 +201,7 @@ class TestCountedByAField:
 
     def test_what_it_counts_by_is_a_choice_of_its_own_or_a_field(self, visits):
         said = (
-            "Count by: choose one of state_group, priority, assignee, project, age, or a field of the workspace "
+            "Count by: choose one of state_group, priority, assignee, project, label, age, or a field of the workspace "
             "(field:<its key>)."
         )
         # A number has too many values to be bars; "nothing" is no field.
@@ -263,7 +275,7 @@ class TestOnlyWhere:
         head = visits["head"]
         said = {
             "A list": "Only where: a list of conditions, each with field, how and value.",
-            "A field": "Only where: choose a field of the workspace.",
+            "A field": "Only where: choose a field of the workspace, or the state or a label.",
         }
         assert refusal(head, {"where": "outcome"}) == said["A list"]
         assert refusal(head, {"where": ["outcome"]}) == said["A list"]
@@ -284,8 +296,8 @@ class TestOnlyWhere:
         assert refusal(head, {"where": [{"field": "signed", "how": "is", "value": "true"}]}) == (
             'Only where: "Signed" is a checkbox: yes, or no.'
         )
-        six = [{"field": "outcome", "how": "any"}] * 6
-        assert refusal(head, {"where": six}) == "Only where: 5 conditions at most."
+        eleven = [{"field": "outcome", "how": "any"}] * 11
+        assert refusal(head, {"where": eleven}) == "Only where: 10 conditions at most."
 
     def test_a_saved_condition_on_a_field_that_has_gone_matches_nothing(self, visits):
         head = visits["head"]
@@ -298,13 +310,99 @@ class TestOnlyWhere:
 
 
 @pytest.mark.django_db
+class TestOnlyWhereOfPlane:
+    """Conditions on what Plane keeps by name: the state and the labels."""
+
+    def test_the_state_of_this_name(self, visits):
+        head, project = visits["head"], visits["project"]
+        assert counted(head, [{"field": "plane:state", "how": "is", "value": "done"}], project) == 1
+        assert counted(head, [{"field": "plane:state", "how": "is_not", "value": "Done"}], project, "Not done") == 2
+        both = [
+            {"field": "plane:state", "how": "is", "value": "Done"},
+            {"field": "outcome", "how": "is", "value": "Agreed"},
+        ]
+        assert counted(head, both, project, "Done and agreed") == 1
+
+    def test_a_label_of_this_name(self, visits):
+        head, project = visits["head"], visits["project"]
+        label("Late", "Workshop")
+        label("Late", "Dubai")
+        label("Closed", "Insurer")
+
+        def ask(how, value="", name=""):
+            return counted(head, [{"field": "plane:label", "how": how, "value": value}], project, f"{how} {name}")
+
+        assert (ask("is", "workshop"), ask("is_not", "Workshop"), ask("any"), ask("none")) == (1, 2, 2, 1)
+        Label.objects.get(name="Insurer").delete()
+        assert (ask("any", name="again"), ask("none", name="again")) == (1, 2)
+
+    def test_the_name_is_saved_as_plane_spells_it(self, visits):
+        label("Late", "Workshop")
+        made = make(visits["head"], project=str(visits["project"].id))
+        where = [
+            {"field": "plane:state", "how": "is", "value": " done "},
+            {"field": "plane:label", "how": "is_not", "value": "WORKSHOP"},
+            {"field": "plane:label", "how": "any", "value": "Workshop"},
+        ]
+        assert add(visits["head"], made["id"], config={"where": where})["config"]["where"] == [
+            {"field": "plane:state", "how": "is", "value": "Done"},
+            {"field": "plane:label", "how": "is_not", "value": "Workshop"},
+            {"field": "plane:label", "how": "any", "value": ""},
+        ]
+
+    def test_one_that_cannot_be_asked_is_refused_with_the_reason(self, visits):
+        head = visits["head"]
+
+        def refused(**condition):
+            return refusal(head, {"where": [condition]})
+
+        assert refused(field="plane:state", how="none") == "Only where: State: choose one of is, is not."
+        assert refused(field="plane:label", how="contains", value="Work") == (
+            "Only where: Label: choose one of is, is not, has a value, has no value."
+        )
+        assert refused(field="plane:state", how="is") == "Only where: State is: choose one."
+        assert refused(field="plane:label", how="is", value="Nope") == (
+            'Only where: no project of the workspace has the label "Nope".'
+        )
+        assert refused(field="plane:priority", how="is", value="high") == (
+            "Only where: choose a field of the workspace, or the state or a label."
+        )
+
+    def test_the_editor_offers_the_names_of_the_dashboards_project(self, visits):
+        label("Late", "Workshop")
+        label("Survey", "Elsewhere")
+        head = visits["head"]
+
+        def offered(someone, made):
+            read = client_for(someone).get(one(made["id"])).json()
+            return {f["key"]: (f["label"], f["options"], f["hows"]) for f in read["fields"] if "plane:" in f["key"]}
+
+        mine = offered(head, make(head, project=str(visits["project"].id)))
+        assert mine["plane:label"] == ("Label", ["Urgent", "Workshop"], ["is", "is_not", "any", "none"])
+        name, states, hows = mine["plane:state"]
+        assert (name, hows) == ("State", ["is", "is_not"]) and "Done" in states and "Triage" not in states
+        everywhere = offered(head, make(head, name="Everywhere"))
+        assert everywhere["plane:label"][1] == ["Elsewhere", "Urgent", "Workshop"]
+        # Todo is a state of both projects, and is offered once.
+        assert [state.lower() for state in everywhere["plane:state"][1]].count("todo") == 1
+        # Harper opens every shared dashboard, and is told no name of a project she is not in.
+        assert offered(visits["hr"], make(head, name="S", sharing="workspace", project=str(visits["survey"].id))) == {}
+
+    def test_a_field_called_as_one_of_them_says_it_is_a_field(self, visits):
+        Field.objects.filter(key="outcome").update(label="State")
+        made = make(visits["head"], project=str(visits["project"].id))
+        read = client_for(visits["head"]).get(one(made["id"])).json()
+        assert [f["label"] for f in read["fields"] if "State" in f["label"]] == ["State (field)", "State"]
+
+
+@pytest.mark.django_db
 class TestTheEditor:
     def test_a_dashboard_offers_the_fields_of_its_project(self, visits):
         head = client_for(visits["head"])
         made = make(visits["head"], project=str(visits["project"].id))
         read = head.get(one(made["id"])).json()
         # Spare is on no template and no work item of Claims: it is not offered here.
-        assert [f["key"] for f in read["fields"]] == ["amount", "location", "outcome", "signed", "surveyor"]
+        assert fields_offered(read) == ["amount", "location", "outcome", "signed", "surveyor"]
         by_key = {f["key"]: f for f in read["fields"]}
         assert by_key["outcome"] == {
             "key": "outcome",
@@ -332,7 +430,7 @@ class TestTheEditor:
         Field.objects.filter(key="spare").update(label="Project")
         made = make(visits["head"])
         read = client_for(visits["head"]).get(one(made["id"])).json()
-        assert [f["key"] for f in read["fields"]] == ["amount", "location", "outcome", "spare", "surveyor"]
+        assert fields_offered(read) == ["amount", "location", "outcome", "spare", "surveyor"]
         by = next(kind for kind in read["kinds"] if kind["kind"] == "bar")["options"][0]["choices"]
         # A field called as one of Plane's own choices says it is a field.
         assert [c["label"] for c in by if str(c["id"]).startswith("field:")] == [
@@ -349,8 +447,8 @@ class TestTheEditor:
         issue = Issue.objects.get(name="Survey")
         FieldValue.objects.create(workspace=visits["ws"], issue=issue, field=visits["fields"]["spare"], value_text="x")
         made = make(visits["head"], sharing="workspace", project=str(visits["survey"].id))
-        assert [f["key"] for f in client_for(visits["head"]).get(one(made["id"])).json()["fields"]] == ["spare"]
+        assert fields_offered(client_for(visits["head"]).get(one(made["id"])).json()) == ["spare"]
         read = client_for(visits["hr"]).get(one(made["id"])).json()
         assert read["fields"] == []
         by = next(kind for kind in read["kinds"] if kind["kind"] == "bar")["options"][0]["choices"]
-        assert [c["id"] for c in by] == ["state_group", "priority", "assignee", "project", "age"]
+        assert [c["id"] for c in by] == ["state_group", "priority", "assignee", "project", "label", "age"]

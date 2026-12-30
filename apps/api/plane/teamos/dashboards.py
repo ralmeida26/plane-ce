@@ -49,6 +49,7 @@ NOT_YOURS = (
     "You may not change this dashboard: only its owner changes it, or an admin of the workspace when it is shared."
 )
 ADMINS_ONLY = "You may not add or change dashboards: only an admin of the workspace does. You read them."
+EVERYONE_BY_ADMINS = "You may not make this dashboard count everyone's work items: only an admin of the workspace does."
 SHARING_WORDS = {
     Sharing.PRIVATE: "Only me",
     Sharing.WORKSPACE: "The members of its project; with no project, everyone in the workspace",
@@ -150,6 +151,7 @@ def dashboard_dict(access, dashboard, with_widgets=False, widget_count=None, vis
         "sharing": dashboard.sharing,
         "project": project_dict(dashboard.project, visible_ids or set()),
         "time": {"start": dashboard.time_start, "end": dashboard.time_end} if dashboard.time_start else None,
+        "counts_everyone": dashboard.counts_everyone,
         "owner": {"id": dashboard.owner_id, "name": person_name(dashboard.owner)} if dashboard.owner else None,
         "mine": dashboard.owner_id == access.user.id,
         "can_edit": may_edit(access, dashboard),
@@ -179,14 +181,22 @@ def fields_of(access, dashboard):
     return list(kpi_measures.fields_by_key(dashboard.project).values())
 
 
+def conditions_of(access, dashboard, fields):
+    """What a dashboard's widgets may ask conditions of: its fields, then the states and the labels of its project,
+    or with no project of the projects the person looking is in."""
+    mine = visible_project_ids(access)
+    projects = mine if dashboard.project_id is None else mine & {dashboard.project_id}
+    return widget_fields.described(fields) + widget_fields.described_of_plane(projects)
+
+
 def editor_choices(access, dashboard=None):
     """What the dashboard and widget editors offer: the kinds, sizes, sharing, the filters' choices, and the
-    projects the person looking is a member of, for the dashboard's project. For one dashboard, also the fields
-    its widgets may use (fields_of), and the kinds offer those alone to count by."""
+    projects the person looking is a member of, for the dashboard's project. For one dashboard, also what its
+    widgets may ask conditions of (conditions_of), and the kinds offer its fields alone to count by."""
     fields = fields_of(access, dashboard) if dashboard is not None else None
     return {
         "kinds": widgets.kinds_list(access.workspace, None if fields is None else {f.key for f in fields}),
-        "fields": widget_fields.described(fields or []),
+        "fields": [] if dashboard is None else conditions_of(access, dashboard, fields),
         "widths": list(WIDTHS),
         "heights": list(HEIGHTS),
         "sharing": [{"id": key, "label": label} for key, label in SHARING_WORDS.items()],
@@ -194,6 +204,7 @@ def editor_choices(access, dashboard=None):
             {"id": p.id, "name": p.name, "identifier": p.identifier}
             for p in widgets.visible_projects(access.user, access.workspace)
         ],
+        "may_count_everyone": access.sees_everyone,
         **widgets.choices(),
     }
 
@@ -262,6 +273,19 @@ def time_of(body, project):
     if start == end:
         raise invalid("time", "Time: the start and the end are two different fields.")
     return start, end
+
+
+def everyone_of(access, body, project, current=False):
+    """Whether the dashboard counts everyone's work items for its viewers (ADR 0047), checked: an admin turns it on,
+    for a dashboard of one project; whoever may change the dashboard turns it off."""
+    value = body.get("counts_everyone", False)
+    if not isinstance(value, bool):
+        raise invalid("counts_everyone", "Count everyone's work items: true or false.")
+    if value and not current and not access.sees_everyone:
+        raise TeamosError(EVERYONE_BY_ADMINS, code="not_allowed", status=403)
+    if value and project is None:
+        raise invalid("counts_everyone", "Count everyone's work items: choose the dashboard's project first.")
+    return value
 
 
 def sharing_of(body, default=Sharing.PRIVATE):
@@ -335,6 +359,7 @@ def add_dashboard(access, body):
     description = a_text(body, "description", "What the dashboard is for", DESCRIPTION_LIMIT)
     sharing = sharing_of(body)
     project = project_of(access, body)
+    everyone = everyone_of(access, body, project)
     rows = starting_widgets(access, body)
     with transaction.atomic():
         dashboard = Dashboard.objects.create(
@@ -344,6 +369,7 @@ def add_dashboard(access, body):
             description=description,
             sharing=sharing,
             project=project,
+            counts_everyone=everyone,
         )
         Widget.objects.bulk_create(
             Widget(
@@ -413,6 +439,11 @@ def change_dashboard(access, dashboard_id, body):
             dashboard.project = project_of(access, body, dashboard)
             if dashboard.project_id != before:  # the two fields were the other project's
                 dashboard.time_start, dashboard.time_end = "", ""
+                # So was an admin's word that it counts everyone's work items: another project needs an admin's too.
+                if dashboard.project_id is None or not access.sees_everyone:
+                    dashboard.counts_everyone = False
+        if "counts_everyone" in body:
+            dashboard.counts_everyone = everyone_of(access, body, dashboard.project, dashboard.counts_everyone)
         if "time" in body:
             dashboard.time_start, dashboard.time_end = time_of(body, dashboard.project)
         if "layout" in body:
@@ -519,7 +550,8 @@ def widget_items_of(access, dashboard_id, widget_id, look, element):
 
 class WidgetItems(WorkspaceEndpoint):
     """GET …/dashboards/<id>/widgets/<widget_id>/items/: the work items behind one figure of the widget, for the
-    caller: ?bar=<a bar's id> of a bar chart, ?point=<its place from 0> of a line chart, nothing of a number. The
+    caller: ?bar=<a bar's id> of a bar chart, ?point=<its place from 0> of a line chart, both of a checklist's
+    cell (its row's field and its column's place), nothing of a number. The
     look the page is on (?period=…) goes with it, as for …/data/."""
 
     def get(self, request, slug, dashboard_id, widget_id):

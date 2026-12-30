@@ -74,6 +74,7 @@ function DashboardActions({
   canAdd,
   widgets,
   onAdd,
+  onEditWidgets,
   setLayout,
   onEdit,
   onDelete,
@@ -85,6 +86,7 @@ function DashboardActions({
   canAdd: boolean;
   widgets: TTeamosWidget[];
   onAdd: () => void;
+  onEditWidgets: () => void;
   setLayout: TSetLayout;
   onEdit: () => void;
   onDelete: () => void;
@@ -95,6 +97,7 @@ function DashboardActions({
   const arrange = () => setLayout(widgets.map((w) => ({ id: w.id, width: w.width, height: w.height })));
   const items: { label: string; danger?: boolean; onClick: () => void }[] = [
     ...(canEdit ? [{ label: "Add a widget", onClick: onAdd }] : []),
+    ...(canEdit && widgets.length > 0 ? [{ label: "Edit the widgets", onClick: onEditWidgets }] : []),
     ...(canEdit && widgets.length > 1 ? [{ label: "Arrange", onClick: arrange }] : []),
     ...(canEdit ? [{ label: "Edit the dashboard", onClick: onEdit }] : []),
     ...(canAdd ? [{ label: "Make a copy", onClick: onCopy }] : []),
@@ -115,6 +118,16 @@ function ArrangeBar({ saving, onSave, onCancel }: { saving: boolean; onSave: () 
       <span className="text-body-sm-regular text-secondary">Move and size the widgets, then save the layout.</span>
       <Button variant="primary" size="md" stretch="auto" label="Save the layout" disabled={saving} onClick={onSave} />
       <Button variant="secondary" size="md" stretch="auto" label="Cancel" onClick={onCancel} />
+    </div>
+  );
+}
+
+/** The bar shown while the widgets have their Edit and Remove. */
+function EditBar({ onAdd, onDone }: { onAdd: () => void; onDone: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button variant="secondary" size="md" stretch="auto" label="Add a widget" onClick={onAdd} />
+      <Button variant="primary" size="md" stretch="auto" label="Done" onClick={onDone} />
     </div>
   );
 }
@@ -177,13 +190,14 @@ function PlaceControls({
   );
 }
 
-/** One widget on the grid: its title, its edit buttons, and its count or, while arranging, its place controls. */
+/** One widget on the grid: its title, its buttons while the widgets are being edited, and its count or, while
+ * arranging, its place controls. */
 function WidgetTile({
   widget: w,
   index,
   layout,
   setLayout,
-  canEdit,
+  editable,
   choices,
   workspaceSlug,
   dashboardId,
@@ -194,7 +208,7 @@ function WidgetTile({
   index: number;
   layout: TPlace[] | null;
   setLayout: TSetLayout;
-  canEdit: boolean;
+  editable: boolean;
   choices: TTeamosDashboardDetail;
   workspaceSlug: string;
   dashboardId: string;
@@ -212,7 +226,7 @@ function WidgetTile({
         <h2 className="truncate text-body-sm-medium text-primary" title={w.title}>
           {w.title}
         </h2>
-        {canEdit && !layout && (
+        {editable && !layout && (
           <div className="flex flex-shrink-0 gap-1">
             <Button
               variant="ghost"
@@ -403,6 +417,8 @@ function DashboardView({
   const [widget, setWidget] = useState<TTeamosWidget | "new" | null>(null);
   const [removing, setRemoving] = useState<TTeamosWidget | null>(null);
   const [layout, setLayout] = useState<TPlace[] | null>(null);
+  // Whether the widgets show their Edit and Remove: not while the dashboard is only read.
+  const [editingWidgets, setEditingWidgets] = useState(false);
   const [savingLayout, setSavingLayout] = useState(false);
 
   const dashboard = data.dashboard;
@@ -430,12 +446,15 @@ function DashboardView({
         <DashboardInfo dashboard={dashboard} />
         {layout ? (
           <ArrangeBar saving={savingLayout} onSave={() => void saveLayout()} onCancel={() => setLayout(null)} />
+        ) : editingWidgets && widgets.length > 0 ? (
+          <EditBar onAdd={() => setWidget("new")} onDone={() => setEditingWidgets(false)} />
         ) : (
           <DashboardActions
             canEdit={dashboard.can_edit}
             canAdd={data.can_add}
             widgets={widgets}
             onAdd={() => setWidget("new")}
+            onEditWidgets={() => setEditingWidgets(true)}
             setLayout={setLayout}
             onEdit={() => setEditing(true)}
             onDelete={() => setDeleting(true)}
@@ -465,7 +484,7 @@ function DashboardView({
               index={index}
               layout={layout}
               setLayout={setLayout}
-              canEdit={dashboard.can_edit}
+              editable={dashboard.can_edit && editingWidgets}
               choices={data}
               workspaceSlug={slug}
               dashboardId={id}

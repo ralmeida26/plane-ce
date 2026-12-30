@@ -8,6 +8,7 @@
                  has no value on)
     bar_rows     the work items of one bar (?bar=<the state's name, the assignee's id, or the id of a field's value;
                  "none" as for a bar>)
+    checklist    the work items of one cell (?bar=<the key of its row's field>&point=<its column's place from 0>)
     line         the work items of one point (?point=<its place from 0>), a group a line
     sprint_flow  the work items closed in and added to the sprint at one point (sprint_widgets.py)
     sprint_bars  the same of one sprint (?point=<its place from 0>), a group a bar, in the bars' order
@@ -24,7 +25,7 @@ from collections import defaultdict
 
 from django.utils import timezone
 
-from . import widget_fields, widgets
+from . import widget_checks, widget_fields, widgets
 from .field_values import person_name
 from .plane import IssueAssignee, User, WorkspaceMember
 from .widgets import invalid
@@ -92,6 +93,10 @@ def bar_items(access, config, element):
         mine = widgets.visible_projects(access.user, access.workspace)
         project = mine.filter(id=a_uuid(bar, "bar", choose)).first()
         return [(bar, project.name if project else "A project", items.filter(project_id=bar))]
+    if by == "label" and bar == NONE:
+        return [(NONE, widgets.NO_LABEL, widgets.unlabelled(items))]
+    if by == "label" and bar:
+        return [(bar, bar, widgets.labelled_with(items, bar))]
     if by == "assignee":
         return assignee_bar(access, items, bar, choose)
     if widget_fields.key_of(by):
@@ -134,6 +139,15 @@ def rows_items(access, config, element):
     return [(bar, bar, items.filter(state__name=bar))]
 
 
+def checklist_items(access, config, element):
+    items, _ = widgets.scoped(access, config)
+    row, column = element.get("bar"), element.get("point")
+    found = widget_checks.behind(access.workspace, items, config, row, column) if row and column else None
+    if found is None:
+        raise invalid("bar", "Bar and point: the row and the column of one of the checklist's figures.")
+    return [(f"{row}:{column}", *found)]
+
+
 def point_in(element, points):
     try:
         point = int(element.get("point"))
@@ -173,7 +187,13 @@ def line_items(access, config, element):
     ]
 
 
-ITEMS = {"count": count_items, "bar": bar_items, "bar_rows": rows_items, "line": line_items}
+ITEMS = {
+    "count": count_items,
+    "bar": bar_items,
+    "bar_rows": rows_items,
+    "line": line_items,
+    "checklist": checklist_items,
+}
 
 
 def behind(access, widget, look, element):
@@ -183,6 +203,7 @@ def behind(access, widget, look, element):
     find = ITEMS.get(kind.key)
     if find is None or (kind.key == "bar" and config["by"] == "age"):
         raise invalid(None, f'"{kind.label}" has no list of work items behind its figures.')
+    access = widgets.looking_at(access, widget.dashboard)
     return {
         "groups": [
             {"id": key, "label": label, **rows_of(access, found)} for key, label, found in find(access, config, element)

@@ -920,10 +920,20 @@ export type TTeamosWorkspaceSettingsSaved = TTeamosWorkspaceSettings & { changed
 export type TTeamosSharing = "private" | "workspace";
 
 /** How a condition asks of a field (widget_fields.HOWS). */
-export type TTeamosConditionHow = "is" | "is_not" | "contains" | "any" | "none";
+export type TTeamosConditionHow =
+  | "is"
+  | "is_not"
+  | "contains"
+  | "past"
+  | "not_past"
+  | "within"
+  | "beyond"
+  | "any"
+  | "none";
 
 /** A condition a widget counts by: only the work items whose field (its key) is, is not or contains the value,
- * or has one at all (widget_fields.py). */
+ * is a date before today, or within or beyond so many days from it (the value), or has one at all
+ * (widget_fields.py). */
 export type TTeamosWidgetCondition = { field: string; how: TTeamosConditionHow; value: string };
 
 /** A field of the company's a dashboard's widgets may ask a condition of: a choice field's options, and what its
@@ -949,6 +959,8 @@ export type TTeamosWidgetFilters = {
   overdue: boolean;
   /** Not there on a widget saved before the conditions were. */
   where?: TTeamosWidgetCondition[];
+  /** Whether all of them must be met, or one is enough. */
+  match?: "all" | "any";
 };
 
 /** A widget's settings: the filters, and the options of its kind (widgets.Option), by their key. */
@@ -983,6 +995,8 @@ export type TTeamosDashboard = {
   project: TTeamosDashboardProject | null;
   /** The two date and time fields its times run between; null: the time its work items spent in progress. */
   time: { start: string; end: string } | null;
+  /** Whether its viewers are counted everyone's work items of its project, which an admin turns on (ADR 0047). */
+  counts_everyone: boolean;
   /** The date and time fields of its project, for that choice; with the widgets only. */
   time_fields?: { key: string; label: string }[];
   owner: { id: string; name: string } | null;
@@ -1016,10 +1030,15 @@ export type TTeamosWidgetKind = {
   height: number;
   filters: boolean;
   options: TTeamosWidgetOption[];
+  /** Its settings that are not one choice of a list, each with a form of its own (parts.tsx). */
+  parts: TTeamosWidgetPart[];
   /** What it shows that its readers may name (a table's columns, a chart's lines), each shown only while the
    * option `when` names has that value. */
   figures: TTeamosWidgetFigure[];
 };
+
+/** widgets.PARTS: a Number's target, a checklist's rows and columns, a list's columns. */
+export type TTeamosWidgetPart = "target" | "checklist" | "columns";
 
 /** A figure a widget shows and its usual label (widgets.Figure); config.labels renames it. */
 export type TTeamosWidgetFigure = { id: string; label: string; when: { key: string; value: unknown } | null };
@@ -1042,10 +1061,18 @@ export type TTeamosDashboardChoices = {
   assignees: { id: string; label: string }[];
   state_groups: string[];
   priorities: string[];
-  /** The fields a dashboard's widgets may ask conditions of: its project's, or with no project the workspace's.
+  /** The fields a dashboard's widgets may ask conditions of: its project's, or with no project the workspace's;
+   * then the state and the label ("plane:state", "plane:label"), with the names its project uses.
    * Empty on the list of dashboards. */
   fields: TTeamosWidgetField[];
   hows: { id: TTeamosConditionHow; label: string }[];
+  matches: { id: "all" | "any"; label: string }[];
+  /** What a checklist counts of a field besides its options. */
+  marks: { id: string; label: string }[];
+  /** What Plane keeps of a work item that a list may show in a column. */
+  list_columns: { key: string; label: string }[];
+  /** Whether the person looking may let a dashboard count everyone's work items. */
+  may_count_everyone: boolean;
 };
 
 /** GET …/dashboards/. */
@@ -1055,6 +1082,16 @@ export type TTeamosDashboards = TTeamosDashboardChoices & {
   /** false for a member who only reads (ADR 0021): only an admin of the workspace adds dashboards. */
   can_add: boolean;
 };
+
+/** A row of a checklist: a choice field, and the date field beside it ("" for none), by their keys. */
+export type TTeamosChecklistRow = { field: string; date: string };
+
+/** A column of a checklist: its label, and the marks it counts (widget_checks.py): "none", "past", "d30", "d60",
+ * "d90", or "is:" and an option. */
+export type TTeamosChecklistColumn = { label: string; counts: string[] };
+
+/** A column of a work item list, and the kind of thing it says: a field's type, or what Plane keeps. */
+export type TTeamosListColumn = { id: string; label: string; type: string };
 
 /** GET …/dashboards/<id>/. */
 export type TTeamosDashboardDetail = TTeamosDashboardChoices & {
@@ -1071,6 +1108,7 @@ export type TTeamosDashboardInput = {
   /** A project the person is a member of; null: all the projects of whoever is looking. */
   project?: string | null;
   time?: { start: string; end: string } | null;
+  counts_everyone?: boolean;
   layout?: { id: string; width: number; height: number }[];
   /** On POST only: start from this template, or as a copy of this dashboard. */
   template?: string;
@@ -1121,6 +1159,9 @@ export type TTeamosListedItem = {
   assignees: string[];
   target_date: string | null;
   overdue: boolean;
+  /** What the columns chosen say of it, by the column's id: a text, a day, a number of days, or the labels of what
+   * is outstanding. Nothing for a field with no value. */
+  values: Record<string, string | number | string[] | null | undefined>;
 };
 
 /** A setup file (setup_file.py): what a page exports, as JSON. The page keeps it as it is and sends it back. */
@@ -1162,7 +1203,17 @@ export type TTeamosWidgetData = {
   hidden_projects: number;
   note: string | null;
 } & (
-  | { kind: "count"; measure: TTeamosMeasure; value: number | null; before: number | null; compared: boolean }
+  | {
+      kind: "count";
+      measure: TTeamosMeasure;
+      value: number | null;
+      before: number | null;
+      compared: boolean;
+      /** How many it is out of, if any. */
+      target: number | null;
+      /** Shown in red unless it is 0. */
+      alert: boolean;
+    }
   | {
       /** Bars drawn sideways: a bar a state (its id is the state's name), or a bar an assignee of the open work items. */
       kind: "bar_rows";
@@ -1180,7 +1231,7 @@ export type TTeamosWidgetData = {
       /** sprint_carry: a bar a sprint, the work items carried over from it, split by assignee or not. */
       kind: "bar" | "sprint_carry";
       /** age: the work items in progress now, a bar for how long ago work on them started. sprint: a bar a sprint. */
-      by: "state_group" | "priority" | "assignee" | "project" | "age" | "sprint" | TTeamosByField;
+      by: "state_group" | "priority" | "assignee" | "project" | "label" | "age" | "sprint" | TTeamosByField;
       /** The field's label, when the bars are a field's values. */
       by_label?: string | null;
       stack: boolean;
@@ -1259,7 +1310,16 @@ export type TTeamosWidgetData = {
       more: number;
       notes: string[];
     }
-  | { kind: "list"; items: TTeamosListedItem[]; total: number }
+  | { kind: "list"; columns: TTeamosListColumn[]; items: TTeamosListedItem[]; total: number }
+  | {
+      kind: "checklist";
+      columns: { id: string; label: string; tone: "danger" | "warning" | null }[];
+      /** A row a field, a figure a column: null where the column asks of a date the field does not have. */
+      rows: { id: string; label: string; cells: (number | null)[] }[];
+      totals: number[] | null;
+      total: number;
+      notes: string[];
+    }
   | {
       kind: "people";
       /** The stretches of days, each with the team's mean time in progress (minutes). */

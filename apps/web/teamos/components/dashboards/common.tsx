@@ -44,7 +44,9 @@ import {
   TableView,
   TeamView,
 } from "./widget-views";
+import { ChecklistView } from "./checklist";
 import { Conditions, describeConditions } from "./conditions";
+import { KindParts } from "./parts";
 import { GoalProgressView } from "./goal-progress";
 import { WorkItemsBehind } from "./work-items-behind";
 import type { TElement, TOpenItems } from "./work-items-behind";
@@ -73,6 +75,7 @@ const BLANK_FILTERS: TTeamosWidgetFilters = {
   assignee: "anyone",
   overdue: false,
   where: [],
+  match: "all",
 };
 
 /** What the period counts, by the widget's measure (widgets.MEASURES) or its table's columns. */
@@ -109,14 +112,24 @@ export function describeFilters(config: TTeamosWidgetFilters, choices: TTeamosDa
   const parts: string[] = [];
   const measure = (config as TTeamosWidgetConfig).measure as TTeamosMeasure | undefined;
   if (measure && measure !== "items") parts.push(MEASURE_WORDS[measure] ?? measure);
-  if (config.state_groups.length) parts.push(config.state_groups.map((g) => GROUP_LABELS[g] ?? g).join(", "));
+  if (config.state_groups.length) parts.push(groupsInWords(config.state_groups));
   if (config.priorities.length) parts.push(config.priorities.map((p) => PRIORITY_LABELS[p] ?? p).join(", "));
   if (config.period !== "all") parts.push(choices.periods.find((p) => p.id === config.period)?.label ?? config.period);
   if (config.assignee === "me") parts.push("Assigned to you");
   if (config.assignee === "nobody") parts.push("Assigned to nobody");
   if (config.overdue) parts.push("Overdue");
-  parts.push(...describeConditions(config.where ?? [], choices));
+  const conditions = describeConditions(config.where ?? [], choices);
+  if (config.match === "any" && conditions.length) parts.push(conditions.join(" or "));
+  else parts.push(...conditions);
   return parts.join(" · ");
+}
+
+/** State groups in words: the open ones and all but the cancelled each have a word of their own. */
+function groupsInWords(groups: string[]): string {
+  const open = ["backlog", "unstarted", "started"].every((g) => groups.includes(g));
+  if (open && groups.length === 3) return "Open";
+  if (open && groups.length === 4 && groups.includes("completed")) return "Not cancelled";
+  return groups.map((g) => GROUP_LABELS[g] ?? g).join(", ");
 }
 
 /** The kinds whose period is switched while looking, and the periods offered. */
@@ -259,6 +272,7 @@ export function WidgetBody({
           {data.kind === "sprints" && <SprintsView title={widget.title} data={data} />}
           {data.kind === "table" && <TableView title={widget.title} data={data} workspaceSlug={workspaceSlug} />}
           {data.kind === "list" && <ListView title={widget.title} data={data} workspaceSlug={workspaceSlug} />}
+          {data.kind === "checklist" && <ChecklistView title={widget.title} data={data} onOpen={onOpen} />}
           {data.kind === "leaderboard" && <LeaderboardView title={widget.title} data={data} />}
           {data.kind === "team" && <TeamView title={widget.title} data={data} />}
           {data.kind === "people" && <PeopleView title={widget.title} data={data} />}
@@ -337,10 +351,12 @@ export function DashboardDialog({
   const [start, setStart] = useState("empty");
   const [timeStart, setTimeStart] = useState(IN_PROGRESS);
   const [timeEnd, setTimeEnd] = useState("");
+  const [everyone, setEveryone] = useState(false);
   useEffect(() => {
     if (!open) return;
     setTimeStart(dashboard?.time?.start ?? IN_PROGRESS);
     setTimeEnd(dashboard?.time?.end ?? "");
+    setEveryone(dashboard?.counts_everyone ?? false);
     setName(dashboard?.name ?? starts.find((s) => s.id === firstStart)?.name ?? "");
     setDescription(dashboard?.description ?? "");
     setSharing(dashboard?.sharing ?? "private");
@@ -361,6 +377,8 @@ export function DashboardDialog({
   // The two fields are the project's: offered once the dashboard is made, while its project stays.
   const timeFields = dashboard?.time_fields ?? [];
   const timed = Boolean(dashboard) && timeFields.length >= 2 && project === projectValue(dashboard?.project ?? null);
+  // An admin turns it on, for a dashboard of one project; whoever changes the dashboard may turn it off.
+  const everyones = project !== ALL_PROJECTS && (choices.may_count_everyone || Boolean(dashboard?.counts_everyone));
   const pick = (value: string) => {
     const before = starts.find((s) => s.id === start);
     const next = starts.find((s) => s.id === value);
@@ -384,6 +402,7 @@ export function DashboardDialog({
           ...(!dashboard || project !== projectValue(dashboard.project)
             ? { project: project === ALL_PROJECTS ? null : project }
             : {}),
+          ...(everyones && everyone !== (dashboard?.counts_everyone ?? false) ? { counts_everyone: everyone } : {}),
           ...(dashboard ? {} : startInput(start)),
           ...(timed ? { time: timeStart === IN_PROGRESS ? null : { start: timeStart, end: timeEnd } } : {}),
         })
@@ -472,6 +491,15 @@ export function DashboardDialog({
           <RadioGroupFieldOption key={s.id} value={s.id} label={s.label} />
         ))}
       </RadioGroupField>
+      {everyones && (
+        <CheckboxField
+          size="md"
+          label="Count everyone's work items"
+          description="Whoever sees it is counted all the work items of its project, not only their own."
+          checked={everyone}
+          onCheckedChange={(on) => setEveryone(on === true)}
+        />
+      )}
     </StructureDialog>
   );
 }
@@ -600,6 +628,7 @@ export function WidgetDialog({
           />
         )
       )}
+      <KindParts parts={kind?.parts ?? []} config={config} choices={choices} setConfig={setConfig} />
       {shownFigures.length > 0 && (
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1 text-body-sm-medium text-primary">Labels</legend>
@@ -683,7 +712,13 @@ export function WidgetDialog({
             checked={config.overdue}
             onCheckedChange={(on) => setConfig({ overdue: on === true })}
           />
-          <Conditions where={config.where ?? []} choices={choices} onChange={(where) => setConfig({ where })} />
+          <Conditions
+            where={config.where ?? []}
+            match={config.match ?? "all"}
+            choices={choices}
+            onMatch={(match) => setConfig({ match })}
+            onChange={(where) => setConfig({ where })}
+          />
         </>
       )}
       <div className="flex flex-wrap gap-4">

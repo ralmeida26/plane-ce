@@ -7,7 +7,8 @@ The counting is a query on Plane's tables, with no copy of them, and the same ru
 (IssueViewSet.list): visible_work_items() is what the viewer could open in Plane. The instance admin and an admin
 of the workspace are counted all of it; anyone else only the work items assigned to them, and is the only person
 a chart, a ranking or a table by assignee names (counted_work_items(), assignments(); ADR 0043). A dashboard
-shared with the workspace therefore shows each person their own figures. A dashboard counts one project, picked
+shared with the workspace therefore shows each person their own figures, unless an admin set it to count everyone's
+work items (Dashboard.counts_everyone, looking_at(); ADR 0047). A dashboard counts one project, picked
 when it is made (Dashboard.project), or all the projects of whoever is looking: its widgets do not pick their own.
 A dashboard on a project the viewer is not in counts nothing for them, and says so, without naming it.
 
@@ -18,7 +19,8 @@ by assignee), the Line chart (created and completed, completed by project, per d
 project), the Work item list (the work items behind a tile), the Leaderboard (who has the most, or the fewest) and
 Modules by assignee (how far each module is, and each person's share of it). The company's own fields are counted
 as well (widget_fields.py, ADR 0046): the bars and a table's rows may be the values of a field, and every counting
-kind takes conditions on fields with its filters.
+kind takes conditions on fields with its filters. The Checklist counts several choice fields side by side
+(widget_checks.py), and the Work item list shows the columns chosen (widget_lists.py).
 
 A figure is a measure of the work items (MEASURES): how many there are, how many were completed, and the time they
 spent in progress, read from Plane's own record of state changes. So a KPI is an ordinary dashboard of these
@@ -31,6 +33,7 @@ Another module may add its own kinds with register().
 
 from collections import defaultdict
 
+import copy
 import datetime
 from dataclasses import dataclass, field
 from typing import Callable
@@ -38,10 +41,10 @@ from zoneinfo import ZoneInfo
 
 from dateutil.relativedelta import relativedelta
 from django.db.models import Case, Count, F, IntegerField, Min, Q, Value, When
-from django.db.models.functions import TruncDate, TruncMonth, TruncWeek
+from django.db.models.functions import Lower, TruncDate, TruncMonth, TruncWeek
 from django.utils import timezone
 
-from . import widget_fields
+from . import widget_checks, widget_fields, widget_lists
 from .errors import TeamosError
 from .permissions import workspace_today
 from .field_values import person_name
@@ -51,6 +54,7 @@ from .plane import (
     Issue,
     IssueActivity,
     IssueAssignee,
+    IssueLabel,
     Module,
     ModuleIssue,
     Project,
@@ -110,12 +114,23 @@ def visible_work_items(user, workspace):
 
 def counted_work_items(access):
     """The work items the dashboards count for this viewer (ADR 0043): all those they could open in Plane for the
-    instance admin and an admin of the workspace, and for anyone else only those assigned to them."""
+    instance admin and an admin of the workspace, and for anyone else only those assigned to them, unless the
+    dashboard counts everyone's (looking_at())."""
     items = visible_work_items(access.user, access.workspace)
-    if access.sees_everyone:
+    if access.counts_everyone:
         return items
     own = IssueAssignee.objects.filter(workspace=access.workspace, assignee=access.user, deleted_at__isnull=True)
     return items.filter(id__in=own.values("issue_id"))
+
+
+def looking_at(access, dashboard):
+    """The viewer's access as this dashboard counts for them: on one an admin set to count everyone's work items
+    (ADR 0047), all those of its project they could open in Plane. Never more than that, and never a KPI mark."""
+    if not dashboard.counts_everyone or access.counts_everyone:
+        return access
+    access = copy.copy(access)
+    access.everyones_work = True
+    return access
 
 
 # ---- the filters every counting kind takes ----------------------------------------------------------
@@ -139,6 +154,9 @@ def clean_filters(workspace, config, strict=True):
     overdue = config.get("overdue", False)
     if not isinstance(overdue, bool):
         raise invalid("overdue", "Overdue only must be true or false.")
+    match = config.get("match") or "all"
+    if not isinstance(match, str) or match not in widget_fields.MATCHES:
+        raise invalid("match", f"Only where: choose one of {', '.join(widget_fields.MATCHES)}.")
     return {
         "state_groups": a_list(config, "state_groups", GROUPS, "State groups"),
         "priorities": a_list(config, "priorities", PRIORITIES, "Priorities"),
@@ -146,6 +164,7 @@ def clean_filters(workspace, config, strict=True):
         "assignee": assignee,
         "overdue": overdue,
         "where": widget_fields.clean_where(workspace, config, strict),
+        "match": match,
     }
 
 
@@ -182,7 +201,7 @@ def filtered(access, config):
     if config["overdue"]:
         items = items.filter(target_date__lt=workspace_today(access.workspace), state__group__in=OPEN_GROUPS)
     if config.get("where"):
-        items = widget_fields.matching(items, access.workspace, config["where"])
+        items = widget_fields.matching(items, access.workspace, config["where"], config.get("match", "all"))
     return items, hidden
 
 
@@ -204,7 +223,7 @@ def assignments(items, access):
     """The live assignee rows of these work items. For a viewer who is shown their own figures only (ADR 0043),
     their own rows: someone assigned to the same work item is not a bar, a row or a rank of theirs."""
     rows = IssueAssignee.objects.filter(issue_id__in=items.values("id"), deleted_at__isnull=True)
-    return rows if access.sees_everyone else rows.filter(assignee=access.user)
+    return rows if access.counts_everyone else rows.filter(assignee=access.user)
 
 
 def unassigned(items):
@@ -316,11 +335,15 @@ class Kind:
     # What its options must hold together, beyond each one's own choices: a function of the settings that raises
     # invalid(...) with the reason. Asked when the settings are saved, not when a saved widget is read.
     check: Callable = None
+    # Settings that are not one choice of a list, by their name in PARTS, each with a form of its own in the editor.
+    parts: tuple = field(default=())
 
     def clean(self, workspace, config, strict=True):
         out = clean_filters(workspace, config, strict) if self.filters else {}
         for option in self.options:
             out[option.key] = option.clean(config, workspace, strict)
+        for part in self.parts:
+            out.update(PARTS[part](workspace, config, strict))
         if out.get("compare") and out.get("period") == "all":
             raise invalid("compare", "Compare with the period before: choose a period; All time has none before it.")
         if self.figures:
@@ -371,6 +394,27 @@ def labelled(config, figure_id, usual):
     return config.get("labels", {}).get(figure_id) or usual
 
 
+MOST_TARGET = 1_000_000
+
+
+def clean_target(workspace, config, strict=True):
+    """How many a Number is out of ("19 of 80"), or None: a whole number, for a measure that is a count."""
+    target = config.get("target")
+    if target in (None, ""):
+        return {"target": None}
+    if isinstance(target, bool) or not isinstance(target, int) or not 1 <= target <= MOST_TARGET:
+        if strict:
+            raise invalid("target", f"Target: a whole number, 1 to {MOST_TARGET:,}, or none.")
+        return {"target": None}
+    if strict and config.get("measure") in TIMES:
+        raise invalid("target", "Target: only for a number of work items, not for a time.")
+    return {"target": target}
+
+
+# The settings of a kind that are not one choice of a list (Kind.parts): (workspace, config, strict) -> settings.
+PARTS = {"target": clean_target, "checklist": widget_checks.clean_checklist, "columns": widget_lists.clean_list}
+
+
 # ---- Measures: what a figure is --------------------------------------------------------------------------
 # items         how many work items, created in the period (what every counting widget counted before).
 # completed     how many were completed in the period.
@@ -394,6 +438,7 @@ MEASURE = Option(
     "in it. Total time in progress: spent in it.",
 )
 COMPARE = yes_no("compare", "Compare with the period before", "The same length of time just before the period.")
+ALERT = yes_no("alert", "In red unless it is 0", "For what should not be there: something overdue or expired.")
 
 
 def whole(minutes):
@@ -537,7 +582,7 @@ def count_data(access, config):
     earlier = window_before(config["period"], now) if config["compare"] else None
     if earlier:
         out["before"] = measured(items, measure, *earlier, clock)
-    return {**out, "compared": earlier is not None, **extra}
+    return {**out, "compared": earlier is not None, "target": config["target"], "alert": config["alert"], **extra}
 
 
 # ---- Bar chart: work items counted by state, priority, assignee or project -----------------------------
@@ -566,6 +611,7 @@ BAR_BY = Option(
         ("priority", "Priority"),
         ("assignee", "Assignee"),
         ("project", "Project"),
+        ("label", "Label"),
         ("age", "How long in progress"),
     ),
     "state_group",
@@ -627,16 +673,49 @@ def age_bars(items, clock):
     return bars, sum(bar["total"] for bar in bars)
 
 
-BAR_STACK = yes_no("stack", "Split each bar by state", "For bars by assignee, project or a field.")
+BAR_STACK = yes_no("stack", "Split each bar by state", "For bars by assignee, project, label or a field.")
+NO_LABEL = "No label"
 BAR_LIMIT = Option("limit", "Bars at most", ((5, "5"), (10, "10"), (15, "15"), (20, "20")), 10)
 TWICE = "A work item with two assignees counts for both."
+
+
+def label_bars(items, limit):
+    """(a bar for each label of these work items by its name, the most work items first up to limit, then one for
+    those with none; how many more labels there are). Two projects' labels of the same name are one bar."""
+    rows = IssueLabel.objects.filter(
+        issue_id__in=items.values("id"), deleted_at__isnull=True, label__deleted_at__isnull=True
+    )
+    counts = by_group(
+        rows.annotate(name=F("label__name"))
+        .values("name", "issue__state__group")
+        .annotate(n=Count("issue_id", distinct=True))
+        .order_by(),
+        "name",
+        "issue__state__group",
+    )
+    bars = [{"id": name, "label": name, "total": sum(c.values()), "counts": c} for name, c in counts.items()]
+    bars, more = ranked(bars, limit)
+    left = group_counts(unlabelled(items))
+    if sum(left.values()):
+        bars.append({"id": None, "label": NO_LABEL, "total": sum(left.values()), "counts": left})
+    return bars, more
+
+
+def labelled_with(items, name):
+    rows = IssueLabel.objects.filter(label__name=name, deleted_at__isnull=True, label__deleted_at__isnull=True)
+    return items.filter(id__in=rows.values("issue_id"))
+
+
+def unlabelled(items):
+    rows = IssueLabel.objects.filter(deleted_at__isnull=True, label__deleted_at__isnull=True)
+    return items.exclude(id__in=rows.values("issue_id"))
 
 
 def bar_data(access, config):
     items, extra = scoped(access, config)
     by, limit = config["by"], config["limit"]
     of_field = widget_fields.key_of(by) is not None
-    stack = config["stack"] and (by in ("assignee", "project") or of_field)
+    stack = config["stack"] and (by in ("assignee", "project", "label") or of_field)
     more, notes, by_label = 0, [], None
     if by == "age":
         bars, total = age_bars(items, config.get("clock"))
@@ -655,6 +734,8 @@ def bar_data(access, config):
             for key, c in rows.items()
         ]
         bars, more = ranked(bars, limit)
+    elif by == "label":
+        bars, more = label_bars(items, limit)
     elif of_field:
         bars, more, by_label, notes = field_bars(access, items, by, limit)
     else:
@@ -677,7 +758,7 @@ def bar_data(access, config):
         "by": by,
         "by_label": by_label,
         "stack": stack,
-        "groups": [{"id": g, "label": GROUP_WORDS[g]} for g in GROUPS] if stack else [],
+        "groups": [{"id": g, "label": labelled(config, g, GROUP_WORDS[g])} for g in GROUPS] if stack else [],
         "bars": bars,
         "more": more,
         "total": items.count(),
@@ -1055,10 +1136,14 @@ LIST_SORT = Option(
         ("priority", "Priority, most urgent first"),
         ("updated", "Last updated first"),
         ("created", "Newest first"),
+        ("name", "Name, A to Z"),
+        ("waiting", "Longest in its state first"),
     ),
     "due",
+    source=widget_lists.date_choices,
+    others="a date field of the workspace (field:<its key>)",
 )
-LIST_SIZE = Option("limit", "Work items at most", ((5, "5"), (10, "10"), (20, "20"), (50, "50")), 10)
+LIST_SIZE = Option("limit", "Work items at most", ((5, "5"), (10, "10"), (20, "20"), (50, "50"), (100, "100")), 10)
 URGENCY = Case(
     *(When(priority=p, then=Value(n)) for n, p in enumerate(PRIORITIES)), default=Value(9), output_field=IntegerField()
 )
@@ -1067,19 +1152,26 @@ ORDERS = {
     "priority": (URGENCY, F("target_date").asc(nulls_last=True), "sequence_id"),
     "updated": ("-updated_at",),
     "created": ("-created_at",),
+    "name": (Lower("name"), "sequence_id"),
 }
 
 
 def list_data(access, config):
     items, extra = scoped(access, config)
     today = workspace_today(access.workspace)
-    rows = list(items.select_related("project", "state").order_by(*ORDERS[config["sort"]])[: config["limit"]])
-    people = {}
-    for row in IssueAssignee.objects.filter(issue_id__in=[r.id for r in rows], deleted_at__isnull=True).select_related(
-        "assignee"
-    ):
-        people.setdefault(row.issue_id, []).append(person_name(row.assignee))
+    found, sort = items.select_related("project", "state"), config["sort"]
+    in_order = None if sort in ORDERS else widget_lists.ordered(access.workspace, found, sort)
+    if in_order is None:
+        in_order = found.order_by(*ORDERS.get(sort, ORDERS["due"]))
+    rows = list(in_order[: config["limit"]])
+    people = widget_lists.names_of(
+        IssueAssignee.objects.filter(issue_id__in=[r.id for r in rows], deleted_at__isnull=True).select_related(
+            "assignee"
+        )
+    )
+    columns, said = widget_lists.table(access, items, rows, config, people) if config["columns"] else ([], {})
     return {
+        "columns": columns,
         "items": [
             {
                 "id": row.id,
@@ -1088,17 +1180,24 @@ def list_data(access, config):
                 "project": {"id": row.project_id, "identifier": row.project.identifier},
                 "state": {"name": row.state.name, "group": row.state.group} if row.state else None,
                 "priority": row.priority,
-                "assignees": sorted(people.get(row.id, []), key=str.lower),
+                "assignees": people.get(row.id, []),
                 "target_date": row.target_date,
                 "overdue": bool(
                     row.target_date and row.target_date < today and row.state and row.state.group in OPEN_GROUPS
                 ),
+                "values": said.get(row.id, {}),
             }
             for row in rows
         ],
         "total": items.count(),
         **extra,
     }
+
+
+# ---- Checklist: several choice fields side by side ---------------------------------------------------------
+def checklist_data(access, config):
+    items, extra = scoped(access, config)
+    return {**widget_checks.checklist(access.workspace, items, config), **extra}
 
 
 # ---- Leaderboard: the people with the most, or fewest, work items ---------------------------------------
@@ -1169,7 +1268,7 @@ def team_data(access, config):
     rows = []
     for days in TEAM_DAYS:
         start = now - datetime.timedelta(days=days)
-        team = [value for key, value in minutes.items() if at[key] >= start] if access.sees_everyone else []
+        team = [value for key, value in minutes.items() if at[key] >= start] if access.counts_everyone else []
         me = [value for key, value in minutes.items() if at[key] >= start and key in own]
         rows.append(
             {
@@ -1220,7 +1319,7 @@ def people_data(access, config):
         (days, now - datetime.timedelta(days=days), now - datetime.timedelta(days=2 * days)) for days in PEOPLE_DAYS
     ]
     periods = [
-        {"days": days, "label": f"Last {days} days", "team": mean(start, now)[0] if access.sees_everyone else None}
+        {"days": days, "label": f"Last {days} days", "team": mean(start, now)[0] if access.counts_everyone else None}
         for days, start, _ in spans
     ]
     members = (
@@ -1322,17 +1421,19 @@ for _kind in (
         width=3,
         height=1,
         data=count_data,
-        options=(MEASURE, COMPARE),
+        options=(MEASURE, COMPARE, ALERT),
+        parts=("target",),
     ),
     Kind(
         key="bar",
         label="Bar chart",
-        description="Its work items counted by state, priority, assignee, project or one of the company's "
+        description="Its work items counted by state, priority, assignee, project, label or one of the company's "
         "fields, a bar each.",
         width=6,
         height=2,
         data=bar_data,
         options=(BAR_BY, BAR_STACK, BAR_LIMIT),
+        figures=tuple(Figure(group, GROUP_WORDS[group], ("stack", True)) for group in GROUPS),
     ),
     Kind(
         key="bar_rows",
@@ -1382,6 +1483,17 @@ for _kind in (
         height=2,
         data=list_data,
         options=(LIST_SORT, LIST_SIZE),
+        parts=("columns",),
+    ),
+    Kind(
+        key="checklist",
+        label="Checklist",
+        description="A row for each choice field you pick, such as the documents of a file, and how many work items "
+        "have each of its values, none, or a date beside it that is past or near.",
+        width=12,
+        height=3,
+        data=checklist_data,
+        parts=("checklist",),
     ),
     Kind(
         key="leaderboard",
@@ -1447,6 +1559,7 @@ def kinds_list(workspace=None, fields=None):
             "height": k.height,
             "filters": k.filters,
             "options": [option.as_dict(workspace, fields) for option in k.options],
+            "parts": list(k.parts),
             "figures": [figure.as_dict() for figure in k.figures],
         }
         for k in KINDS.values()
@@ -1461,6 +1574,9 @@ def choices():
         "state_groups": list(GROUPS),
         "priorities": list(PRIORITIES),
         "hows": [{"id": key, "label": label} for key, label in widget_fields.HOWS.items()],
+        "matches": [{"id": key, "label": label} for key, label in widget_fields.MATCHES.items()],
+        "marks": [{"id": key, "label": label} for key, label in widget_checks.WORDS.items()],
+        "list_columns": widget_lists.offered(),
     }
 
 
@@ -1500,4 +1616,4 @@ def data(access, widget, look=None):
     """The widget's figures for this viewer, of its dashboard's project (none: all of the viewer's). With a
     look, those of another stretch of time than the widget's own: nothing is saved."""
     kind, config = config_of(access, widget, look)
-    return {"widget": widget.id, "kind": kind.key, **kind.data(access, config)}
+    return {"widget": widget.id, "kind": kind.key, **kind.data(looking_at(access, widget.dashboard), config)}

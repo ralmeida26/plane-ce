@@ -102,6 +102,7 @@ def dashboard_out(dashboard):
         "project": dashboard.project.identifier if dashboard.project else None,
         "time_start": dashboard.time_start,
         "time_end": dashboard.time_end,
+        "counts_everyone": dashboard.counts_everyone,
         "widgets": [
             {
                 "kind": w.kind,
@@ -810,6 +811,12 @@ class Import:
         body = {"name": name, "description": row.get("description"), "sharing": row.get("sharing", "private")}
         if project is not None:
             body["project"] = str(project.id)
+            if row.get("counts_everyone") is True and self.access.sees_everyone:
+                body["counts_everyone"] = True
+            elif row.get("counts_everyone"):
+                self.notes.append(
+                    f'The dashboard "{name}" counts each viewer their own work items: an admin changes it.'
+                )
         made = dashboards.add_dashboard(self.access, body)["dashboard"]
         dashboard = Dashboard.objects.get(id=made["id"])
         if row.get("time_start"):

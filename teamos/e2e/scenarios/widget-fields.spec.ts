@@ -39,8 +39,9 @@ type Template = { fields: { key: string; label: string }[] };
  * apps/web/teamos/components/dashboards/conditions.tsx). An admin makes a project whose default template asks for
  * a choice field, "Visit result", and three work items: two Agreed and one with no value. On a dashboard of that
  * project they add, from the editor, sideways bars by that field (Agreed 2, No value 1) and a Number of the work
- * items where the field has no value (1). A click on the Agreed bar lists its two work items. The dashboard is
- * deleted and the project archived at the end.
+ * items where the field has no value (1). A click on the Agreed bar lists its two work items. Then a checklist of
+ * the field (ADR 0047; parts.tsx, checklist.tsx): Agreed 2, Declined 0, No value 1, and the two behind the first.
+ * The dashboard is deleted and the project archived at the end.
  */
 test("Dashboard widgets: counted by a field, and only where it has a value", async ({ scenario, signedIn }) => {
   const root = scenario.people.find((p) => p.plane_role === "admin");
@@ -126,6 +127,26 @@ test("Dashboard widgets: counted by a field, and only where it has a value", asy
     const number = widgets.getByRole("listitem", { name: `No result ${code}` });
     await expect(number.getByLabel(`No result ${code}: 1`)).toBeVisible();
     await expect(number.getByText("Visit result has no value")).toBeVisible();
+
+    // A checklist of the field: a column for each of its options and one for no value, each number a list behind it.
+    await act(page, "Add a widget");
+    await dialog.getByRole("combobox", { name: "Kind" }).click();
+    await page.getByRole("option", { name: "Checklist" }).click();
+    await dialog.getByRole("textbox", { name: "Title" }).fill(`Results ${code}`);
+    await dialog.getByRole("button", { name: "Add a row" }).click();
+    await dialog.getByRole("combobox", { name: "Row 1: the field" }).click();
+    await page.getByRole("option", { name: "Visit result" }).click();
+    await dialog.getByRole("button", { name: "Add the widget" }).click();
+    await expect(toast(page, `Added "Results ${code}"`)).toBeVisible();
+    const row = widgets
+      .getByRole("listitem", { name: `Results ${code}` })
+      .getByRole("row")
+      .filter({ has: page.getByRole("rowheader", { name: "Visit result" }) });
+    await expect(row.getByRole("cell")).toHaveText(["2", "0", "1"]);
+    await row.getByRole("button").first().click();
+    await expect(behind.getByRole("link", { name: `First ${code}` })).toBeVisible();
+    await expect(behind.getByRole("link", { name: `Third ${code}` })).toBeHidden();
+    await behind.getByRole("button", { name: "Close" }).click();
   } finally {
     const listed = (await call(page, "GET", base)).body as Listed;
     const left = listed.dashboards.filter((d) => d.name === name);

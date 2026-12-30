@@ -56,6 +56,9 @@ def workspace_today(workspace):
 class Access:
     """What one signed-in user may do in one workspace."""
 
+    # Set on the copy a dashboard counts with when an admin lets it count everyone's work items (ADR 0047).
+    everyones_work = False
+
     def __init__(self, user, workspace, plane_role, rolemap):
         self.user = user
         self.workspace = workspace
@@ -105,6 +108,12 @@ class Access:
         """Whether the dashboards and the KPIs pages show them everyone's figures (ADR 0043): the instance admin
         and an admin of the workspace. Anyone else is shown their own."""
         return self.edits_chart or self.is_admin
+
+    @property
+    def counts_everyone(self):
+        """Whether a dashboard counts everyone's work items for them: sees_everyone, or a dashboard an admin set
+        to (ADR 0047). KPI marks and goals never ask this: those stay with sees_everyone."""
+        return self.sees_everyone or self.everyones_work
 
     @property
     def role(self):
