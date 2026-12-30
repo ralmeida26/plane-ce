@@ -77,7 +77,7 @@ export class TeamosWorkItemsService extends TeamosAPIService {
   async moveOnCalendar(
     workspaceSlug: string,
     projectId: string,
-    to: { date: string; work_item: string; day: string }
+    to: { date: string; work_item: string; day: string; time?: string }
   ): Promise<{ day: string }> {
     return this.send<{ day: string }>("post", this.calendarUrl(workspaceSlug, projectId), to);
   }

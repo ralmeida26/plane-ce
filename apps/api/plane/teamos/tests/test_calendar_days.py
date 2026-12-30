@@ -198,6 +198,25 @@ class TestMovingAWorkItem:
         assert by_day(ask(visits, names(visits)["Visited"])) == {"2026-12-18": ["One"]}
         assert self.value(item).value_datetime == datetime.datetime(2026, 12, 17, 20, 0, tzinfo=datetime.timezone.utc)
 
+    def test_a_time_sent_with_the_day_is_the_new_time_of_it(self, visits):
+        item = visit(visits, "One", visited="2026-12-14T09:30", report_due="2026-12-20")
+        date = names(visits)
+        to = {"date": date["Visited"], "work_item": item}
+        assert self.move(visits, **to, day="2026-12-14", time="15:45").status_code == 200
+        # 15:45 in Dubai
+        assert self.value(item).value_datetime == datetime.datetime(2026, 12, 14, 11, 45, tzinfo=datetime.timezone.utc)
+        # Half past midnight there is the evening before in UTC, and still that day of the calendar.
+        assert self.move(visits, **to, day="2026-12-18", time="00:30").status_code == 200
+        assert by_day(ask(visits, date["Visited"])) == {"2026-12-18": ["One"]}
+        for time in ("24:00", "9:30", "09:60", "09:30\n", "soon", "", 930):
+            refused = self.move(visits, **to, day="2026-12-18", time=time)
+            assert refused.status_code == 400, time
+            assert refused.json()["error"] == 'Send "time" as HH:MM, from 00:00 to 23:59.', time
+        dated = self.move(visits, date=date["Report due"], work_item=item, day="2026-12-18", time="09:30")
+        assert dated.status_code == 400
+        assert dated.json()["error"] == '"Report due" is a date without a time, so it takes no "time".'
+        assert self.value(item, "report_due").value_date == datetime.date(2026, 12, 20)
+
     def test_what_cannot_be_moved_is_refused_with_the_reason(self, visits):
         item = visit(visits, "One", visited="2026-12-14T09:30")
         date = names(visits)["Visited"]

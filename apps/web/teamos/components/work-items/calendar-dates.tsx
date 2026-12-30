@@ -10,7 +10,7 @@
  *
  * Marked lines in Plane's calendar use what is here: base-calendar-root.tsx makes it (useTeamosCalendar) and gives
  * it to the rest (withTeamosCalendar), header.tsx shows the choice, and the day, the card and "Add work item" ask it
- * what a day means. Moving a card changes the date chosen, and a work item added on a day gets it; Plane's own
+ * what a day means. By a date that has a time, a week is drawn by the hour (calendar-hours.tsx). Moving a card changes the date chosen, and a work item added on a day gets it; Plane's own
  * record of when something happened is only shown.
  */
 
@@ -63,6 +63,9 @@ const LOOKED_UP = 100; // work items in one request for their values, as the ser
 type TQuickAdd = (projectId: string | null | undefined, data: TIssue) => Promise<TIssue | undefined>;
 type TChoice = { name: string; label: string };
 
+/** Plane's own moment, or the id of a date and time field. */
+export type TTeamosHours = { moment: (typeof MOMENTS)[number] } | { fieldId: string };
+
 type TCalendar = {
   /** The date shown: the group of Plane's request and store. */
   name: string;
@@ -79,6 +82,10 @@ type TCalendar = {
   refusal: (issue: TIssue | undefined, day: string) => string | undefined;
   /** Moves a card; undefined for the due date, which Plane moves. */
   move: ((issueId: string, from: string, to: string) => Promise<void>) | undefined;
+  /** Where the time of the date shown is read, when it has one: the week is then drawn by the hour. */
+  hours: TTeamosHours | undefined;
+  /** Moves a card to a time (HH:MM) of a day; false, with the reason shown, when it is refused. */
+  moveTo: (issueId: string, day: string, time: string) => Promise<boolean>;
   /** What a work item added on a day starts with. */
   newWorkItem: (day: string) => Partial<TIssue>;
   quickAdd: (add: TQuickAdd | undefined) => TQuickAdd | undefined;
@@ -99,6 +106,8 @@ const byDueDate: TCalendar = {
   canAdd: true,
   refusal: () => undefined,
   move: undefined,
+  hours: undefined,
+  moveTo: async () => false,
   newWorkItem: (day) => ({ target_date: day }),
   quickAdd: (add) => add,
   put: () => undefined,
@@ -179,7 +188,7 @@ export function useTeamosCalendar({
       calendar: { ...displayFilters?.calendar, teamos_date: next },
     });
 
-  const put = async (issueId: string, day: string) => {
+  const put = async (issueId: string, day: string, time?: string) => {
     if (name === START_DATE) {
       try {
         await store.updateIssue(slug, project, issueId, { start_date: day });
@@ -189,13 +198,13 @@ export function useTeamosCalendar({
       return;
     }
     const before = (issueMap[issueId] as Record<string, unknown> | undefined)?.[name] as string | null | undefined;
-    place(issueId, day);
+    if (day !== before) place(issueId, day);
     try {
-      await service.moveOnCalendar(slug, project, { date: name, work_item: issueId, day });
+      await service.moveOnCalendar(slug, project, { date: name, work_item: issueId, day, time });
       void refresh(`TEAMOS_FIELDS_${slug}_${project}_${issueId}`); // "Fields" on its page and peek
       void refresh(cellKey(slug, project, issueId)); // its row in the table
     } catch (failure) {
-      place(issueId, before ?? null);
+      if (day !== before) place(issueId, before ?? null);
       throw toTeamosError(failure);
     }
   };
@@ -243,13 +252,18 @@ export function useTeamosCalendar({
       ? "Start date cannot be after the due date of the work item."
       : undefined;
 
-  const move = async (issueId: string, from: string, to: string) => {
-    if (from === to) return;
+  const moveTo = async (issueId: string, day: string, time?: string) => {
     try {
-      await put(issueId, to);
+      await put(issueId, day, time);
+      return true;
     } catch (failure) {
       setToast({ type: "error", title: "Work item not moved", message: (failure as Error).message });
+      return false;
     }
+  };
+
+  const move = async (issueId: string, from: string, to: string) => {
+    if (from !== to) await moveTo(issueId, to);
   };
 
   const newWorkItem = (day: string): Partial<TIssue> => {
@@ -289,6 +303,8 @@ export function useTeamosCalendar({
       canAdd: !moment && (!isField || !!field?.template_id),
       refusal,
       move: name === DUE_DATE ? undefined : move,
+      hours: moment ? { moment } : field?.type === "datetime" ? { fieldId: fieldIdOf(name) } : undefined,
+      moveTo,
       newWorkItem,
       quickAdd,
       put: (issueId, data) =>

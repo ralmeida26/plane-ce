@@ -15,6 +15,7 @@ moments is the signed-in person's, as Plane activates their time zone for each r
 """
 
 import datetime
+import re
 import uuid
 
 from django.db.models import OuterRef, Subquery
@@ -31,6 +32,7 @@ from .views import WorkspaceEndpoint
 PREFIX = "teamos_day_"
 MOMENTS = ("created_at", "updated_at", "completed_at")
 DATES = ("date", "datetime")  # the types of field that have a day
+TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d", re.ASCII)
 WITHOUT = "teamos_day_none"  # the search for work items without the date named
 
 
@@ -168,9 +170,10 @@ def listing(project):
 
 
 def move(access, project, body):
-    """Puts a work item on another day: its field gets that day, and a date and time keeps its time of day."""
+    """Puts a work item on another day: its field gets that day. A date and time keeps its time of day, or gets the
+    "time" (HH:MM) sent with the day, as the hours of a week do."""
     body = body if isinstance(body, dict) else {}
-    name, raw_id, raw_day = body.get("date"), body.get("work_item"), body.get("day")
+    name, raw_id, raw_day, time = body.get("date"), body.get("work_item"), body.get("day"), body.get("time")
     try:
         issue_id, day = uuid.UUID(str(raw_id)), datetime.date.fromisoformat(str(raw_day))
     except ValueError:
@@ -178,10 +181,17 @@ def move(access, project, body):
     field = source(name) if is_name(name) else None
     if not isinstance(field, Field):
         raise TeamosError("Only a work item's own date is changed by moving it on the calendar.")
+    if time is not None:
+        if field.type != "datetime":
+            raise TeamosError(f'"{field.label}" is a date without a time, so it takes no "time".')
+        if not isinstance(time, str) or not TIME.fullmatch(time):
+            raise TeamosError('Send "time" as HH:MM, from 00:00 to 23:59.')
     issue = work_items.work_item_of(access, project, issue_id)
     work_items.require_edit(access, project, issue)
     value = day.isoformat()
-    if field.type == "datetime":
+    if time is not None:
+        value = f"{value}T{time}"
+    elif field.type == "datetime":
         row = FieldValue.objects.filter(issue=issue, field=field, value_datetime__isnull=False).first()
         time = field_values.local_moment(row.value_datetime, project.workspace)[11:] if row else "00:00"
         value = f"{value}T{time}"
@@ -191,7 +201,8 @@ def move(access, project, body):
 
 class CalendarDates(WorkspaceEndpoint):
     """GET /api/teamos/workspaces/<slug>/projects/<project_id>/calendar-dates/: the company's own dates the
-    project's calendar can show its work items by. POST {"date", "work_item", "day"} moves one to a day."""
+    project's calendar can show its work items by. POST {"date", "work_item", "day"} moves one to a day,
+    and with "time" to that time of it."""
 
     def get(self, request, slug, project_id):
         project = work_items.project_of(self.access, project_id)

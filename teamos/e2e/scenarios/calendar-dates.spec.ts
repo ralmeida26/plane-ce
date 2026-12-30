@@ -266,3 +266,145 @@ test("The calendar's date for more of one day, from a work item's peek and in a 
     if (plane) await call(page, "POST", `${plane}/archive/`);
   }
 });
+
+/** The date of a day of this week, 0 for Sunday. */
+const weekday = (number: number) => {
+  const date = new Date();
+  date.setDate(date.getDate() - date.getDay() + number);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${String(date.getDate()).padStart(2, "0")}`;
+};
+
+/**
+ * A week by the hour (calendar-hours.tsx, ADR 0049), on this week's Wednesday and Thursday. By Visit day a visit at
+ * 09:30 is at its time and one at 00:00 under All day; of three at 14:00 one is shown and two are behind a button.
+ * Dropped two hours further down, the first visit is at 11:30; the one with no time, dropped on Thursday's hours,
+ * gets one; dropped on All day, the first loses its time. A time changed in the peek moves the card. By Created on
+ * the hours are there and nothing is moved, and by the due date the week is Plane's. The project is archived at the
+ * end.
+ */
+test("A week of the calendar by the hour, when the date has a time", async ({ scenario, signedIn }) => {
+  test.slow(); // many steps, each a page or a change
+  const root = scenario.people.find((p) => p.plane_role === "admin");
+  if (!root) throw new Error(`${scenario.company.id} needs an admin.`);
+  const code = `H${Date.now().toString(36).slice(-5).toUpperCase()}`;
+  const page = await signedIn(root.key);
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  await page.goto(`/${scenario.slug}/teamos/`);
+  const [wednesday, thursday] = [weekday(3), weekday(4)];
+  let plane = "";
+
+  try {
+    const made = await call(page, "POST", `/api/workspaces/${scenario.slug}/projects/`, {
+      name: `Rounds ${code}`,
+      identifier: code,
+      network: 0,
+    });
+    expect(made.status).toBe(201);
+    const projectId = (made.body as { id: string }).id;
+    plane = `/api/workspaces/${scenario.slug}/projects/${projectId}`;
+    const ours = `/api/teamos/workspaces/${scenario.slug}/projects/${projectId}`;
+    const template = await call(page, "POST", `${ours}/templates/`, {
+      name: "Visit",
+      is_default: true,
+      fields: [{ label: "Visit day", type: "datetime" }],
+    });
+    expect(template.status).toBe(201);
+    const { id: templateId, fields } = template.body as { id: string; fields: Field[] };
+    const { key } = fields[0];
+    const visit = async (name: string, time: string) => {
+      const answer = await call(page, "POST", `${plane}/issues/`, {
+        name,
+        teamos: { template_id: templateId, values: { [key]: `${wednesday}T${time}` } },
+      });
+      expect(answer.status).toBe(201);
+      return (answer.body as { id: string }).id;
+    };
+    const harbour = await visit("Harbour Motors", "09:30");
+    const quay = await visit("Quay Garage", "00:00");
+    await visit("Creek Autos", "14:00");
+    await visit("Marina Cars", "14:00");
+    await visit("Palm Repairs", "14:15");
+    const valueOf = async (id: string) => {
+      const answer = await call(page, "GET", `${ours}/work-items/${id}/fields/`);
+      return (answer.body as { fields: Field[] }).fields.find((field) => field.key === key)?.value;
+    };
+    const layout = { layout: "calendar", calendar: { layout: "week", show_weekends: true } };
+    const saved = await call(page, "PATCH", `${plane}/user-properties/`, { display_filters: layout });
+    expect(saved.status).toBeLessThan(300);
+
+    // By the due date there are no hours; by Visit day there are.
+    await page.goto(`/${scenario.slug}/projects/${projectId}/issues/`);
+    const hoursOf = (on: string) => page.getByRole("group", { name: new RegExp(`^${on} .*, by the hour$`) });
+    const allDayOf = (on: string) => page.getByRole("group", { name: new RegExp(`^${on} .*, all day$`) });
+    await expect(page.getByRole("button", { name: "Date shown: Due date" })).toBeVisible();
+    await expect(hoursOf("Wednesday")).toHaveCount(0);
+    await show(page, "Due date", "Visit day");
+    const first = hoursOf("Wednesday").getByRole("link", { name: /Harbour Motors/ });
+    await expect(first).toBeVisible();
+    await expect(hoursOf("Wednesday").getByText("09:30", { exact: true })).toBeVisible();
+    await expect(allDayOf("Wednesday").getByText("Quay Garage")).toBeVisible();
+    await expect(hoursOf("Wednesday").getByText("Quay Garage")).toHaveCount(0);
+
+    // Three within an hour: one card, and the others behind the button.
+    await expect(hoursOf("Wednesday").getByRole("link")).toHaveCount(2);
+    await hoursOf("Wednesday").getByRole("button", { name: "+2 more" }).click();
+    await expect(page.getByRole("dialog").getByRole("link")).toHaveCount(2);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    // Held anywhere on the card and moved down by two hours, it is two hours later.
+    const drag = async (name: string, to: { x: number; y: number }) => {
+      const box = await page.getByRole("link", { name: new RegExp(name) }).boundingBox();
+      if (!box) throw new Error(`${name} is not on the page.`);
+      const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(from.x + 5, from.y + 5);
+      await page.mouse.move(to.x, to.y, { steps: 5 });
+      await page.mouse.move(to.x, to.y);
+      await page.mouse.up();
+    };
+    const column = await hoursOf("Wednesday").boundingBox();
+    const start = await first.boundingBox();
+    if (!column || !start) throw new Error("The visit is not on the page.");
+    const hour = column.height / 24;
+    await drag("Harbour Motors", { x: start.x + start.width / 2, y: start.y + start.height / 2 + 2 * hour });
+    await expect(hoursOf("Wednesday").getByText("11:30", { exact: true })).toBeVisible();
+    await expect.poll(() => valueOf(harbour)).toBe(`${wednesday}T11:30`);
+
+    // One with no time gets one, on another day.
+    const next = await hoursOf("Thursday").boundingBox();
+    if (!next) throw new Error("Thursday is not on the page.");
+    await drag("Quay Garage", { x: next.x + next.width / 2, y: start.y + hour });
+    await expect(hoursOf("Thursday").getByText("Quay Garage")).toBeVisible();
+    await expect(allDayOf("Wednesday").getByText("Quay Garage")).toHaveCount(0);
+    await expect.poll(() => valueOf(quay)).toMatch(new RegExp(`^${thursday}T(09|10|11):(00|15|30|45)$`));
+
+    // Changed in the peek, and kept by a reload.
+    await hoursOf("Wednesday")
+      .getByRole("link", { name: /Harbour Motors/ })
+      .click();
+    const visitDay = page.getByLabel("Visit day", { exact: true });
+    await visitDay.fill(`${wednesday}T08:15`);
+    await visitDay.press("Enter");
+    await expect(hoursOf("Wednesday").getByText("08:15", { exact: true })).toBeVisible();
+    await page.goto(`/${scenario.slug}/projects/${projectId}/issues/`);
+    await expect(hoursOf("Wednesday").getByText("08:15", { exact: true })).toBeVisible();
+
+    // On All day it has no time.
+    const top = await allDayOf("Thursday").boundingBox();
+    if (!top) throw new Error("Thursday is not on the page.");
+    await drag("Harbour Motors", { x: top.x + top.width / 2, y: top.y + top.height / 2 });
+    await expect(allDayOf("Thursday").getByText("Harbour Motors")).toBeVisible();
+    await expect.poll(() => valueOf(harbour)).toBe(`${thursday}T00:00`);
+
+    // When they were created has hours too, and is only shown.
+    await show(page, "Visit day", "Created on");
+    await expect(page.getByRole("group", { name: /, by the hour$/ })).toHaveCount(7);
+    await expect(page.getByRole("button", { name: "+4 more" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add work item" })).toHaveCount(1); // the page's own
+  } finally {
+    if (plane) await call(page, "POST", `${plane}/archive/`);
+  }
+});
