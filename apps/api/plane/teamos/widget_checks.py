@@ -282,11 +282,9 @@ def checklist(workspace, items, config):
         {"id": row.key, "label": row.label, "cells": [None if c is None else len(c) for c in counted]}
         for row, counted in found
     ]
-    totals = [sum(row["cells"][n] or 0 for row in rows) for n in range(len(columns))] if len(rows) > 1 else None
     return {
         "columns": [{"id": str(n), "label": c["label"], "tone": tone(c["counts"])} for n, c in enumerate(columns)],
         "rows": rows,
-        "totals": totals,
         "total": items.count(),
         "notes": [f'The field "{key}" is no longer in the workspace: change the rows.' for key in gone],
     }

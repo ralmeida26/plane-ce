@@ -1316,7 +1316,6 @@ export type TTeamosWidgetData = {
       columns: { id: string; label: string; tone: "danger" | "warning" | null }[];
       /** A row a field, a figure a column: null where the column asks of a date the field does not have. */
       rows: { id: string; label: string; cells: (number | null)[] }[];
-      totals: number[] | null;
       total: number;
       notes: string[];
     }

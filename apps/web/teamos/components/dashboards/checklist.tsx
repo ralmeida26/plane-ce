@@ -66,20 +66,6 @@ export function ChecklistView({ title, data, onOpen }: { title: string; data: TC
               </tr>
             ))}
           </tbody>
-          {data.totals && (
-            <tfoot>
-              <tr>
-                <th scope="row" className={`${td} text-left text-body-xs-medium`}>
-                  All
-                </th>
-                {data.columns.map((c, n) => (
-                  <td key={c.id} className={`${td} px-3.5 text-right text-body-xs-medium tabular-nums`}>
-                    {data.totals?.[n]}
-                  </td>
-                ))}
-              </tr>
-            </tfoot>
-          )}
         </table>
       </div>
       {data.notes.map((note) => (

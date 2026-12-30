@@ -179,7 +179,9 @@ class TestTheChecklist:
             ("Soon", "warning"),
             ("Checked", None),
         ]
-        assert (answer["totals"], answer["total"], answer["notes"]) == ([3, 1, 1, 2], 3, [])
+        # No sum of a column: it would count a work item once for each of its documents.
+        assert "totals" not in answer
+        assert (answer["total"], answer["notes"]) == (3, [])
 
         def cell(row, column):
             [group] = behind(head, made["id"], widget["id"], bar=row, point=column)["groups"]
@@ -212,7 +214,6 @@ class TestTheChecklist:
         assert lines(answer) == [("Licence", [0, 1, 1, 1, 1]), ("Letter", [1, 1, 1, None, None])]
         only = figures(papers["head"], "checklist", {"rows": ROWS[1:]}, name="Letters", project=papers["project"])
         assert [c["label"] for c in only["columns"]] == ["Requested", "Checked", "No value"]
-        assert only["totals"] is None
 
     def test_a_work_item_misses_only_what_its_template_asks_for(self, papers):
         """A template puts its labels on what it makes, so what carries them is asked for that template's fields:
