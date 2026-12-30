@@ -26,6 +26,7 @@ import { toTeamosError } from "@/teamos/services/api.service";
 import { TeamosWorkItemsService } from "@/teamos/services/work-items.service";
 import type { TTeamosWorkItemField } from "@/teamos/types";
 import { TeamosFieldValue as FieldValue } from "@/teamos/components/work-items/field-value";
+import { tellCalendar } from "@/teamos/components/work-items/calendar-day";
 import { TeamosWorkItemGoal } from "@/teamos/components/work-items/goal";
 import { cellKey } from "@/teamos/components/work-items/table-columns";
 
@@ -61,6 +62,7 @@ export function TeamosWorkItemFields({
       const fields = await service.change(workspaceSlug, projectId, issueId, { [field.key]: value });
       await mutate(fields, { revalidate: false });
       void refresh(cellKey(workspaceSlug, projectId, issueId)); // its row in the table
+      tellCalendar(issueId, fields); // its card, when the calendar is behind this peek
     } catch (failure) {
       setToast({ type: "error", title: `${field.label} not saved`, message: toTeamosError(failure).message });
       await mutate();

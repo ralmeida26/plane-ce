@@ -48,6 +48,7 @@ Each file here records one decision about TeamOS: what we knew, what we chose, a
 | [0044](0044-company-pages-in-a-menu-on-the-top-bar.md)           | KPIs, People and Org structure are in a nine-dot menu on Plane's top bar, not in the sidebar                                  | Accepted                                                    |
 | [0045](0045-a-shared-dashboard-of-no-project-is-for-everyone.md) | A shared dashboard of no project is seen by everyone in the workspace; the company goals widget lists a non-admin their own   | Accepted                                                    |
 | [0046](0046-widgets-count-the-companys-own-fields.md)            | A dashboard's widgets count the company's own fields: bars and rows by a field's values, conditions on fields                 | Accepted                                                    |
+| [0048](0048-the-calendar-by-any-date.md)                         | The calendar shows work items by any of their dates                                                                           | Accepted                                                    |
 | [0033](0033-an-individual-goal-belongs-to-one-role.md)           | An individual goal belongs to one role and is never shared; one that is not wanted is archived and can be restored            | Accepted                                                    |
 
 ## Adding one

@@ -699,7 +699,13 @@ class BasePaginator:
                 # paginators below — prevents unauthenticated ORM field-name
                 # injection via user-supplied group_by/sub_group_by query params
                 # (GHSA-wwgj-929g-42cm).
-                if group_by_field_name not in ISSUE_GROUP_BY_ALLOWLIST:
+                # TEAMOS: begin (the calendar's groups by any date: only one our grouper prepared, calendar_days.py)
+                from plane.teamos.calendar_days import has_day
+
+                teamos_day = has_day(paginator_kwargs.get("queryset"), group_by_field_name)
+                # if group_by_field_name not in ISSUE_GROUP_BY_ALLOWLIST:
+                if group_by_field_name not in ISSUE_GROUP_BY_ALLOWLIST and not teamos_day:
+                    # TEAMOS: end
                     raise ParseError(detail=f"Invalid group_by field: {group_by_field_name}")
 
                 paginator_kwargs["group_by_field_name"] = group_by_field_name

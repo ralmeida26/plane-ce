@@ -11,6 +11,7 @@ from .intake_templates import IntakeTemplateDetail, IntakeTemplateList
 from .task_types import TaskTypeDetail, TaskTypeList
 from .tasks_project import TasksProjectEndpoint
 from .admin import AdminSetup
+from .calendar_days import CalendarDates
 from .setup_file import DashboardFile, DashboardsFile, GoalsFile, HooksFile, OrgFile, StatesFile, TemplatesFile
 from .dashboards import DashboardDetail, DashboardList, WidgetData, WidgetDetail, WidgetItems, WidgetList
 from .intake_hooks import HookDeliveries, HookDelivery, HookDeliveryDetail, HookDetail, HookList, HookSecret
@@ -242,6 +243,12 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/table-columns/values/",
         TableColumnValues.as_view(),
         name="teamos-table-column-values",
+    ),
+    # The dates Plane's calendar can show the work items by, and a card moved to another day (calendar_days.py)
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/calendar-dates/",
+        CalendarDates.as_view(),
+        name="teamos-calendar-dates",
     ),
     # The company's goals and the work items linked to them (goals.py)
     path("workspaces/<str:slug>/goals/", Goals.as_view(), name="teamos-goals"),

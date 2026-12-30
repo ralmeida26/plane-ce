@@ -6,6 +6,15 @@
 import type { TTeamosColumnValues, TTeamosFieldColumn, TTeamosWorkItemField } from "@/teamos/types";
 import { TeamosAPIService } from "./api.service";
 
+/** A date field Plane's calendar can show the work items by (apps/api/plane/teamos/calendar_days.py). */
+export type TTeamosCalendarDate = {
+  name: string; // teamos_day_<field id>: the calendar's group
+  label: string;
+  key: string;
+  type: "date" | "datetime";
+  template_id: string | null; // the template a work item added on the calendar is made from
+};
+
 /** A work item's template fields (apps/api/plane/teamos/work_items.py). */
 export class TeamosWorkItemsService extends TeamosAPIService {
   private url(workspaceSlug: string, projectId: string, issueId: string) {
@@ -53,5 +62,23 @@ export class TeamosWorkItemsService extends TeamosAPIService {
     return this.read<TTeamosColumnValues>(`${this.columnsUrl(workspaceSlug, projectId)}values/`, {
       work_items: issueIds.join(","),
     });
+  }
+
+  // The dates of the project's calendar, and a work item moved to another day (apps/api/plane/teamos/calendar_days.py).
+  private calendarUrl(workspaceSlug: string, projectId: string) {
+    return `/api/teamos/workspaces/${workspaceSlug}/projects/${projectId}/calendar-dates/`;
+  }
+
+  async calendarDates(workspaceSlug: string, projectId: string): Promise<TTeamosCalendarDate[]> {
+    const answer = await this.read<{ dates: TTeamosCalendarDate[] }>(this.calendarUrl(workspaceSlug, projectId));
+    return answer.dates;
+  }
+
+  async moveOnCalendar(
+    workspaceSlug: string,
+    projectId: string,
+    to: { date: string; work_item: string; day: string }
+  ): Promise<{ day: string }> {
+    return this.send<{ day: string }>("post", this.calendarUrl(workspaceSlug, projectId), to);
   }
 }
