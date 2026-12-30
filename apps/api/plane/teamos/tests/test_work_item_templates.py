@@ -146,6 +146,15 @@ class TestAdding:
         assert answer.json()["error"] == reason
         assert not WorkItemTemplate.objects.exists()
 
+    def test_it_holds_forty_fields_and_no_more(self, claims):
+        fields = [{"label": f"Line {n}", "type": "text"} for n in range(1, 42)]
+        answer = add(claims, title=None, fields=fields)
+        assert answer.status_code == 400
+        assert answer.json()["error"] == "A template has at most 40 fields."
+        answer = add(claims, title=None, fields=fields[:40])
+        assert answer.status_code == 201
+        assert [f["label"] for f in answer.json()["fields"]] == [f["label"] for f in fields[:40]]
+
     def test_a_field_whose_label_is_taken_by_another_type_is_refused(self, claims):
         add(claims)
         answer = add(claims, name="Other", title=None, fields=[{"label": "Cover", "type": "number"}])
