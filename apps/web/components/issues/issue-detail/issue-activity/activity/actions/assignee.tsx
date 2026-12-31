@@ -1,0 +1,56 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+import { observer } from "mobx-react";
+// icons
+import { MembersOutline } from "@makeplane/propel/icons";
+// hooks;
+import { useIssueDetail } from "@/hooks/store/use-issue-detail";
+import { useMember } from "@/hooks/store/use-member";
+// components
+import { IssueActivityBlockComponent, IssueLink } from "./";
+
+type TIssueAssigneeActivity = { activityId: string; showIssue?: boolean; ends: "top" | "bottom" | undefined };
+
+export const IssueAssigneeActivity = observer(function IssueAssigneeActivity(props: TIssueAssigneeActivity) {
+  const { activityId, ends, showIssue = true } = props;
+  // hooks
+  const {
+    activity: { getActivityById },
+  } = useIssueDetail();
+  const { getUserDetails } = useMember();
+
+  const activity = getActivityById(activityId);
+
+  if (!activity) return <></>;
+
+  // The activity saved the assignee's name as text when it happened; show their current name instead,
+  // and fall back to the saved text for someone no longer in the workspace.
+  const assigneeId = activity.new_identifier ?? activity.old_identifier;
+  const savedName = activity.new_value && activity.new_value !== "" ? activity.new_value : activity.old_value;
+  const assigneeName = (assigneeId && getUserDetails(assigneeId)?.display_name) || savedName;
+  return (
+    <IssueActivityBlockComponent
+      icon={<MembersOutline className="h-3.5 w-3.5 flex-shrink-0 text-secondary" />}
+      activityId={activityId}
+      ends={ends}
+    >
+      <>
+        {activity.old_value === "" ? `added a new assignee ` : `removed the assignee `}
+        <a
+          href={`/${activity.workspace_detail?.slug}/profile/${assigneeId}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center font-medium text-primary capitalize hover:underline"
+        >
+          {assigneeName}
+        </a>
+        {showIssue && (activity.old_value === "" ? ` to ` : ` from `)}
+        {showIssue && <IssueLink activityId={activityId} />}.
+      </>
+    </IssueActivityBlockComponent>
+  );
+});
