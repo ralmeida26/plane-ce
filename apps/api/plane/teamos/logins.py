@@ -16,11 +16,12 @@ member again. Once it is, they are back in the role they had (bring_back): at on
 reactivates the login (members.reactivate), else at the next sync.
 
 Plane adds members in several ways that send no signal (bulk_create, update()), so nothing here waits
-for one: sync() looks at the members as they are, before every read of the chart (Access.of) and in
-every pass of the scheduled jobs ("sync logins"). What it changes it writes to the audit trail as the
-System user.
+for one: sync() looks at the members as they are, before a read of the chart (Access.of, through
+sync_if_due: at most once a minute, and at once after a change that does send a signal) and in every pass
+of the scheduled jobs ("sync logins"). What it changes it writes to the audit trail as the System user.
 """
 
+from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
@@ -144,6 +145,36 @@ def sync(workspace, today):
     whose login is a member again (however it came back: reactivated, or invited again). Returns how
     many people it changed. Two cheap queries when there is nothing to do, as on almost every read."""
     return link_joined(workspace, today) + end_departed(workspace, today) + return_rejoined(workspace, today)
+
+
+SYNC_SECONDS = 60
+
+
+def synced_key(workspace_id):
+    return f"teamos-logins-synced:{workspace_id}"
+
+
+def sync_if_due(workspace, today):
+    """sync(), unless it ran for this workspace and day in the last minute (ADR 0050). True when it ran."""
+    key = synced_key(workspace.id)
+    if cache.get(key) == today.isoformat():
+        return False
+    # Written first: a member who changes while it runs takes the key away again (members_changed).
+    cache.set(key, today.isoformat(), SYNC_SECONDS)
+    sync(workspace, today)
+    return True
+
+
+def members_changed(workspace_id):
+    """The next read of the chart syncs again. Also once the change is committed, as a read may come before that."""
+    key = synced_key(workspace_id)
+    cache.delete(key)
+    transaction.on_commit(lambda: cache.delete(key))
+
+
+def on_member_change(sender, instance, **kwargs):
+    """post_save and post_delete of a WorkspaceMember or a Person (apps.py)."""
+    members_changed(instance.workspace_id)
 
 
 def link_joined(workspace, today):

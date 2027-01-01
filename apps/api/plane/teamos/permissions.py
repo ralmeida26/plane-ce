@@ -92,12 +92,16 @@ class Access:
         )
         if role is None:
             return None
-        from .logins import sync  # logins registers a job, and jobs imports this module
+        from .logins import sync, sync_if_due  # logins registers a job, and jobs imports this module
 
         today = workspace_today(workspace)
         # The chart as the members are now: a login that joined is linked, one that left is out of it.
-        sync(workspace, today)
-        return cls(user, workspace, role, RoleMap.load(workspace.id, today))
+        synced = sync_if_due(workspace, today)
+        rolemap = RoleMap.load(workspace.id, today)
+        # Someone with no place in the chart may have joined just now, by a path that sends no signal.
+        if not synced and rolemap.person_of_user(user.id) is None and sync(workspace, today):
+            rolemap = RoleMap.load(workspace.id, today)
+        return cls(user, workspace, role, rolemap)
 
     @property
     def is_admin(self):

@@ -51,6 +51,7 @@ Each file here records one decision about TeamOS: what we knew, what we chose, a
 | [0047](0047-dashboards-for-a-role.md)                            | What a dashboard for a role needs: dates, the Checklist, list columns, and an admin may let one count everyone's work items   | Accepted                                                    |
 | [0048](0048-the-calendar-by-any-date.md)                         | The calendar shows work items by any of their dates                                                                           | Accepted                                                    |
 | [0049](0049-a-week-by-the-hour.md)                               | A week of the calendar is drawn by the hour when the date it shows has a time                                                 | Accepted                                                    |
+| [0050](0050-logins-are-synced-once-a-minute.md)                  | Logins are synced once a minute, and a dashboard's widgets share one request                                                  | Accepted                                                    |
 | [0033](0033-an-individual-goal-belongs-to-one-role.md)           | An individual goal belongs to one role and is never shared; one that is not wanted is archived and can be restored            | Accepted                                                    |
 
 ## Adding one

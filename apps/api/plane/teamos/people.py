@@ -29,7 +29,7 @@ from rest_framework.response import Response
 from . import audit, invitations, jobs, names, super_admin
 from .errors import TeamosError
 from .kpis import seat_of
-from .logins import check_email, check_login, login_state, lower, members_of, name_of, waiting
+from .logins import check_email, check_login, login_state, lower, members_of, members_changed, name_of, waiting
 from .models import Person, PersonHistory, Role
 from .models.org import HistoryKind
 from .permissions import workspace_today
@@ -828,6 +828,7 @@ class PersonDetail(PeopleEndpoint):
         changed = {key: value for key, value in fields.items() if person.get(key) != value}
         if changed:
             Person.objects.filter(id=person["id"]).update(**changed, updated_at=timezone.now())
+            members_changed(self.access.workspace.id)
         if "full_name" in changed:  # their login's first and last name in Plane follow the chart (ADR 0024)
             names.copy_to_login(
                 request, self.access.workspace, fields.get("user_id", person["user_id"]), changed["full_name"]

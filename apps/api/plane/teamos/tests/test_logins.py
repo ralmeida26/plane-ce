@@ -9,6 +9,7 @@ import datetime
 from unittest.mock import patch
 
 import pytest
+from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -33,7 +34,10 @@ def join(company, someone):
 
 
 def leave(company, someone):
-    WorkspaceMember.objects.filter(workspace=company["ws"], member=someone).update(is_active=False)
+    """As Plane does when someone leaves or is removed: the membership is saved."""
+    member = WorkspaceMember.objects.get(workspace=company["ws"], member=someone)
+    member.is_active = False
+    member.save()
 
 
 def add(company, review=False, **body):
@@ -346,15 +350,47 @@ class TestReactivating:
         assert reactivate(company, company["handler"]).json()["chart"] is None
         assert Person.objects.get(full_name="Hugo").end_date == yesterday
 
-    def test_a_login_that_is_a_member_again_brings_its_person_back_at_the_next_read(self, company):
+    def test_a_login_that_is_a_member_again_brings_its_person_back_within_a_minute(self, company):
         leave(company, company["handler"])
         listing(company)
-        # Made active some other way (Plane's own views, a command): the next read of the chart catches it.
+        # Made active by a path that sends no signal: caught once the last look is a minute old (ADR 0050).
         WorkspaceMember.objects.filter(workspace=company["ws"], member=company["handler"]).update(is_active=True)
+        assert next(p for p in listing(company)["people"] if p["full_name"] == "Hugo")["status"] == "left"
+        cache.delete(logins.synced_key(company["ws"].id))
         hugo = next(p for p in listing(company)["people"] if p["full_name"] == "Hugo")
         assert hugo["status"] == "active" and hugo["end_date"] is None
         assert Audit.objects.get(action="person_returned_to_workspace").actor_name == "System"
         assert jobs.run_for(company["ws"], ["sync logins"]) == {"sync logins": 0}
+
+
+@pytest.mark.django_db
+class TestHowOftenItLooks:
+    """The members are looked at once a minute, not on every request (ADR 0050)."""
+
+    def test_once_a_minute_and_at_once_after_a_change(self, company):
+        with patch.object(logins, "sync", wraps=logins.sync) as looked:
+            listing(company)
+            listing(company)
+            assert looked.call_count == 1
+            leave(company, company["handler"])
+            listing(company)
+            assert looked.call_count == 2
+
+    def test_someone_who_just_joined_is_in_the_chart_at_their_first_request(self, company):
+        Person.objects.create(
+            workspace=company["ws"],
+            full_name="Nour",
+            email="newcomer@example.com",
+            role=company["handler_role"],
+            start_date=workspace_today(company["ws"]),
+        )
+        members = WorkspaceMember.objects.filter(workspace=company["ws"], member=company["newcomer"])
+        members.update(is_active=False)
+        listing(company)
+        # Joined by a path that sends no signal, in the same minute.
+        members.update(is_active=True)
+        listing(company, "newcomer")
+        assert Person.objects.get(full_name="Nour").user == company["newcomer"]
 
 
 @pytest.mark.django_db
