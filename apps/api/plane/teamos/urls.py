@@ -13,7 +13,7 @@ from .tasks_project import TasksProjectEndpoint
 from .admin import AdminSetup
 from .calendar_days import CalendarDates
 from .setup_file import DashboardFile, DashboardsFile, GoalsFile, HooksFile, OrgFile, StatesFile, TemplatesFile
-from .dashboards import DashboardDetail, DashboardList, WidgetData, WidgetDetail, WidgetItems, WidgetList
+from .dashboards import DashboardData, DashboardDetail, DashboardList, WidgetData, WidgetDetail, WidgetItems, WidgetList
 from .intake_hooks import HookDeliveries, HookDelivery, HookDeliveryDetail, HookDetail, HookList, HookSecret
 from .intake_csv import TableRows, TableSetup
 from .intake_pull import HookPull
@@ -312,6 +312,11 @@ urlpatterns = [
     path("workspaces/<str:slug>/notifications/prefs/", NotificationPrefs.as_view(), name="teamos-notification-prefs"),
     path("workspaces/<str:slug>/dashboards/", DashboardList.as_view(), name="teamos-dashboards"),
     path("workspaces/<str:slug>/dashboards/<uuid:dashboard_id>/", DashboardDetail.as_view(), name="teamos-dashboard"),
+    path(
+        "workspaces/<str:slug>/dashboards/<uuid:dashboard_id>/data/",
+        DashboardData.as_view(),
+        name="teamos-dashboard-data",
+    ),
     path(
         "workspaces/<str:slug>/dashboards/<uuid:dashboard_id>/widgets/",
         WidgetList.as_view(),

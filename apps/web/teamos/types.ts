@@ -1197,6 +1197,12 @@ export type TTeamosWidgetItems = {
   }[];
 };
 
+/** GET …/dashboards/<id>/data/: the figures of several widgets by their ids, and why the others have none. */
+export type TTeamosDashboardData = {
+  data: Record<string, TTeamosWidgetData>;
+  errors: Record<string, TTeamosErrorBody & { status: number }>;
+};
+
 /** GET …/widgets/<id>/data/: a widget's figures, counted for the person looking, by its kind. */
 export type TTeamosWidgetData = {
   widget: string;

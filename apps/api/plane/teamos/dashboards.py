@@ -32,7 +32,7 @@ from rest_framework.response import Response
 
 from . import dashboard_templates, kpi_measures, widget_fields, widget_items, widgets
 from . import goals, kpi_widgets, sprint_widgets  # noqa: F401  (add the KPI, Goals and sprint kinds to widgets.KINDS)
-from .errors import TeamosError
+from .errors import TeamosError, describe
 from .field_values import person_name
 from .models import Dashboard, Field, Widget
 from .models.dashboards import HEIGHTS, WIDTHS, Sharing
@@ -41,6 +41,7 @@ from .work_tasks import a_text, invalid
 
 NAME_LIMIT, DESCRIPTION_LIMIT, TITLE_LIMIT = 120, 2000, 120
 MAX_DASHBOARDS, MAX_WIDGETS = 50, 40
+NO_WIDGET = "This dashboard has no such widget: it may have been removed. Reload the page."
 NOT_FOUND = (
     "There is no such dashboard, or it is not shared with you: a shared dashboard is seen by the members of its "
     "project, and one of no project by everyone in the workspace. It may also have been deleted or made private."
@@ -100,11 +101,7 @@ def dashboard_of(access, dashboard_id, edit=False):
 def widget_of(dashboard, widget_id):
     widget = dashboard.widgets.filter(id=widget_id).first()
     if widget is None:
-        raise TeamosError(
-            "This dashboard has no such widget: it may have been removed. Reload the page.",
-            code="not_found",
-            status=404,
-        )
+        raise TeamosError(NO_WIDGET, code="not_found", status=404)
     return widget
 
 
@@ -517,6 +514,24 @@ def widget_data(access, dashboard_id, widget_id, look=None):
     return widgets.data(access, widget_of(dashboard_of(access, dashboard_id), widget_id), look)
 
 
+def dashboard_data(access, dashboard_id, widget_ids=None):
+    """The figures of several of a dashboard's widgets (none named: all), under one reading of the caller's access:
+    {"data": {widget id: its figures}, "errors": {widget id: why not, as an error answer, with its status}}."""
+    dashboard = dashboard_of(access, dashboard_id)
+    rows = {str(widget.id): widget for widget in dashboard.widgets.all()}
+    out = {"data": {}, "errors": {}}
+    for widget_id in rows if widget_ids is None else dict.fromkeys(widget_ids):
+        try:
+            widget = rows.get(widget_id)
+            if widget is None:
+                raise TeamosError(NO_WIDGET, code="not_found", status=404)
+            out["data"][widget_id] = widgets.data(access, widget)
+        except Exception as exc:  # one widget that cannot be counted leaves the others theirs
+            code, body, _ = describe(exc)
+            out["errors"][widget_id] = {**body, "status": code}
+    return out
+
+
 # ---- the endpoints ----------------------------------------------------------------------------------
 class DashboardList(WorkspaceEndpoint):
     """GET, POST /api/teamos/workspaces/<slug>/dashboards/: the dashboards the caller sees (and the templates),
@@ -588,3 +603,13 @@ class WidgetData(WorkspaceEndpoint):
     def get(self, request, slug, dashboard_id, widget_id):
         look = {key: request.query_params[key] for key in widgets.LOOKS if key in request.query_params}
         return Response(widget_data(self.access, dashboard_id, widget_id, look), status=status.HTTP_200_OK)
+
+
+class DashboardData(WorkspaceEndpoint):
+    """GET /api/teamos/workspaces/<slug>/dashboards/<id>/data/?widgets=<id>,<id>: the figures of these widgets (none
+    named: all of them) in one answer, for the caller."""
+
+    def get(self, request, slug, dashboard_id):
+        asked = request.query_params.get("widgets")
+        ids = [widget_id for widget_id in asked.split(",") if widget_id] if asked is not None else None
+        return Response(dashboard_data(self.access, dashboard_id, ids), status=status.HTTP_200_OK)

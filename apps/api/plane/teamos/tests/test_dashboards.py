@@ -449,6 +449,22 @@ class TestWhatWidgetsCount:
         widget = add(board["head"], made["id"], config=config)["id"]
         assert value(board["head"], made["id"], widget)["value"] == count
 
+    def test_the_figures_of_all_its_widgets_in_one_answer(self, board):
+        head = board["head"]
+        made = make(head, project=str(board["project"].id))
+        number, bars = add(head, made["id"])["id"], add(head, made["id"], kind="bar", title="B", config={})["id"]
+        Widget.objects.filter(id=add(head, made["id"], title="Gone")["id"]).update(kind="gone")
+        url = f"{one(made['id'])}data/"
+        answer = client_for(head).get(url).json()
+        assert answer["data"] == {n: value(head, made["id"], n) for n in (number, bars)}
+        # One that cannot be counted says why, and leaves the others theirs.
+        [refused] = answer["errors"].values()
+        assert (refused["status"], refused["code"]) == (409, "unknown_kind")
+        some = client_for(head).get(url, {"widgets": f"{bars},nothing"}).json()
+        assert list(some["data"]) == [bars] and some["errors"]["nothing"]["status"] == 404
+        # Private: nobody else reads it.
+        assert client_for(board["handler"]).get(url).status_code == 404
+
     def test_a_change_locks_the_dashboard_before_it_reads_it(self, board):
         """Two changes at once: the second waits, then starts from what the first saved."""
         made = make(board["head"])
