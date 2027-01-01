@@ -1058,6 +1058,16 @@ class TestMeasures:
         [line] = data["series"]
         assert line["label"] == "Time on survey" and sum(line["values"]) == 330
 
+    @pytest.mark.parametrize("series", ["total_time", "average_time"])
+    def test_a_line_of_time_reads_the_state_changes_once(self, jobs, series):
+        made = make(jobs["head"], project=str(jobs["project"].id))
+        config = in_jobs(jobs, series=series, period="30d")
+        widget = add(jobs["head"], made["id"], kind="line", title="Time", config=config)
+        with CaptureQueriesContext(connection) as queries:
+            data = value(jobs["head"], made["id"], widget["id"])
+        assert len(data["points"]) > 7 and any(data["series"][0]["values"])
+        assert sum('"issue_activities"."old_identifier"' in q["sql"] for q in queries) == 1
+
     def test_a_look_at_another_period_than_the_widgets_own(self, jobs):
         made = make(jobs["head"], project=str(jobs["project"].id))
         widget = add(jobs["head"], made["id"], kind="line", title="Flow", config=in_jobs(jobs, period="7d"))

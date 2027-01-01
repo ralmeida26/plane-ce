@@ -40,7 +40,7 @@ from typing import Callable
 from zoneinfo import ZoneInfo
 
 from dateutil.relativedelta import relativedelta
-from django.db.models import Case, Count, F, IntegerField, Min, Q, Value, When
+from django.db.models import Case, Count, Exists, F, FilteredRelation, IntegerField, Min, OuterRef, Q, Value, When
 from django.db.models.functions import Lower, TruncDate, TruncMonth, TruncWeek
 from django.utils import timezone
 
@@ -227,7 +227,7 @@ def assignments(items, access):
 
 
 def unassigned(items):
-    return items.exclude(id__in=IssueAssignee.objects.filter(deleted_at__isnull=True).values("issue_id"))
+    return items.filter(~Exists(IssueAssignee.objects.filter(issue_id=OuterRef("pk"), deleted_at__isnull=True)))
 
 
 def names_of(user_ids):
@@ -526,21 +526,47 @@ def minutes_in(spans, start=None, end=None):
     return total / 60
 
 
+def times_in(items, measures, windows, clock=None):
+    """For each window (start, end), {time measure: {work item id: its minutes}}, from one reading of the stretches:
+    the whole time of the work items completed in the window (average_time), the time spent in it (total_time)."""
+    starts, end = [start for start, _ in windows], max(end for _, end in windows)
+    start = None if None in starts else min(starts)
+    done, at = Q(state__group="completed", completed_at__isnull=False, completed_at__lt=end), {}
+    if start:
+        done &= Q(completed_at__gte=start)
+    if "average_time" in measures:
+        at = dict(items.filter(done).values_list("id", "completed_at"))
+    if "total_time" not in measures:
+        items = items.filter(done)
+    elif start and not clock:
+        # Of their own workspace alone, not every state change on the server.
+        moved = IssueActivity.objects.filter(
+            workspace_id=OuterRef("workspace_id"), issue_id=OuterRef("pk"), field="state", created_at__gte=start
+        )
+        wanted = Q(state__group="started") | Q(Exists(moved))
+        items = items.filter(wanted | done if "average_time" in measures else wanted)
+    spans = stretches(items, end, clock)
+    out = []
+    for since, until in windows:
+        values = {
+            "average_time": {
+                key: minutes_in(spans[key])
+                for key, moment in at.items()
+                if key in spans and moment < until and (since is None or moment >= since)
+            },
+            "total_time": {key: minutes_in(found, since, until) for key, found in spans.items()},
+        }
+        out.append({m: {key: value for key, value in values[m].items() if value > 0} for m in measures})
+    return out
+
+
 def per_item(items, measure, start, end, clock=None):
     """{work item id: its value}: 1 for each counted work item, minutes for a time; only those the measure counts."""
     if measure == "items":
         return dict.fromkeys(within(items, "created_at", start, end).values_list("id", flat=True), 1)
     if measure == "completed":
         return dict.fromkeys(completed_within(items, start, end).values_list("id", flat=True), 1)
-    if measure == "average_time":
-        spans = stretches(completed_within(items, start, end), end, clock)
-        return {key: minutes_in(found) for key, found in spans.items() if minutes_in(found) > 0}
-    if start and not clock:
-        moved = IssueActivity.objects.filter(field="state", created_at__gte=start).values("issue_id")
-        items = items.filter(Q(state__group="started") | Q(id__in=moved))
-    spans = stretches(items, end, clock)
-    times = {key: minutes_in(found, start, end) for key, found in spans.items()}
-    return {key: value for key, value in times.items() if value > 0}
+    return times_in(items, (measure,), [(start, end)], clock)[0][measure]
 
 
 def combined(values, measure):
@@ -559,6 +585,13 @@ def measured(items, measure, start, end, clock=None):
     return combined(per_item(items, measure, start, end, clock).values(), measure)
 
 
+def measured_each(items, measure, windows, clock=None):
+    """measured() for each window (start, end); a time measure reads the work items once for all of them."""
+    if measure not in TIMES:
+        return [measured(items, measure, start, end, clock) for start, end in windows]
+    return [combined(found[measure].values(), measure) for found in times_in(items, (measure,), windows, clock)]
+
+
 def by_assignee(items, values, access):
     """{assignee: [the values of their work items]}, from per_item's values."""
     out = defaultdict(list)
@@ -573,15 +606,10 @@ def count_data(access, config):
     """The measure over the period; with compare, also over the same length of time just before it."""
     items, extra = scoped(access, {**config, "period": "all"})
     now, measure = timezone.now(), config["measure"]
-    clock = config.get("clock")
-    out = {
-        "measure": measure,
-        "value": measured(items, measure, *window(config["period"], now), clock),
-        "before": None,
-    }
     earlier = window_before(config["period"], now) if config["compare"] else None
-    if earlier:
-        out["before"] = measured(items, measure, *earlier, clock)
+    windows = [window(config["period"], now), *([earlier] if earlier else [])]
+    values = measured_each(items, measure, windows, config.get("clock"))
+    out = {"measure": measure, "value": values[0], "before": values[1] if earlier else None}
     return {**out, "compared": earlier is not None, "target": config["target"], "alert": config["alert"], **extra}
 
 
@@ -707,8 +735,8 @@ def labelled_with(items, name):
 
 
 def unlabelled(items):
-    rows = IssueLabel.objects.filter(deleted_at__isnull=True, label__deleted_at__isnull=True)
-    return items.exclude(id__in=rows.values("issue_id"))
+    rows = IssueLabel.objects.filter(issue_id=OuterRef("pk"), deleted_at__isnull=True, label__deleted_at__isnull=True)
+    return items.filter(~Exists(rows))
 
 
 def bar_data(access, config):
@@ -894,10 +922,8 @@ def time_line(access, config):
     unit, days, zone = buckets(access, items, config["period"])
     now, measure = timezone.now(), config["series"]
     starts = [datetime.datetime.combine(day, datetime.time.min, tzinfo=zone) for day in days]
-    values = [
-        measured(items, measure, start, min(now, starts[k + 1]) if k + 1 < len(starts) else now, config.get("clock"))
-        for k, start in enumerate(starts)
-    ]
+    windows = [(start, min(now, starts[k + 1]) if k + 1 < len(starts) else now) for k, start in enumerate(starts)]
+    values = measured_each(items, measure, windows, config.get("clock"))
     line = {"id": measure, "label": labelled(config, measure, MEASURES[measure]), "values": values}
     return {
         "unit": unit,
@@ -1031,7 +1057,8 @@ def measure_rows(access, config):
     average time in progress, and the time its work items spent in progress during the period."""
     items, extra = scoped(access, {**config, "period": "all"})
     start, end = window(config["period"], timezone.now())
-    values = {key: per_item(items, key, start, end, config.get("clock")) for key, _ in TIME_COLUMNS}
+    [times] = times_in(items, TIMES, [(start, end)], config.get("clock"))
+    values = {key: times[key] if key in TIMES else per_item(items, key, start, end) for key, _ in TIME_COLUMNS}
 
     def row(chosen):
         return {key: combined([values[key][i] for i in chosen if i in values[key]], key) for key, _ in TIME_COLUMNS}
@@ -1367,40 +1394,48 @@ def modules_data(access, config):
     cancelled, how many of them are completed, and the same for each person they are assigned to (the most work
     items first; those assigned to nobody last). A module's own figures count each work item once."""
     items, extra = scoped(access, {**config, "period": "all"})
-    groups = dict(items.exclude(state__group="cancelled").values_list("id", "state__group"))
     modules = Module.objects.filter(project_id__in=projects_in_scope(access, config).values("id"))
     modules = modules.filter(archived_at__isnull=True).order_by("name", "created_at")
-    inside = defaultdict(set)
-    for module_id, issue_id in ModuleIssue.objects.filter(module__in=modules, issue_id__in=groups).values_list(
-        "module_id", "issue_id"
+    limit = config["limit"]
+    shown = list(modules[:limit])
+    inside = ModuleIssue.objects.filter(
+        module__in=shown, issue_id__in=items.exclude(state__group="cancelled").values("id")
+    ).order_by()
+    counts = {
+        "total": Count("issue_id", distinct=True),
+        "completed": Count("issue_id", distinct=True, filter=Q(issue__state__group="completed")),
+    }
+    own = {row["module_id"]: row for row in inside.values("module_id").annotate(**counts)}
+    # The live assignee rows, the viewer's own alone where they are shown their own figures only (assignments()).
+    live = Q(issue__issue_assignee__deleted_at__isnull=True)
+    if not access.counts_everyone:
+        live &= Q(issue__issue_assignee__assignee=access.user)
+    theirs = defaultdict(list)
+    for row in (
+        inside.annotate(assigned=FilteredRelation("issue__issue_assignee", condition=live))
+        .values("module_id", person=F("assigned__assignee_id"))
+        .annotate(**counts)
     ):
-        inside[module_id].add(issue_id)
-    theirs = defaultdict(set)
-    for issue_id, assignee_id in assignments(items, access).values_list("issue_id", "assignee_id"):
-        theirs[issue_id].add(assignee_id)
-    names = names_of({person for people in theirs.values() for person in people})
+        theirs[row["module_id"]].append(row)
+    names = names_of({row["person"] for rows in theirs.values() for row in rows if row["person"]})
 
-    def figures(found):
-        return share(sum(1 for i in found if groups[i] == "completed"), len(found))
+    def figures(row):
+        return share(row["completed"], row["total"])
 
     rows = []
-    for module in modules:
-        found = inside[module.id]
-        mine = defaultdict(set)
-        for issue_id in found:
-            for person in theirs.get(issue_id) or {None}:
-                mine[person].add(issue_id)
+    for module in shown:
         people = [
-            {"id": person, "name": names.get(person, "Former member"), **figures(got)}
-            for person, got in mine.items()
-            if person is not None
+            {"id": row["person"], "name": names.get(row["person"], "Former member"), **figures(row)}
+            for row in theirs[module.id]
+            if row["person"] is not None
         ]
         people.sort(key=lambda row: (-row["total"], row["name"].lower()))
-        if None in mine:
-            people.append({"id": None, "name": "Unassigned", **figures(mine[None])})
+        for row in theirs[module.id]:
+            if row["person"] is None:
+                people.append({"id": None, "name": "Unassigned", **figures(row)})
+        found = own.get(module.id, {"completed": 0, "total": 0})
         rows.append({"id": module.id, "name": module.name, **figures(found), "people": people})
-    limit = config["limit"]
-    return {"modules": rows[:limit], "more": max(0, len(rows) - limit), "notes": MODULE_NOTES, **extra}
+    return {"modules": rows, "more": max(0, modules.count() - limit), "notes": MODULE_NOTES, **extra}
 
 
 KINDS = {}
