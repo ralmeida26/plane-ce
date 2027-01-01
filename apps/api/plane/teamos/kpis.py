@@ -320,11 +320,13 @@ class Results:
     def __init__(self, workspace, rolemap, year, quarter, person_ids=None):
         self.workspace, self.rolemap, self.year, self.quarter = workspace, rolemap, year, quarter
         self.by_hand = scores_of(workspace, year, quarter, person_ids)
-        self.countings = {}
+        self.countings, self.work_items = {}, {}
 
     def counting(self, kpi):
         if kpi.id not in self.countings:
-            self.countings[kpi.id] = kpi_measures.counting(self.workspace, self.rolemap, kpi, self.year, self.quarter)
+            self.countings[kpi.id] = kpi_measures.counting(
+                self.workspace, self.rolemap, kpi, self.year, self.quarter, self.work_items
+            )
         return self.countings[kpi.id]
 
     def of(self, person_id, row):

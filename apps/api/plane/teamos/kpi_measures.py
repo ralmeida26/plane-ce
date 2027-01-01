@@ -23,6 +23,9 @@ import datetime
 import re
 from decimal import Decimal
 
+from django.db.models import Exists, OuterRef, Q
+from django.utils.functional import cached_property
+
 from .field_values import zone_of
 from .models import Field, FieldValue, WorkItemTemplateField
 from .models.kpis import EXCEEDED, MET, NOT_MET
@@ -253,31 +256,39 @@ class Matcher:
         return found, missed
 
 
-class Counting:
-    """The work items of a goal's project in one quarter, by the person each counts for."""
+class WorkItems:
+    """The work items of a project in one quarter, by the date that puts them there, and what the measures counted on
+    them read: each kind of it once, when the first measure asks, so the goals of one project share it."""
 
-    def __init__(self, workspace, rolemap, project, measure, year, quarter):
-        self.measure, self.zone, self.today = measure, zone_of(workspace), workspace_today(workspace)
+    def __init__(self, project, dated, year, quarter):
         first, last = quarter_days(year, quarter)
         found = Issue.issue_objects.filter(project=project).exclude(state__group="cancelled")
-        # Only the quarter's work items are read, when the day is one of Plane's own dates. A day either side is
-        # read too for a moment, since the quarter is the workspace's and the moment is kept in UTC; the loop
-        # below keeps the exact days. A day kept in a field is known only once the values are read.
+        # Only the quarter's work items are read. A day either side is read too for a moment, since the quarter is
+        # the workspace's and the moment is kept in UTC; Counting keeps the exact days.
         day = datetime.timedelta(days=1)
-        if measure["dated"] == "due":
+        near = (first - day, last + day)
+        if dated == "due":
             found = found.filter(target_date__range=(first, last))
-        elif measure["dated"] in ("completed", "created"):
-            found = found.filter(**{f"{measure['dated']}_at__date__range": (first - day, last + day)})
-        rows = list(
+        elif dated in ("completed", "created"):
+            found = found.filter(**{f"{dated}_at__date__range": near})
+        else:
+            on = FieldValue.objects.filter(issue_id=OuterRef("pk"), field__key=dated[6:])
+            on = on.filter(Q(value_date__range=(first, last)) | Q(value_datetime__date__range=near))
+            found = found.filter(Exists(on))
+        self.rows = list(
             found.values(
                 "id", "name", "sequence_id", "state__group", "state__name", "target_date", "completed_at", "created_at"
             )
         )
-        ids = found.values("id")  # a subquery, not a list of every id
-        keys = self.keys()
-        self.values = {}
-        if keys:
-            for value in FieldValue.objects.filter(issue_id__in=ids, field__key__in=keys).values(
+        self.ids = found.values("id")  # a subquery, not a list of every id
+        self.values, self.read = {}, set()
+
+    def values_of(self, keys):
+        """{work item id: {field key: its value}}, of these fields at least."""
+        missing = keys - self.read
+        if missing:
+            self.read |= missing
+            for value in FieldValue.objects.filter(issue_id__in=self.ids, field__key__in=missing).values(
                 "issue_id",
                 "field__key",
                 "value_text",
@@ -289,28 +300,51 @@ class Counting:
                 "value_option__label",
             ):
                 self.values.setdefault(value["issue_id"], {})[value["field__key"]] = value_of(value)
-        self.labels = {}
-        if any(c["on"] == "label" for c in self.conditions()):
-            for issue_id, name in IssueLabel.objects.filter(issue_id__in=ids, deleted_at__isnull=True).values_list(
-                "issue_id", "label__name"
-            ):
-                self.labels.setdefault(issue_id, []).append(name.lower())
-        self.modules = {}
-        if any(c["on"] == "module" for c in self.conditions()):
-            for issue_id, name in ModuleIssue.objects.filter(issue_id__in=ids, deleted_at__isnull=True).values_list(
-                "issue_id", "module__name"
-            ):
-                self.modules.setdefault(issue_id, []).append(name.lower())
-        self.assignees = {}
-        if measure["who"] == "assignee":
-            for issue_id, user_id in IssueAssignee.objects.filter(
-                issue_id__in=ids, deleted_at__isnull=True
-            ).values_list("issue_id", "assignee_id"):
-                self.assignees.setdefault(issue_id, []).append(user_id)
+        return self.values
+
+    def names_in(self, model, name):
+        out = {}
+        for issue_id, text in model.objects.filter(issue_id__in=self.ids, deleted_at__isnull=True).values_list(
+            "issue_id", name
+        ):
+            out.setdefault(issue_id, []).append(text.lower())
+        return out
+
+    @cached_property
+    def labels(self):
+        return self.names_in(IssueLabel, "label__name")
+
+    @cached_property
+    def modules(self):
+        return self.names_in(ModuleIssue, "module__name")
+
+    @cached_property
+    def assignees(self):
+        out = {}
+        for issue_id, user_id in IssueAssignee.objects.filter(
+            issue_id__in=self.ids, deleted_at__isnull=True
+        ).values_list("issue_id", "assignee_id"):
+            out.setdefault(issue_id, []).append(user_id)
+        return out
+
+
+class Counting:
+    """The work items of a goal's project in one quarter, by the person each counts for. work_items: those already
+    read for another goal of the same project, date and quarter."""
+
+    def __init__(self, workspace, rolemap, project, measure, year, quarter, work_items=None):
+        self.measure, self.zone, self.today = measure, zone_of(workspace), workspace_today(workspace)
+        first, last = quarter_days(year, quarter)
+        items = work_items or WorkItems(project, measure["dated"], year, quarter)
+        asked = {c["on"] for c in self.conditions()}
+        self.values = items.values_of(self.keys())
+        self.labels = items.labels if "label" in asked else {}
+        self.modules = items.modules if "module" in asked else {}
+        self.assignees = items.assignees if measure["who"] == "assignee" else {}
         matcher = Matcher(rolemap)
         self.by_person, self.unmatched, self.counted = {}, 0, 0
         self.team = [] if measure["who"] == EVERYONE else None  # the work items of a goal counted for everyone
-        for row in rows:
+        for row in items.rows:
             day = self.day(row)
             if day is None or not first <= day <= last:
                 continue
@@ -481,9 +515,13 @@ class Counting:
         ]
 
 
-def counting(workspace, rolemap, kpi, year, quarter):
-    """The counting of a measured goal in a quarter, or None when it is marked by hand or its project is gone."""
+def counting(workspace, rolemap, kpi, year, quarter, shared=None):
+    """The counting of a measured goal in a quarter, or None when it is marked by hand or its project is gone.
+    shared: {(project id, dated): WorkItems} of the goals counted before it in this quarter, which it adds to."""
     project = kpi.project
     if not kpi.measure or project is None or project.archived_at is not None or project.deleted_at is not None:
         return None
-    return Counting(workspace, rolemap, kpi.project, kpi.measure, year, quarter)
+    shared, key = {} if shared is None else shared, (project.id, kpi.measure["dated"])
+    if key not in shared:
+        shared[key] = WorkItems(project, kpi.measure["dated"], year, quarter)
+    return Counting(workspace, rolemap, project, kpi.measure, year, quarter, shared[key])

@@ -6,11 +6,14 @@
 import datetime
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from plane.db.models import Issue, IssueAssignee, IssueLabel, Label, Module, ModuleIssue, State
 from plane.teamos import kpi_measures, kpis
 from plane.teamos.models import Field, FieldOption, FieldValue, Kpi, KpiScore
 from plane.teamos.permissions import workspace_today
+from plane.teamos.rolemap import RoleMap
 
 from .harbour import client_for
 from .test_kpis import BASE, form, give, person_id, score, scores_url  # noqa: F401 (form is a fixture)
@@ -330,3 +333,31 @@ def test_a_new_goal_of_a_role_is_marked_from_work_items_from_the_start(work):
     assert answer.status_code == 201, answer.json()
     made = Kpi.objects.get(workspace=work["ws"], name="Throughput")
     assert made.project_id == work["project"].id and made.measure["figure"] == "count"
+
+
+@pytest.mark.django_db
+class TestSharingTheWorkItems:
+    def test_the_goals_of_a_project_read_its_work_items_once(self, work):
+        """Goals dated alike share one reading, with the same figures as each counted by itself."""
+        ws, project = work["ws"], work["project"]
+        year, quarter = kpis.quarter_of(workspace_today(ws))
+        rolemap = RoleMap.load(ws.id, workspace_today(ws))
+        base = {"who": "assignee", "where": [], "direction": "at_least", "met": 1, "exceeded": None}
+        bug = {"on": "label", "how": "is", "value": "bug"}
+        measures = [
+            {**base, "dated": "field:began", "figure": "count"},
+            {**base, "dated": "field:began", "figure": "average", "field": "cost"},
+            {**base, "dated": "field:began", "figure": "hours", "start": "began", "end": "ended"},
+            {**base, "dated": "field:began", "figure": "matching", "match": bug, "who": "field:owner"},
+        ]
+        goals = [Kpi(project=project, measure=measure) for measure in measures]
+        shared = {}
+        with CaptureQueriesContext(connection) as queries:
+            together = [kpi_measures.counting(ws, rolemap, goal, year, quarter, shared) for goal in goals]
+        assert sum('"issues"."name"' in q["sql"] for q in queries) == 1
+        # The quarter is asked of the database: "Old", of a year ago, is not read.
+        assert "Old" not in [row["name"] for row in shared[(project.id, "field:began")].rows]
+        for goal, found in zip(goals, together):
+            alone = kpi_measures.counting(ws, rolemap, goal, year, quarter)
+            assert found.by_person and found.counted == alone.counted
+            assert [found.result(p) for p in found.by_person] == [alone.result(p) for p in alone.by_person]
