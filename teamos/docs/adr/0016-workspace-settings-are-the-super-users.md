@@ -1,6 +1,6 @@
 # 0016. Workspace settings, but Members, are the super user's; invitations are the admins'
 
-- Status: Accepted
+- Status: Accepted; "a member does not see emails" superseded by [0051](0051-members-may-see-each-others-emails.md)
 - Date: 2026-12-15
 
 ## Context
