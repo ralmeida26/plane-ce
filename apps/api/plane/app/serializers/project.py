@@ -83,9 +83,12 @@ class ProjectSerializer(BaseSerializer):
             # an unchanged assignment may be resent after the user left the workspace
             if user is not None and self.instance and getattr(self.instance, f"{field}_id") == user.pk:
                 continue
-            if user is not None and not WorkspaceMember.objects.filter(
-                workspace_id=self.context["workspace_id"], member=user, is_active=True
-            ).exists():
+            if (
+                user is not None
+                and not WorkspaceMember.objects.filter(
+                    workspace_id=self.context["workspace_id"], member=user, is_active=True
+                ).exists()
+            ):
                 raise serializers.ValidationError({field: "The provided user is not a member of this workspace."})
 
         # Validate description content for security
@@ -144,6 +147,10 @@ class ProjectListSerializer(DynamicBaseSerializer):
 
     def get_next_work_item_sequence(self, obj):
         """Get the next sequence ID that will be assigned to a new issue"""
+        # TEAMOS: begin (read with the projects by ProjectViewSet.get_queryset, not one query for each)
+        if hasattr(obj, "last_work_item_sequence"):
+            return (obj.last_work_item_sequence or 0) + 1
+        # TEAMOS: end
         max_sequence = IssueSequence.objects.filter(project_id=obj.id).aggregate(max_seq=Max("sequence"))["max_seq"]
         return (max_sequence + 1) if max_sequence else 1
 
