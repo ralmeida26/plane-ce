@@ -376,6 +376,15 @@ class TestHowOftenItLooks:
             listing(company)
             assert looked.call_count == 2
 
+    def test_a_look_that_failed_is_made_again_at_the_next_read(self, company):
+        today = workspace_today(company["ws"])
+        failing = patch.object(logins, "sync", side_effect=RuntimeError("the database went away"))
+        with failing, pytest.raises(RuntimeError):
+            logins.sync_if_due(company["ws"], today)
+        with patch.object(logins, "sync", wraps=logins.sync) as looked:
+            assert logins.sync_if_due(company["ws"], today) is True
+            assert looked.call_count == 1
+
     def test_someone_who_just_joined_is_in_the_chart_at_their_first_request(self, company):
         Person.objects.create(
             workspace=company["ws"],

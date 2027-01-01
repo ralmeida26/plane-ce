@@ -161,7 +161,12 @@ def sync_if_due(workspace, today):
         return False
     # Written first: a member who changes while it runs takes the key away again (members_changed).
     cache.set(key, today.isoformat(), SYNC_SECONDS)
-    sync(workspace, today)
+    try:
+        sync(workspace, today)
+    except Exception:
+        # It did not run to its end: the next read looks again, not a minute later.
+        cache.delete(key)
+        raise
     return True
 
 
