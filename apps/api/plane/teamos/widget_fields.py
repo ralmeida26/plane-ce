@@ -94,6 +94,15 @@ def named(workspace, key):
     return rows.order_by(F("retired_at").desc(nulls_first=True)).first()
 
 
+def named_many(workspace, keys):
+    """{key: the field named() finds} for these keys, in one query; a key no field has is not in it."""
+    rows = Field.objects.filter(workspace=workspace, key__in=set(keys))
+    out = {}
+    for field in rows.order_by(F("retired_at").desc(nulls_first=True)):
+        out.setdefault(field.key, field)
+    return out
+
+
 def by_field(workspace, by):
     """The field a kind counts by, when what it counts by is one ("field:<key>") a widget may count by."""
     key = key_of(by)
@@ -271,6 +280,7 @@ def clean_where(workspace, config, strict=True):
         return []
     if strict and len(raw) > MAX_WHERE:
         raise invalid("where", f"Only where: {MAX_WHERE} conditions at most.")
+    fields = named_many(workspace, [row["field"] for row in raw if isinstance(row.get("field"), str)]) if strict else {}
     out = []
     for row in raw:
         key, how, value = row.get("field"), row.get("how") or "is", row.get("value")
@@ -282,7 +292,7 @@ def clean_where(workspace, config, strict=True):
         if isinstance(key, str) and key in PLANE_ASKED:
             out.append({"field": key, "how": how, "value": asked_of_plane(workspace, key, how, value)})
             continue
-        field = named(workspace, key) if isinstance(key, str) and key else None
+        field = fields.get(key) if isinstance(key, str) else None
         if field is None or field.retired_at is not None:
             raise invalid("where", "Only where: choose a field of the workspace, or the state or a label.")
         allowed = ASKED.get(field.type, ("any", "none"))
@@ -386,13 +396,13 @@ def on_plane(items, key, how, value):
 
 def matching(items, workspace, where, match="all"):
     """Those of the work items that meet every condition, or with match "any", at least one of them."""
-    asked = []
+    asked, fields = [], named_many(workspace, [c["field"] for c in where if c["field"] not in PLANE_ASKED])
     for condition in where:
         key, how = condition["field"], condition["how"]
         if key in PLANE_ASKED:
             found = on_plane(items, key, how, condition["value"])
         else:
-            field = named(workspace, key)
+            field = fields.get(key)
             if field is None or (how in (*VALUED, *DATED) and how not in ASKED.get(field.type, ())):
                 # A field that has gone: nothing meets it, "is not" included, but every work item has no value of it.
                 asked.append(~Q(id__in=[]) if how == "none" else Q(id__in=[]))

@@ -21,7 +21,7 @@ from .field_values import person_name, shown, zone_of
 from .models import Field, FieldValue
 from .permissions import workspace_today
 from .plane import IssueActivity, IssueLabel
-from .widget_fields import COLUMNS, PREFIX, key_of, named
+from .widget_fields import COLUMNS, PREFIX, key_of, named, named_many
 
 STATE, LABELS, PRIORITY, PEOPLE = "plane:state", "plane:labels", "plane:priority", "plane:assignees"
 DUE, WAITING, OUTSTANDING = "plane:due", "plane:waiting", "plane:outstanding"
@@ -100,7 +100,9 @@ def table(access, items, rows, config, people):
     """(the columns as [{id, label, type}], {work item id: {column id: what it says}}) for the rows shown, which
     are of items; people is {work item id: [names]}."""
     workspace, chosen = access.workspace, config["columns"]
-    fields = {key: named(workspace, key) for key in chosen if key not in PLANE_COLUMNS}
+    asked = [key for key in chosen if key not in PLANE_COLUMNS]
+    known = named_many(workspace, asked) if asked else {}
+    fields = {key: known.get(key) for key in asked}
     columns = [
         {"id": key, "label": PLANE_COLUMNS[key], "type": key.split(":")[1]}
         if key in PLANE_COLUMNS

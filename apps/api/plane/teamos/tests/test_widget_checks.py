@@ -7,6 +7,8 @@ work item list's columns (widget_lists.py), a Number's target, and a dashboard t
 import datetime
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from plane.db.models import Issue, IssueActivity, IssueAssignee, IssueLabel, Label, ProjectMember
@@ -173,6 +175,10 @@ class TestTheChecklist:
         # Late's licence is checked and past its date: it is expired, and not checked as well. A letter has no
         # date, so it is counted nothing under Expired and Soon, which is not 0.
         assert lines(answer) == [("Licence", [1, 1, 1, 1]), ("Letter", [2, None, None, 1])]
+        # Its fields are read together, not one at a time.
+        with CaptureQueriesContext(connection) as queries:
+            value(head, made["id"], widget["id"])
+        assert sum('FROM "teamos_field"' in q["sql"] for q in queries) == 1
         assert [(c["label"], c["tone"]) for c in answer["columns"]] == [
             ("Missing", None),
             ("Expired", "danger"),

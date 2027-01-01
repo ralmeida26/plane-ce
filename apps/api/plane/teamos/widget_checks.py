@@ -25,7 +25,7 @@ from .field_values import zone_of
 from .models import FieldOption, FieldValue, WorkItemTemplate, WorkItemTemplateField
 from .permissions import workspace_today
 from .plane import IssueLabel
-from .widget_fields import NO_VALUE, named
+from .widget_fields import NO_VALUE, named, named_many
 
 NONE, PAST, IS = "none", "past", "is:"
 WINDOWS = {"d30": (0, 30), "d60": (31, 60), "d90": (61, 90)}  # days from today, both ends in
@@ -80,7 +80,8 @@ def clean_rows(workspace, raw, strict=True):
 
 def options_of(workspace, rows):
     """The options of the rows' fields in their order, each once whatever its case: what the marks may name."""
-    fields = [found for found in (named(workspace, row["field"]) for row in rows) if found is not None]
+    known = named_many(workspace, [row["field"] for row in rows])
+    fields = [known[row["field"]] for row in rows if row["field"] in known]
     labels = defaultdict(list)
     for field_id, label in (
         FieldOption.objects.filter(field__in=fields, retired_at__isnull=True)
@@ -209,8 +210,9 @@ def asked_of(items, fields):
 def read(workspace, items, rows):
     """([Row], the keys of the rows whose field has gone): what the fields of these rows say of the work items."""
     today, zone = workspace_today(workspace), zone_of(workspace)
-    choices = {row["field"]: named(workspace, row["field"]) for row in rows}
-    dates = {row["date"]: named(workspace, row["date"]) for row in rows if row["date"]}
+    known = named_many(workspace, [key for row in rows for key in (row["field"], row["date"]) if key])
+    choices = {row["field"]: known.get(row["field"]) for row in rows}
+    dates = {row["date"]: known.get(row["date"]) for row in rows if row["date"]}
     gone = [key for key, found in choices.items() if found is None]
     fields = {f.id for f in (*choices.values(), *dates.values()) if f is not None}
     asked = asked_of(items, {f.id for f in choices.values() if f is not None})
