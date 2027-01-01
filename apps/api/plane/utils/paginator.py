@@ -60,7 +60,7 @@ class Cursor:
 
 
 class CursorResult(Sequence):
-    def __init__(self, results, next, prev, hits=None, max_hits=None, length=None):  # TEAMOS: length
+    def __init__(self, results, next, prev, hits=None, max_hits=None, length=None):  # TEAMOS: length, when known
         self.results = results
         self.next = next
         self.prev = prev
@@ -70,7 +70,7 @@ class CursorResult(Sequence):
 
     def __len__(self):
         # Return the length of the results
-        return len(self.results) if self.length is None else self.length  # TEAMOS: length
+        return len(self.results) if self.length is None else self.length  # TEAMOS: the known length first
 
     def __iter__(self):
         # Return the iterator of the results
@@ -206,7 +206,7 @@ class OffsetPaginator:
             prev=prev_cursor,
             hits=count,
             max_hits=max_hits,
-            length=None if on_page is None else len(on_page[:limit]),  # TEAMOS
+            length=None if on_page is None else len(on_page[:limit]),  # TEAMOS: the page's length, from its ids
         )
 
     def process_results(self, results):
@@ -265,8 +265,10 @@ class GroupedOffsetPaginator(OffsetPaginator):
         **kwargs,
     ):
         # Initiate the parent class for all the parameters
-        # TEAMOS: the count queryset is handed on, not dropped
+        # TEAMOS: begin (the count queryset is handed on, not dropped)
+        # super().__init__(queryset, *args, **kwargs)
         super().__init__(queryset, *args, total_count_queryset=total_count_queryset, **kwargs)
+        # TEAMOS: end
 
         # Set the group by field name
         self.group_by_field_name = group_by_field_name
@@ -356,7 +358,7 @@ class GroupedOffsetPaginator(OffsetPaginator):
             prev=prev_cursor,
             hits=count,
             max_hits=max_hits,
-            length=len(self._on_page),  # TEAMOS
+            length=len(self._on_page),  # TEAMOS: the page's length, known already
         )
 
     # TEAMOS: begin (one query for the totals of the groups, kept for max_hits and process_results)
@@ -481,8 +483,10 @@ class SubGroupedOffsetPaginator(OffsetPaginator):
         **kwargs,
     ):
         # Initiate the parent class for all the parameters
-        # TEAMOS: the count queryset is handed on, not dropped
+        # TEAMOS: begin (the count queryset is handed on, not dropped)
+        # super().__init__(queryset, *args, **kwargs)
         super().__init__(queryset, *args, total_count_queryset=total_count_queryset, **kwargs)
+        # TEAMOS: end
 
         # Set the group by field name
         self.group_by_field_name = group_by_field_name
@@ -579,7 +583,7 @@ class SubGroupedOffsetPaginator(OffsetPaginator):
             prev=prev_cursor,
             hits=count,
             max_hits=max_hits,
-            length=len(self._on_page),  # TEAMOS
+            length=len(self._on_page),  # TEAMOS: the page's length, known already
         )
 
     # TEAMOS: begin (one query for the totals of the groups, kept for max_hits and process_results)
