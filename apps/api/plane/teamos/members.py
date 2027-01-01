@@ -10,7 +10,9 @@ workspaces in God mode: a second admin could otherwise make them a guest or put 
 could leave by mistake. The same holds in each project they are a member of. Plane's member views call
 these in marked lines, before their own checks, so this reason is the one given: the workspace's
 (app/views/workspace/member.py), the project's Remove and Leave (app/views/project/member.py) and the
-public API's project member delete (api/views/member.py). Everything else stays Plane's (who may change
+public API's project member delete (api/views/member.py). A change that removes without saying so is
+refused the same way (refuse_project_edit): the web app's PATCH that switches the membership off, and the
+public API's that gives the row to someone else. Everything else stays Plane's (who may change
 roles or remove members at all, the last admin, the only admin of a project).
 
 The super user. The instance admin is the company's super user: only they may make someone an admin of the
@@ -80,6 +82,16 @@ def refuse_leaving(membership):
 def refuse_project_removal(membership):
     """For a ProjectMember: removed by someone, in the web app or through the public API."""
     return _refusal(membership, PROJECT_REMOVE_LOCKED)
+
+
+def refuse_project_edit(membership, data):
+    """For a ProjectMember changed with PATCH: switching it off, or giving the row to another person, takes the
+    member out of the project as Remove does. Their project role stays Plane's to change."""
+    if not isinstance(data, dict) and not hasattr(data, "get"):
+        return None
+    off = "is_active" in data and str(data.get("is_active")).strip().lower() in ("false", "0", "none", "")
+    moved = data.get("member") not in (None, "") and str(data.get("member")) != str(membership.member_id)
+    return _refusal(membership, PROJECT_REMOVE_LOCKED) if off or moved else None
 
 
 def refuse_project_leaving(membership):
