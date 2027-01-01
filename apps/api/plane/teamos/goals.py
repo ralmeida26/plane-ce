@@ -353,6 +353,7 @@ class WorkItemGoal(WorkspaceEndpoint):
         project = work_items.project_of(self.access, project_id)
         work_items.require_read(self.access, project)
         issue = work_items.work_item_of(self.access, project, issue_id)
+        work_items.require_read(self.access, project, issue)
         return Response(link_of(self.access, project, issue), status=status.HTTP_200_OK)
 
     @transaction.atomic

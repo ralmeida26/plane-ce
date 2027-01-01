@@ -191,10 +191,9 @@ class WorkItemFieldsEndpoint(WorkspaceEndpoint):
     def get(self, request, slug, project_id, issue_id):
         project = work_items.project_of(self.access, project_id)
         work_items.require_read(self.access, project)
-        return Response(
-            {"fields": work_items.listing(work_items.work_item_of(self.access, project, issue_id))},
-            status=status.HTTP_200_OK,
-        )
+        issue = work_items.work_item_of(self.access, project, issue_id)
+        work_items.require_read(self.access, project, issue)
+        return Response({"fields": work_items.listing(issue)}, status=status.HTTP_200_OK)
 
     def patch(self, request, slug, project_id, issue_id):
         project = work_items.project_of(self.access, project_id)

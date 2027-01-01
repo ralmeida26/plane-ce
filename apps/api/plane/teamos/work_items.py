@@ -203,13 +203,32 @@ def name_of(issue, project):
     return f"{project.identifier}-{issue.sequence_id}"
 
 
-def require_read(access, project):
-    if not (access.is_admin or project_role(project, access.user) is not None):
+def require_read(access, project, issue=None):
+    """A member of the project, or an admin of the workspace. With a work item, Plane's rule for a guest too: in
+    a project that does not show guests everything (guest_view_all_features), a guest sees the work items they
+    created and no others, as Plane's own work item view answers them."""
+    role = project_role(project, access.user)
+    if not (access.is_admin or role is not None):
         raise TeamosError(
             f"You are not a member of the {project.name} project, so you cannot see its work items.",
             code="not_allowed",
             status=403,
         )
+    if issue is not None and hidden_from_guest(access, project, issue, role):
+        raise TeamosError(
+            f"You are a guest of the {project.name} project, so you see only the work items you created there.",
+            code="not_allowed",
+            status=403,
+        )
+
+
+def hidden_from_guest(access, project, issue, role):
+    return (
+        role == ROLE.GUEST.value
+        and not access.is_admin
+        and not project.guest_view_all_features
+        and issue.created_by_id != access.user.id
+    )
 
 
 def require_edit(access, project, issue):

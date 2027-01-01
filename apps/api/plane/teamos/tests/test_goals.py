@@ -94,7 +94,10 @@ class TestGoals:
         assert said["goal"]["name"] == "Faster claims" and said["can_edit"] is True
         assert [g["name"] for g in said["goals"]] == ["Faster claims", "Happier customers"]
         assert Audit.objects.filter(action="goal_changed").get().summary == 'Linked CLM-1 to the goal "Faster claims"'
-        # Harper is a guest of the project and did not create it: she reads the link and may not change it.
+        # Harper is a guest of the project and did not create it. In a project that shows guests everything she
+        # reads the link and may not change it; in any other she does not see the work item (test_guest_reads.py).
+        work["project"].guest_view_all_features = True
+        work["project"].save(update_fields=["guest_view_all_features"])
         read = client_for(work["hr"]).get(link_url(work, "Open")).json()
         assert read["goal"]["name"] == "Faster claims" and read["can_edit"] is False
         refused = link(work["hr"], work, "Open", goal="other", expect=403)
