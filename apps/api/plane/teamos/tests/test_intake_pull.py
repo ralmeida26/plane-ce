@@ -9,11 +9,11 @@ from urllib.parse import parse_qs, urlsplit
 
 import psycopg
 import pytest
-from django.db import connection, transaction
+from django.db import connection
 from django.utils import timezone
 
 from plane.db.models import Issue, ProjectMember
-from plane.teamos import intake_pull, intake_sources
+from plane.teamos import intake_hooks, intake_pull, intake_sources, jobs
 from plane.teamos.models import Audit, FieldValue, IntakeHook
 
 from .harbour import client_for
@@ -214,8 +214,8 @@ class TestALongSource:
         hook = long_pulling(claims)
         before = IntakeHook.objects.get(id=hook["id"])
         assert pull(claims, hook).json()["more"] is True
-        with transaction.atomic():
-            assert intake_pull.hold(before) is True
+        with intake_pull.holding(before) as held:
+            assert held is True
             result = intake_pull.pull_hook(before)
         assert (result["counts"], result["more"]) == ({**NONE, "created": 1}, False)
         assert len(long_source["asked"]) == 3
@@ -232,3 +232,58 @@ class TestALongSource:
             assert intake_pull.pull_due(claims["ws"], None) == {"Monitoring": {**NONE, "created": 2}}
         finally:
             other.close()
+
+
+@pytest.fixture
+def depths(long_source, monkeypatch):
+    """How many transactions of the pull's own were open each time the source was asked. A test runs in one
+    transaction already, so one opened inside it shows as a savepoint."""
+    seen, asked = [], intake_sources.fetch_json
+
+    def fetch_json(method, address, headers, body=None):
+        seen.append(len(connection.savepoint_ids))
+        return asked(method, address, headers, body)
+
+    monkeypatch.setattr(intake_sources, "fetch_json", fetch_json)
+    return seen
+
+
+@pytest.mark.django_db
+class TestAPullHoldsNoLockWhileItFetches:
+    """Making a work item takes its project's lock until the transaction ends (Issue.save): a source asked
+    inside that transaction kept everyone from making a work item in the project until it had answered."""
+
+    def test_a_request_asks_the_source_with_no_transaction_open(self, claims, depths):
+        hook = long_pulling(claims)
+        assert pull(claims, hook).json()["pages"] == 2
+        assert depths == [0, 0]
+
+    def test_the_job_asks_the_source_with_no_transaction_open(self, claims, depths):
+        long_pulling(claims)
+        results = jobs.run_for(claims["ws"], names=["pull intake hooks"])
+        assert results == {"pull intake hooks": {"Monitoring": {**NONE, "created": 2}}}
+        assert depths == [0, 0]
+
+    def test_a_page_that_fails_leaves_the_pages_before_it(self, claims, long_source, monkeypatch):
+        """The second page's records cannot be applied: the first page's work item stays, with the place after
+        it, so the next pull reads the second page again and not the first."""
+        hook = long_pulling(claims)
+        apply, calls = intake_hooks.apply_records, []
+
+        def failing(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 2:
+                raise RuntimeError("the second page cannot be applied")
+            return apply(*args, **kwargs)
+
+        monkeypatch.setattr(intake_hooks, "apply_records", failing)
+        row = IntakeHook.objects.get(id=hook["id"])
+        with pytest.raises(RuntimeError), intake_pull.holding(row):
+            intake_pull.pull_hook(row)
+        assert list(Issue.objects.values_list("external_id", flat=True)) == ["A-17"]
+        row.refresh_from_db()
+        assert row.pull_state["cursor"] == "1"
+        assert row.pulled_at is None  # not a finished pull: it is still due
+        second = pull(claims, hook).json()
+        assert (second["counts"], second["more"]) == ({**NONE, "created": 2}, False)
+        assert sorted(Issue.objects.values_list("external_id", flat=True)) == ["A-17", "A-18", "A-19"]

@@ -21,7 +21,14 @@ pulls again while the answer says "more" (the hook's page does), and the job fin
 One pull of a hook at a time (PULL_LOCK): two at once would read the same part twice, and the one that ended
 last would put the other's place back. A request waits for the pull that is running and goes on from where it
 stopped; the job leaves a hook that is being pulled for its next run.
+
+A page is fetched with no transaction open, then applied in a short one that also keeps the hook's place. Making
+a work item takes its project's lock (Issue.save) until the transaction ends: held over a fetch, nobody could
+make a work item in that project while the source answered. So the pull's own lock is the session's, not a
+transaction's, and a page that fails leaves the pages before it made, with the place after them.
 """
+
+from contextlib import contextmanager
 
 from django.db import connection, transaction
 from django.utils import timezone
@@ -55,37 +62,51 @@ def due(hook, now):
     return (now - hook.pulled_at).total_seconds() >= int(pull.get("every_minutes") or 0) * 60 - 30
 
 
-def hold(hook, wait=True):
-    """Make the hook's pull this transaction's, until it ends, and read the hook's place in its source again: a
-    pull that ended meanwhile has moved it. False, with wait=False, when another pull of the hook is running."""
+@contextmanager
+def holding(hook, wait=True):
+    """The hook's pull is this connection's until the block ends, and the hook's place in its source is read
+    again: a pull that ended meanwhile has moved it. Gives False, with wait=False, when another pull of the hook
+    is running. A session lock, not a transaction's: a pull goes through several transactions."""
+    key = [PULL_LOCK, str(hook.id)]
     with connection.cursor() as cursor:
         if wait:
-            cursor.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", [PULL_LOCK, str(hook.id)])
+            cursor.execute("SELECT pg_advisory_lock(%s, hashtext(%s))", key)
+            held = True
         else:
-            cursor.execute("SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", [PULL_LOCK, str(hook.id)])
-            if not cursor.fetchone()[0]:
-                return False
-    hook.refresh_from_db(fields=PULL_FIELDS)
-    return True
+            cursor.execute("SELECT pg_try_advisory_lock(%s, hashtext(%s))", key)
+            held = cursor.fetchone()[0]
+    try:
+        if held:
+            hook.refresh_from_db(fields=PULL_FIELDS)
+        yield held
+    finally:
+        if held:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_unlock(%s, hashtext(%s))", key)
 
 
 def pull_hook(hook, now=None):
     """Pull the hook's source once. Returns {"counts": {result: n}, "pages": n, "error": reason or None, "more":
-    whether it stopped at the page limit with more of the source to read}."""
+    whether it stopped at the page limit with more of the source to read}. Call it with no transaction open."""
     now = now or timezone.now()
     started = now.isoformat().replace("+00:00", "Z")
     counts = {key: 0 for key in ("created", "updated", "refused", "ignored")}
     pages, error, state = 0, None, dict(hook.pull_state or {})
     try:
         context = intake_hooks.context_of(hook)
+        # Each turn of the loop fetches a page first, with no transaction open (intake_sources.pull_pages).
         for records, next_state in intake_sources.pull_pages(hook):
             pages += 1
-            outcomes = intake_hooks.apply_records(hook, context, records, DeliveryChannel.PULL, now)
-            if outcomes:
-                intake_hooks.log_rows(hook, outcomes, DeliveryChannel.PULL, sender="pull")
+            with transaction.atomic():
+                outcomes = intake_hooks.apply_records(hook, context, records, DeliveryChannel.PULL, now)
+                if outcomes:
+                    intake_hooks.log_rows(hook, outcomes, DeliveryChannel.PULL, sender="pull")
+                # The place is kept with the page's work items: a later page that fails does not read it again.
+                hook.pull_state = next_state
+                hook.save(update_fields=["pull_state", "updated_at"])
+            state = next_state
             for outcome in outcomes:
                 counts[outcome.result] += 1
-            state = next_state
         if hook.adapter != "notion" and not state.get("cursor"):
             state["since"] = started  # a JSON source's whole list was read: {$since} moves on to this pull
     except SourceError as problem:
@@ -102,9 +123,10 @@ def pull_hook(hook, now=None):
     }
 
 
-@job("pull intake hooks")
+@job("pull intake hooks", own_transactions=True)
 def pull_due(workspace, today):
-    """Every due pull of the workspace's hooks. {hook name: its counts, or its error}."""
+    """Every due pull of the workspace's hooks. {hook name: its counts, or its error}. It opens its own
+    transactions (pull_hook): a hook that fails leaves the hooks pulled before it as they are."""
     now = timezone.now()
     hooks = (
         IntakeHook.objects.filter(workspace=workspace, paused=False, project__archived_at__isnull=True)
@@ -115,10 +137,10 @@ def pull_due(workspace, today):
     for hook in hooks:
         if not due(hook, now):
             continue
-        with transaction.atomic():
+        with holding(hook, wait=False) as held:
             # Someone pulls it from its page right now: left for the next run. And one pulled since the list
             # was read may not be due any more.
-            if not hold(hook, wait=False) or not due(hook, now):
+            if not held or not due(hook, now):
                 continue
             result = pull_hook(hook, now)
         results[hook.name] = result["error"] or result["counts"]
@@ -137,8 +159,7 @@ def pull_now(access, project_id, hook_id, from_start=False):
         )
     if hook.paused:
         raise TeamosError(f'The hook "{hook.name}" is paused: turn it back on to pull.', code="paused", status=409)
-    with transaction.atomic():
-        hold(hook)
+    with holding(hook):
         if from_start:
             hook.pull_state = {}  # where the last pull stopped: without it the source is read from its beginning
         result = pull_hook(hook)
