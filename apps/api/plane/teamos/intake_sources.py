@@ -168,6 +168,30 @@ def a_url(value):
     return text
 
 
+NOT_OVER_HTTP = (
+    "Pull: the hook's credentials are only sent to an address that starts https://. Change the address, or "
+    "remove the credentials."
+)
+
+
+def site_of(url):
+    """(scheme, host, port) of an address, the port being the scheme's own when none is written: what
+    credentials were given for. None for no address."""
+    if not url:
+        return None
+    parts = urlsplit(str(url))
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    return parts.scheme, (parts.hostname or "").lower(), port or {"https": 443, "http": 80}.get(parts.scheme)
+
+
+def carries_credentials_safely(url):
+    """Whether credentials may go to this address: https only. On plain http anyone on the way reads them."""
+    return site_of(url)[0] == "https"
+
+
 def notion_id(value, what):
     """A Notion id from an id or a link to the page or database: its 32 hex digits, dashed as Notion writes it."""
     found = NOTION_ID.search(str(value or "").replace("-", ""))
@@ -472,6 +496,8 @@ def pull_pages(hook):
                 return
         return
     creds = credentials_of(hook)
+    if creds.get("header") and not carries_credentials_safely(pull["url"]):
+        raise SourceError(NOT_OVER_HTTP)
     headers = {creds["header"]: creds["value"]} if creds.get("header") else {}
     cursor = state.get("cursor")
     for _ in range(MAX_PAGES):

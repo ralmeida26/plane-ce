@@ -529,6 +529,7 @@ def apply_settings(hook, body):
             raise invalid("signing_key", "Signing key: the text the sender signs with, at most 500 characters.")
         else:
             hook.signing_key = intake_sources.sealed(key.strip())
+    had_credentials = bool(hook.credentials)
     if "credentials" in body or adapter_changed:
         raw = body.get("credentials") if "credentials" in body else None
         hook.credentials = intake_sources.sealed(intake_sources.clean_credentials(hook.adapter, raw)) if raw else None
@@ -537,7 +538,18 @@ def apply_settings(hook, body):
         where = ("url", "database_id", "method", "body", "records_path")
         if any(pull.get(k) != (hook.pull or {}).get(k) for k in where):
             hook.pull_state, hook.pull_error = {}, None  # another source: start from its beginning
+        was, now = intake_sources.site_of((hook.pull or {}).get("url")), intake_sources.site_of(pull.get("url"))
+        if had_credentials and "credentials" not in body and was and now and was != now:
+            # The credentials were given for the site the hook read: they are not sent to another one.
+            raise invalid(
+                "credentials",
+                f"Credentials: the hook now reads another site ({now[1]}, not {was[1]}). Enter the credentials "
+                "for it, or remove them: the ones it has were given for the other site.",
+            )
         hook.pull = pull
+    if hook.credentials and hook.adapter != HookAdapter.NOTION and (hook.pull or {}).get("url"):
+        if not intake_sources.carries_credentials_safely(hook.pull["url"]):
+            raise invalid("pull", intake_sources.NOT_OVER_HTTP)
     if "pending_verification" in body and body.get("pending_verification") in (None, ""):
         hook.pending_verification = None
     if hook.adapter == HookAdapter.NOTION and hook.records_path:
